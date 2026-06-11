@@ -1,5 +1,6 @@
 """Common functions for document generation."""
 import os
+import re
 import math
 from collections.abc import Iterator
 
@@ -232,10 +233,16 @@ class StackAnalysesTable(Report):
 
     sequences = List(String(), default=None)
     sort = Nested(TrackerSorter)
+    experiments = String(default="", description="Regex; only matching experiment ids are "
+                         "included, and each table lands in its experiment's section "
+                         "instead of the merged Overview.")
 
     async def generate(self, experiments: list["Experiment"], trackers: list["Tracker"], sequences: list["Sequence"]) -> dict:
 
         from vot.report.common import extract_measures_table
+
+        if self.experiments:
+            experiments = [e for e in experiments if re.search(self.experiments, e.identifier)]
 
         if self.sequences is not None and len(self.sequences) > 0:
             sequences = [s for s in sequences if s.name in self.sequences]
@@ -251,6 +258,10 @@ class StackAnalysesTable(Report):
         for experiment in experiments:
             analyses = experiment.compatible_analyses()
             results[experiment] = {a: r for a, r in zip(analyses, await self.process(analyses, experiment, trackers, sequences))}
+
+        if self.experiments:
+            return {experiment.identifier: [extract_measures_table(trackers, {experiment: result})]
+                    for experiment, result in results.items()}
 
         table = extract_measures_table(trackers, results)
 
