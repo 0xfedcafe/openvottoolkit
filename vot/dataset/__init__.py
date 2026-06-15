@@ -3,6 +3,12 @@
 It also provides a set of utility functions for downloading and extracting datasets.
 """
 
+# Defer annotation evaluation (PEP 563). Several classes here define methods that shadow
+# builtins (e.g. Dataset.list), so an eagerly-evaluated annotation like ``-> list[str]`` on a
+# later method would resolve ``list`` to the method and raise "'function' object is not
+# subscriptable" on Python < 3.14 (3.14 defers annotations by default via PEP 649).
+from __future__ import annotations
+
 import os
 
 from collections import namedtuple
