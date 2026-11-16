@@ -1,9 +1,10 @@
 """Failure- and crash-count analyses for supervised experiments.
 
-``FailureCount`` reports tracker-reported tracking failures (low-overlap loss);
-``CrashCount`` reports tracker process failures (exceptions / timeouts that the
-runtime recovered from); ``SequenceFailureCurve`` reports the running cumulative
-crash / robustness / total counts per frame. All consume the FAILURE / CRASH
+``FailureCount`` reports tracking failures (low-overlap loss); ``CrashCount`` reports
+tracker process failures (exceptions / timeouts that the runtime recovered from).
+Their sum is the robustness of :class:`vot.analysis.supervised.AccuracyRobustness`:
+either kind interrupts a run and forces a reset. ``SequenceFailureCurve`` reports the
+running cumulative robustness / failure / crash counts per frame. All consume the FAILURE / CRASH
 :class:`vot.region.Special` markers written by
 :class:`vot.experiment.multirun.SupervisedExperiment`, via the
 :class:`vot.tracker.results.Trajectory` marker metrics.
@@ -183,14 +184,15 @@ class CumulativeCrashCount(SequenceAggregator):
 
 
 class SequenceFailureCurve(SeparableAnalysis):
-    """Per-frame cumulative crash / robustness / total curves for a sequence.
+    """Per-frame cumulative robustness / failure / crash curves for a sequence.
 
     For each (tracker, sequence) pair this emits three curves indexed by frame: the
-    running count of crashes, the running count of tracking failures (robustness) and
-    their sum (total). The curve endpoints match :class:`CrashCount` / :class:`FailureCount`,
-    and ``total`` is the combined incident count that drives the AR exp-decay. The
-    incident frames come from the :class:`vot.tracker.results.Trajectory` marker metrics,
-    averaged over repetitions and objects like :class:`FailureCount`.
+    running count of tracking failures ``F(t)``, of crashes ``C(t)`` and of all
+    interruptions ``R(t) = F(t) + C(t)``. The endpoints match :class:`FailureCount`,
+    :class:`CrashCount` and the per-sequence robustness of
+    :class:`vot.analysis.supervised.AccuracyRobustness`. The marker frames come from the
+    :class:`vot.tracker.results.Trajectory` marker metrics, averaged over repetitions
+    and objects like :class:`FailureCount`.
     """
 
     def compatible(self, experiment: Experiment) -> bool:
@@ -204,13 +206,16 @@ class SequenceFailureCurve(SeparableAnalysis):
 
     def describe(self) -> tuple[Result | None, ...]:
         """Describe the analysis."""
-        return Plot("Cumulative crashes", "C", wrt="frame", minimal=0), \
-            Plot("Cumulative robustness", "R", wrt="frame", minimal=0), \
-            Plot("Cumulative total", "T", wrt="frame", minimal=0), \
+        return Plot("Cumulative robustness", "R", wrt="frame", minimal=0), \
+            Plot("Cumulative failures", "F", wrt="frame", minimal=0), \
+            Plot("Cumulative crashes", "C", wrt="frame", minimal=0), \
             None
 
     def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: Sequence, dependencies: list[Grid]) -> tuple[Any, ...]:
-        """Compute the cumulative crash / robustness / total curves for a single sequence."""
+        """Compute the cumulative curves for a single sequence.
+
+        :returns: ``(robustness, failures, crashes, frames)``, the first three as
+            per-frame lists with ``robustness[t] == failures[t] + crashes[t]``."""
 
         assert isinstance(experiment, SupervisedExperiment)
 
@@ -239,8 +244,8 @@ class SequenceFailureCurve(SeparableAnalysis):
         failure_increments /= len(objects)
         crash_increments /= len(objects)
 
+        cumulative_failures = np.cumsum(failure_increments)
         cumulative_crashes = np.cumsum(crash_increments)
-        cumulative_robustness = np.cumsum(failure_increments)
-        cumulative_total = cumulative_crashes + cumulative_robustness
+        cumulative_robustness = cumulative_failures + cumulative_crashes
 
-        return cumulative_crashes.tolist(), cumulative_robustness.tolist(), cumulative_total.tolist(), length
+        return cumulative_robustness.tolist(), cumulative_failures.tolist(), cumulative_crashes.tolist(), length

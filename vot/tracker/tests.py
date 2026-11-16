@@ -409,6 +409,21 @@ class TestRegionCodec(unittest.TestCase):
             decode_region("not a region")
 
 
+class TestTraxConversion(unittest.TestCase):
+    """Tests for the toolkit <-> TraX region conversion."""
+
+    def test_rectangle_keeps_subpixel_coordinates(self) -> None:
+        """Initialization rectangles reach TraX trackers as floats; truncating them
+        shifts and shrinks the region, which matters for objects a few pixels wide."""
+        from vot.region.shapes import Rectangle
+        from vot.tracker.trax import convert_region, convert_traxregion
+
+        converted = convert_traxregion(convert_region(Rectangle(0.6, 1.4, 4.8, 3.2)))
+        assert isinstance(converted, Rectangle)
+        for actual, expected in zip((converted.x, converted.y, converted.width, converted.height), (0.6, 1.4, 4.8, 3.2)):
+            self.assertAlmostEqual(actual, expected, places=5)
+
+
 class TestRegistry(unittest.TestCase):
     """Tests for tracker reference resolution in :class:`vot.tracker.Registry`."""
 

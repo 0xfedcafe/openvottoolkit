@@ -155,7 +155,12 @@ class Rectangle(Shape):
 
             return Rectangle.from_2points(*bounds)
         elif isinstance(region, Mask):
-            return Rectangle.from_2points(*region.bounds()) 
+            left, top, right, bottom = region.bounds()
+            if not region.mask.any():
+                return Rectangle(left, top, 0, 0)
+            # Mask bounds are inclusive pixel indices, so the extent is one more than
+            # their difference (a rectangle covers ``x .. x + width - 1``).
+            return Rectangle(left, top, right - left + 1, bottom - top + 1)
         else:
             raise ConversionException("Unable to convert {} region to rectangle region".format(type(region)), source=region)
 

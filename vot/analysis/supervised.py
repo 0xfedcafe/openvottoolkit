@@ -105,13 +105,25 @@ def compute_eao_curve(overlaps: list[list[float]], weights: list[float], success
         return np.sum(weights_vector * overlaps_array_sum * mask_array, axis=0) / np.sum(mask_array * weights_vector, axis=0)
     
 class AccuracyRobustness(SeparableAnalysis):
-    """Accuracy-Robustness analysis.
+    """Accuracy-Robustness analysis of a supervised experiment on one sequence.
 
-    Computes accuracy and robustness of a tracker on a given sequence. Accuracy is
-    defined as mean overlap of the tracker region with the groundtruth region. The
-    overlap is computed only for frames where the tracker is not in initialization or
-    failure state. The overlap is computed only for frames after the burnin period.
-    Robustness is defined as a number of failures divided by the total number of frames.
+    Take a sequence of ``N`` frames with ``K`` stored repetitions. The experiment marks
+    every frame at which a run was interrupted: in repetition ``k``, ``f_k`` frames carry
+    a FAILURE marker (the overlap with the groundtruth dropped to ``failure_overlap`` or
+    below) and ``c_k`` frames carry a CRASH marker (the tracker process raised or timed
+    out). A frame holds at most one marker, so the two sets are disjoint, and every
+    interruption is followed by exactly one reset attempt.
+
+    * **Failures** ``F = (1/K) * sum_k f_k``
+    * **Crashes** ``C = (1/K) * sum_k c_k``
+    * **Robustness** ``R = F + C``, the mean number of interruptions (resets) per run.
+      A tracker that never crashes has ``R = F``, the robustness of the official toolkit.
+    * **Accuracy** ``A``, the mean over repetitions of the mean overlap on the frames
+      that are neither markers nor within ``burnin`` frames after an initialization.
+    * **AR point** ``(exp(-S * R / N), A)`` with ``S = sensitivity``.
+
+    Robustness is a count per run, not a rate: it is not divided by the number of
+    frames. ``F`` and ``C`` are reported so the cause of the resets stays visible.
     """
 
     sensitivity = Float(default=30, val_min=1)
@@ -128,6 +140,7 @@ class AccuracyRobustness(SeparableAnalysis):
         """Returns description of the analysis."""
         return Measure("Accuracy", "A", minimal=0, maximal=1, direction=Sorting.DESCENDING), \
              Measure("Robustness", "R", minimal=0, direction=Sorting.ASCENDING), \
+             Measure("Failures", "F", minimal=0, direction=Sorting.ASCENDING), \
              Measure("Crashes", "C", minimal=0, direction=Sorting.ASCENDING), \
              Point("AR plot", dimensions=2, abbreviation="AR", minimal=(0, 0), \
                 maximal=(1, 1), labels=("Robustness", "Accuracy"), trait="ar"), \
@@ -141,13 +154,12 @@ class AccuracyRobustness(SeparableAnalysis):
         return isinstance(experiment, SupervisedExperiment)
 
     def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: Sequence, dependencies: list[Grid]) -> tuple[Any, ...]:
-        """Computes accuracy, tracking-failure count and crash count for a tracker
-        on a given sequence. ``Robustness`` reports the tracking-failure count
-        (VOT semantics); ``Crashes`` reports the count of tracker process failures.
-        The AR exp-decay penalizes the *combined* incident rate so that crashing
-        trackers don't hide behind unchanged Robustness.
+        """Computes the per-sequence measures defined in the class docstring.
 
-        :returns: ``(accuracy, failures, crashes, ar, frames)``.
+        ``robustness`` is formed as ``failures + crashes`` from the two reported
+        means, so the three columns add up exactly.
+
+        :returns: ``(accuracy, robustness, failures, crashes, ar, frames)``.
         """
         assert isinstance(experiment, SupervisedExperiment)
 
@@ -167,21 +179,26 @@ class AccuracyRobustness(SeparableAnalysis):
         failures /= len(trajectories)
         crashes /= len(trajectories)
         accuracy /= len(trajectories)
+        robustness = failures + crashes
 
-        ar = (math.exp(- ((failures + crashes) / len(sequence)) * self.sensitivity), accuracy)
+        ar = (math.exp(- (robustness / len(sequence)) * self.sensitivity), accuracy)
 
-        return accuracy, failures, crashes, ar, len(sequence)
+        return accuracy, robustness, failures, crashes, ar, len(sequence)
 
 class AverageAccuracyRobustness(SequenceAggregator):
-    """Average accuracy-robustness analysis. Computes average accuracy and robustness of
-    a tracker on a given sequence.
+    """Accuracy-Robustness of a tracker over a set of sequences.
 
-    Accuracy is defined as mean overlap of the tracker region with the groundtruth
-    region. The overlap is computed only for frames where the tracker is not in
-    initialization or failure state. The overlap is computed only for frames after the
-    burnin period. Robustness is defined as a number of failures divided by the total
-    number of frames. The analysis is computed as an average of accuracy and robustness
-    over all sequences.
+    The per-sequence measures of :class:`AccuracyRobustness` are averaged with the
+    sequence length as the weight. For sequences ``s`` of ``N_s`` frames and
+    ``X`` in ``{A, F, C}``::
+
+        X = sum_s N_s * X_s / sum_s N_s
+
+    **Robustness** is ``R = F + C``; by linearity this equals the same weighted mean of
+    the per-sequence ``R_s``. It is therefore a length-weighted mean of per-run
+    interruption counts: a long sequence weighs more, and the value is not a rate per
+    frame. The **AR point** is ``(exp(-S * R / N_mean), A)`` with ``N_mean`` the mean
+    sequence length and ``S`` the sensitivity of the wrapped analysis.
     """
 
     analysis = Include(AccuracyRobustness)
@@ -199,6 +216,7 @@ class AverageAccuracyRobustness(SequenceAggregator):
         """Returns description of the analysis."""
         return Measure("Accuracy", "A", minimal=0, maximal=1, direction=Sorting.DESCENDING), \
              Measure("Robustness", "R", minimal=0, direction=Sorting.ASCENDING), \
+             Measure("Failures", "F", minimal=0, direction=Sorting.ASCENDING), \
              Measure("Crashes", "C", minimal=0, direction=Sorting.ASCENDING), \
              Point("AR plot", dimensions=2, abbreviation="AR", minimal=(0, 0), \
                 maximal=(1, 1), labels=("Robustness", "Accuracy"), trait="ar"), \
@@ -212,10 +230,9 @@ class AverageAccuracyRobustness(SequenceAggregator):
         return isinstance(experiment, SupervisedExperiment)
 
     def aggregate(self, tracker: Tracker, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
-        """Aggregates per-sequence accuracy / failure / crash counts into the
-        weighted mean across sequences (frames as the natural weight).
+        """Aggregates the per-sequence measures as defined in the class docstring.
 
-        :returns: ``(accuracy, failures, crashes, ar, length)``.
+        :returns: ``(accuracy, robustness, failures, crashes, ar, length)``.
         """
 
         failures: float = 0.0
@@ -223,7 +240,7 @@ class AverageAccuracyRobustness(SequenceAggregator):
         accuracy: float = 0.0
         weight_total: float = 0.0
 
-        for a, f, c, _, w in results:
+        for a, _, f, c, _, w in results:
             failures += f * w
             crashes += c * w
             accuracy += a * w
@@ -232,11 +249,12 @@ class AverageAccuracyRobustness(SequenceAggregator):
         failures /= weight_total
         crashes /= weight_total
         accuracy /= weight_total
+        robustness = failures + crashes
         length = weight_total / len(results)
 
-        ar = (math.exp(- ((failures + crashes) / length) * self.analysis.sensitivity), accuracy)
+        ar = (math.exp(- (robustness / length) * self.analysis.sensitivity), accuracy)
 
-        return accuracy, failures, crashes, ar, length
+        return accuracy, robustness, failures, crashes, ar, length
 
 class EAOCurve(TrackerSeparableAnalysis):
     """Expected Average Overlap curve analysis.
@@ -312,9 +330,11 @@ class EAOCurve(TrackerSeparableAnalysis):
                 # way an ``INIT@F + FAILURE@F+1`` pair would.
                 terminator_idxs = sorted(fail_idxs + crash_idxs)
 
-                if not init_idxs:
-                    # Nothing was ever initialized successfully; treat the trajectory
-                    # as a single failed run so it still contributes to the curve.
+                if not init_idxs and not terminator_idxs:
+                    # No marker at all (the tracker was never run on this trajectory):
+                    # a single failed run, so it still contributes to the curve. A
+                    # trajectory that only ever crashed is handled below like any
+                    # other, one failed run per interruption.
                     overlaps_all.append(overlaps)
                     success_all.append(False)
                     weights_all.append(1.0)

@@ -313,13 +313,13 @@ class SequenceSpeedPlots(SeparableReport):
 
 
 class SequenceFailureCurvePlots(SeparableReport):
-    """Produces per-sequence cumulative crash / robustness / total curves for every
+    """Produces per-sequence cumulative robustness / failure / crash curves for every
     supervised experiment.
 
     Mirrors :class:`SequenceSpeedPlots`: the report instantiates
     :class:`vot.analysis.failures.SequenceFailureCurve` itself so the plots show up even
     when the underlying analysis is not declared in the stack. Each sequence yields three
-    plots (crashes, robustness, total), one line per tracker, with the frame index on x."""
+    plots (robustness, failures, crashes), one line per tracker, with the frame index on x."""
 
     async def perexperiment(self, experiment: "Experiment", trackers: list["Tracker"], sequences: list["Sequence"]) -> list[ReportPlot]:
 
@@ -330,10 +330,10 @@ class SequenceFailureCurvePlots(SeparableReport):
         if results is None:
             return []
 
-        # Cell layout: (cumulative_crashes, cumulative_robustness, cumulative_total, frame_count)
-        specs = [(0, "Cumulative crashes", "crashes"),
-                 (1, "Cumulative robustness", "robustness"),
-                 (2, "Cumulative total", "total")]
+        # Cell layout: (cumulative_robustness, cumulative_failures, cumulative_crashes, frame_count)
+        specs = [(0, "Cumulative robustness", "robustness"),
+                 (1, "Cumulative failures", "failures"),
+                 (2, "Cumulative crashes", "crashes")]
 
         plots = []
         for s, sequence in enumerate(sequences):

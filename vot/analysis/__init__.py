@@ -11,7 +11,7 @@ from abc import ABC, abstractmethod
 
 from attributee import Attributee, String
 
-from vot import ToolkitException
+from vot import ToolkitException, __version__
 from vot.tracker import Tracker
 from vot.dataset import Sequence
 from vot.experiment import Experiment
@@ -340,7 +340,10 @@ class Analysis(Attributee):
     def identifier(self) -> str:
         """Returns a unique identifier of the analysis.
 
-        This is used to determine if the analysis has been already computed.
+        This is used to determine if the analysis has been already computed. The
+        toolkit version is part of it: cached results carry no record of the code that
+        produced them, so a release that changes what an analysis computes must not be
+        served values cached by an earlier one.
         """
 
         if self._identifier_cache is not None:
@@ -349,7 +352,7 @@ class Analysis(Attributee):
         params = self.dump()
         del params["name"]
 
-        confighash = arg_hash(**params)
+        confighash = arg_hash(__version__, **params)
 
         identifier = class_fullname(self) + "@" + confighash
         self._identifier_cache = identifier

@@ -117,9 +117,9 @@ def convert_region(region: Region) -> TraxRegion:
 
     :returns: A Trax region."""
     if isinstance(region, Rectangle):
-        # ``TraxRectangle.create`` declares ``int`` coordinates in its stubs while
-        # the toolkit stores floats; round at the boundary.
-        return TraxRectangle.create(int(region.x), int(region.y), int(region.width), int(region.height))
+        # Coordinates cross the protocol as floats; truncating them here would shift
+        # and shrink the initialization region of small objects.
+        return TraxRectangle.create(region.x, region.y, region.width, region.height)
     if isinstance(region, Polygon):
         return TraxPolygon.create([region[i] for i in range(region.size)])
     if isinstance(region, Mask):
@@ -141,9 +141,7 @@ def convert_traxregion(region: TraxRegion) -> Region:
         x, y, width, height = region.bounds()
         return Rectangle(x, y, width, height)
     if isinstance(region, TraxPolygon):
-        # ``TraxPolygon``'s iterator type is not formally an ``Iterator`` in its
-        # stubs, but at runtime it yields ``(x, y)`` tuples; iterate manually.
-        points = [tuple(region[i]) for i in range(region.size())]
+        points = [region[i] for i in range(region.size())]
         return Polygon(points)
     if isinstance(region, TraxMask):
         return Mask(region.array(), region.offset(), optimize=True)
@@ -190,6 +188,11 @@ class TestRasterMethods(unittest.TestCase):
     def test_convert_region(self) -> None:
         """Tests the conversion of regions."""
         convert_region(Rectangle(0, 0, 10, 10))
+        # Sub-pixel coordinates survive the round trip through the protocol type.
+        converted = convert_traxregion(convert_region(Rectangle(0.6, 1.4, 4.8, 3.2)))
+        assert isinstance(converted, Rectangle)
+        for actual, expected in zip((converted.x, converted.y, converted.width, converted.height), (0.6, 1.4, 4.8, 3.2)):
+            self.assertAlmostEqual(actual, expected, places=5)
         convert_region(Polygon([(0, 0), (10, 0), (10, 10), (0, 10)]))
         convert_region(Mask(np.ones((100, 100), dtype=np.uint8)))
 

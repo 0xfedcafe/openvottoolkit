@@ -17,7 +17,11 @@ Sequences mapping to the same column value are averaged. Tracker categories come
 the ``meta_category`` field in the tracker registry (``category`` metadata key);
 trackers without one fall into an "Other" band.
 
-Each compatible experiment yields up to two heatmaps (failures, crashes). Every
+Each compatible experiment yields a failures heatmap and, when any tracker crashed,
+also a crashes heatmap and a robustness heatmap that is their cell-wise sum (the
+robustness of :class:`vot.analysis.supervised.AccuracyRobustness`: either kind of
+interruption forces a reset). Without crashes robustness equals failures, so only the
+failures heatmap is produced. Every
 heatmap is emitted twice: as a live Vega-Lite spec (:class:`vot.report.VegaSpec`,
 also written to ``<id>.vl.json``) and as a static matplotlib figure
 (:class:`vot.report.Plot`, so it renders in the LaTeX/PDF report too).
@@ -49,6 +53,8 @@ _METRICS = [
     ("failures", "FailureCount", "Failures (track loss)"),
     ("crashes", "CrashCount", "Crashes (process)"),
 ]
+
+_ROBUSTNESS_LABEL = "Robustness (failures + crashes)"
 
 
 def _region_diagonal(region: Any) -> float | None:
@@ -203,15 +209,16 @@ class FailureHeatmap(SeparableReport):
             col_population[col_index[seq_column[sequence.name]]] += 1
         categories = self._ordered_categories(trackers)
 
-        items: list = []
+        grids: dict[str, HeatmapGrid] = {}
+        labels: dict[str, str] = {}
         for metric, analysis_name, metric_label in _METRICS:
             analysis = getattr(failures_module, analysis_name)()
             results = await self._single_result(analysis, experiment, trackers, kept_sequences)
             if results is None:
                 continue
 
-            # tracker reference -> [per-column summed count]
-            grid: dict[str, list[float]] = {
+            # tracker reference -> [per-column mean count]
+            grid: HeatmapGrid = {
                 t.reference: [0.0] * len(column_keys) for t in trackers
             }
             for ti, tracker in enumerate(trackers):
@@ -225,11 +232,28 @@ class FailureHeatmap(SeparableReport):
                     if population > 1:
                         row[ci] /= population
 
-            total = sum(sum(r) for r in grid.values())
-            if metric == "crashes" and total == 0:
-                # Don't clutter the report with an all-zero crash heatmap.
-                continue
+            grids[metric] = grid
+            labels[metric] = metric_label
 
+        failures = grids.get("failures")
+        crashes = grids.get("crashes")
+        # An all-zero crash heatmap would only clutter the report, and robustness
+        # would then repeat the failures heatmap.
+        has_crashes = crashes is not None and any(value for row in crashes.values() for value in row)
+
+        layout: list[tuple[str, str, HeatmapGrid]] = []
+        if failures is not None and crashes is not None and has_crashes:
+            # Both grids average the same sequences per column, so they add cell by cell.
+            robustness = {reference: [f + c for f, c in zip(failures[reference], crashes[reference])]
+                          for reference in failures}
+            layout.append(("robustness", _ROBUSTNESS_LABEL, robustness))
+        if failures is not None:
+            layout.append(("failures", labels["failures"], failures))
+        if crashes is not None and has_crashes:
+            layout.append(("crashes", labels["crashes"], crashes))
+
+        items: list = []
+        for metric, metric_label, grid in layout:
             identifier = "%s_heatmap_%s" % (metric, experiment.identifier)
             kind = "%s heatmap" % metric_label
             items.append(VegaSpec(identifier, self._vega_spec(

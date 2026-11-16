@@ -306,20 +306,31 @@ class Tests(unittest.TestCase):
         self.assertEqual(crash_idxs, [4])
 
     def test_eao_curve_handles_trajectory_with_no_inits(self):
-        """A trajectory where every recovery attempt crashed (no
-        INITIALIZATION markers at all) should still be contributed as a
-        single failed run so ``compute_eao_curve`` does not receive an empty
-        list."""
+        """A trajectory where every recovery attempt crashed (no INITIALIZATION
+        markers at all) contributes one length-1 failed run per crash, like any other
+        orphan crash, so ``compute_eao_curve`` never receives an empty list."""
         from vot.region import Special, SpecialCode
 
         regions = [Special(SpecialCode.CRASH) for _ in range(5)]
 
         overlaps_all, weights_all, success_all = self._run_eao_subcompute(regions)
 
+        self.assertEqual(success_all, [False] * 5)
+        self.assertEqual(weights_all, [1.0] * 5)
+        self.assertEqual([len(o) for o in overlaps_all], [1] * 5)
+
+    def test_eao_curve_handles_trajectory_without_markers(self):
+        """A trajectory with no marker at all (never run) is still contributed, as a
+        single failed run spanning it."""
+        from vot.region import Special, SpecialCode
+
+        regions = [Special(SpecialCode.UNKNOWN) for _ in range(5)]
+
+        overlaps_all, weights_all, success_all = self._run_eao_subcompute(regions)
+
         self.assertEqual(success_all, [False])
         self.assertEqual(weights_all, [1.0])
-        self.assertEqual(len(overlaps_all), 1)
-        self.assertEqual(len(overlaps_all[0]), 5)
+        self.assertEqual([len(o) for o in overlaps_all], [5])
 
     def test_per_frame_times_keeps_frame_indices_and_drops_zeros(self):
         """``_per_frame_times`` returns ``(frame_index, elapsed)`` for every frame
@@ -418,10 +429,9 @@ class Tests(unittest.TestCase):
         for frame, fps in per_frame_fps[3:]:
             self.assertAlmostEqual(fps, 4.0)
 
-    def test_accuracy_robustness_surfaces_crash_count(self):
-        """``AccuracyRobustness`` exposes a separate Crashes measure and
-        folds the crash count into the AR exp-decay so crashing trackers
-        don't hide behind unchanged Robustness."""
+    def test_accuracy_robustness_counts_every_interruption(self):
+        """Robustness is the number of interruptions, ``R = F + C``: a crash forces a
+        reset exactly like a tracking failure, and both stay visible as columns."""
         import math
         from unittest.mock import MagicMock
 
@@ -459,13 +469,183 @@ class Tests(unittest.TestCase):
         analysis = AccuracyRobustness()
         result = analysis.subcompute(experiment, MagicMock(), sequence, [])
 
-        accuracy, failures, crashes, ar, frames = result
+        accuracy, robustness, failures, crashes, ar, frames = result
         self.assertEqual(failures, 1)
         self.assertEqual(crashes, 2)
+        self.assertEqual(robustness, 3)
         self.assertEqual(frames, len(regions))
-        # AR exp-decay uses (failures + crashes) — sanity check the value.
-        expected_ar_x = math.exp(-((failures + crashes) / len(regions)) * analysis.sensitivity)
-        self.assertAlmostEqual(ar[0], expected_ar_x, places=6)
+        self.assertAlmostEqual(ar[0], math.exp(-(robustness / len(regions)) * analysis.sensitivity), places=12)
+        self.assertEqual(ar[1], accuracy)
+
+        # The columns are described in the order the values are returned.
+        names = [d.name for d in analysis.describe() if d is not None]
+        self.assertEqual(names, ["Accuracy", "Robustness", "Failures", "Crashes", "AR plot"])
+
+    @staticmethod
+    def _supervised_run(length, failures=(), crashes=()):
+        """A trajectory shaped the way ``SupervisedExperiment`` writes one (with
+        ``skip_initialize=1``): the tracker is (re)initialized on the frame after every
+        interruption, a crash may hit any frame including an initialization, and a
+        failure can only happen on an update. Every other frame tracks the groundtruth
+        perfectly. Failure frames must therefore not directly follow an interruption."""
+        from vot.region import Rectangle, Special, SpecialCode
+        from vot.tracker.results import Trajectory
+
+        trajectory = Trajectory(length)
+        needs_init = True
+        for frame in range(length):
+            if frame in crashes:
+                trajectory.set(frame, Special(SpecialCode.CRASH))
+                needs_init = True
+            elif needs_init:
+                assert frame not in failures, "a failure cannot fall on an initialization frame"
+                trajectory.set(frame, Special(SpecialCode.INITIALIZATION))
+                needs_init = False
+            elif frame in failures:
+                trajectory.set(frame, Special(SpecialCode.FAILURE))
+                needs_init = True
+            else:
+                trajectory.set(frame, Rectangle(0, 0, 10, 10))
+        return trajectory
+
+    def _ar_on(self, runs, length):
+        """Per-sequence ``AccuracyRobustness`` result for the given repetitions."""
+        from unittest.mock import MagicMock
+
+        from vot.analysis.supervised import AccuracyRobustness
+        from vot.experiment.multirun import SupervisedExperiment
+        from vot.region import Rectangle
+
+        experiment = MagicMock(spec=SupervisedExperiment)
+        experiment.gather.return_value = runs
+
+        sequence = MagicMock()
+        sequence.groundtruth.return_value = [Rectangle(0, 0, 10, 10) for _ in range(length)]
+        sequence.size = (100, 100)
+        sequence.__len__ = lambda self: length
+
+        return AccuracyRobustness().subcompute(experiment, MagicMock(), sequence, [])
+
+    def test_robustness_is_mean_interruptions_over_repetitions(self):
+        """With several repetitions, F and C are means of the per-run counts and R is
+        their sum, which is the mean of the per-run interruption counts."""
+        runs = [
+            self._supervised_run(40, failures=(5, 20), crashes=(30,)),   # 3 interruptions
+            self._supervised_run(40, failures=(7,)),                     # 1
+            self._supervised_run(40, crashes=(0, 9, 10, 21)),            # 4, two on an init
+        ]
+        _, robustness, failures, crashes, _, frames = self._ar_on(runs, 40)
+
+        self.assertAlmostEqual(failures, 3 / 3)
+        self.assertAlmostEqual(crashes, 5 / 3)
+        self.assertEqual(robustness, failures + crashes)
+        self.assertAlmostEqual(robustness, (3 + 1 + 4) / 3)
+        self.assertEqual(frames, 40)
+
+    def test_robustness_without_crashes_is_the_failure_count(self):
+        """A tracker that never crashes gets the robustness of the official toolkit:
+        the mean number of FAILURE markers per run."""
+        runs = [self._supervised_run(30, failures=(4, 11)), self._supervised_run(30, failures=(8,))]
+        _, robustness, failures, crashes, ar, _ = self._ar_on(runs, 30)
+
+        # The official toolkit counts the raw FAILURE markers of every run.
+        official = sum(len(run.markers()[1]) for run in runs) / len(runs)
+        self.assertEqual(crashes, 0)
+        self.assertEqual(robustness, failures)
+        self.assertEqual(robustness, official)
+
+    def test_average_accuracy_robustness_is_length_weighted_and_additive(self):
+        """Aggregation weights every column by sequence length; ``R = F + C`` still
+        holds, equals the weighted mean of the per-sequence robustness, and the AR
+        point uses the mean sequence length."""
+        import math
+        from unittest.mock import MagicMock
+
+        from vot.analysis.supervised import AverageAccuracyRobustness
+        from vot.utilities.data import Grid
+
+        short = self._ar_on([self._supervised_run(20, failures=(5,), crashes=(12,))], 20)
+        long = self._ar_on([self._supervised_run(100, failures=(10, 40, 70))], 100)
+
+        # One tracker row over two sequences, as the aggregator receives it.
+        results = Grid(1, 2)
+        results[0, 0] = short
+        results[0, 1] = long
+
+        analysis = AverageAccuracyRobustness()
+        accuracy, robustness, failures, crashes, ar, length = analysis.aggregate(MagicMock(), [], results.row(0))
+
+        self.assertAlmostEqual(failures, (20 * 1 + 100 * 3) / 120)
+        self.assertAlmostEqual(crashes, (20 * 1 + 100 * 0) / 120)
+        self.assertEqual(robustness, failures + crashes)
+        self.assertAlmostEqual(robustness, (20 * short[1] + 100 * long[1]) / 120)
+        self.assertAlmostEqual(accuracy, (20 * short[0] + 100 * long[0]) / 120)
+        self.assertEqual(length, 60)
+        self.assertAlmostEqual(ar[0], math.exp(-(robustness / 60) * analysis.analysis.sensitivity), places=12)
+
+        names = [d.name for d in analysis.describe() if d is not None]
+        self.assertEqual(names, ["Accuracy", "Robustness", "Failures", "Crashes", "AR plot"])
+
+    def test_failure_curves_add_up_and_end_at_the_counts(self):
+        """The cumulative curves satisfy ``R(t) = F(t) + C(t)`` at every frame and end
+        at the per-sequence counts."""
+        from unittest.mock import MagicMock
+
+        from vot.analysis.failures import SequenceFailureCurve
+        from vot.experiment.multirun import SupervisedExperiment
+
+        runs = [self._supervised_run(25, failures=(4, 18), crashes=(10,)),
+                self._supervised_run(25, crashes=(6,))]
+
+        experiment = MagicMock(spec=SupervisedExperiment)
+        experiment.gather.return_value = runs
+        sequence = MagicMock()
+        sequence.objects.return_value = ["object"]
+        sequence.__len__ = lambda self: 25
+
+        robustness, failures, crashes, frames = SequenceFailureCurve().subcompute(experiment, MagicMock(), sequence, [])
+
+        self.assertEqual(frames, 25)
+        self.assertEqual(len(robustness), 25)
+        for r, f, c in zip(robustness, failures, crashes):
+            self.assertEqual(r, f + c)
+        self.assertTrue(all(b >= a for a, b in zip(robustness, robustness[1:])))
+        self.assertAlmostEqual(failures[-1], 2 / 2)
+        self.assertAlmostEqual(crashes[-1], 2 / 2)
+        self.assertAlmostEqual(robustness[-1], self._ar_on(runs, 25)[1])
+
+    def test_eao_counts_one_failed_run_per_crash_without_any_init(self):
+        """A trajectory that only ever crashed yields one failed run per crash, the
+        same as when a successful initialization precedes the crashes. It used to
+        collapse into a single run, so adding one working init changed the count."""
+        from vot.region import Rectangle, Special, SpecialCode
+
+        crash, unknown = Special(SpecialCode.CRASH), Special(SpecialCode.UNKNOWN)
+        only_crashes = [crash, unknown, crash, unknown, crash, unknown]
+
+        overlaps_all, weights_all, success_all = self._run_eao_subcompute(only_crashes)
+        self.assertEqual(success_all, [False, False, False])
+        self.assertEqual(weights_all, [1.0, 1.0, 1.0])
+        self.assertEqual([len(o) for o in overlaps_all], [1, 1, 1])
+
+        # The same three interruptions with one successful initialization before the
+        # first of them: still three failed runs.
+        prefixed = [Special(SpecialCode.INITIALIZATION), Rectangle(0, 0, 10, 10), crash, unknown] + only_crashes[2:]
+        _, _, success_prefixed = self._run_eao_subcompute(prefixed)
+        self.assertEqual(success_prefixed, [False, False, False])
+
+    def test_analysis_identifier_depends_on_toolkit_version(self):
+        """Cached results are keyed by the analysis identifier; it changes with the
+        toolkit version so a new release never reads values cached by an old one."""
+        from unittest.mock import patch
+
+        from vot.analysis.supervised import AccuracyRobustness
+
+        current = AccuracyRobustness().identifier
+        with patch("vot.analysis.__version__", "0.0.0"):
+            other = AccuracyRobustness().identifier
+        self.assertNotEqual(current, other)
+        self.assertEqual(current, AccuracyRobustness().identifier)
 
     def test_vos_perfect_masks(self):
         import numpy as np

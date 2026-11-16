@@ -181,6 +181,58 @@ class TestFailureHeatmap(unittest.TestCase):
         self.assertEqual(cells["1"], 2.0)  # mean of 1 and 3, not the sum 4
         self.assertEqual(cells["2"], 5.0)  # singleton column unchanged
 
+    def _heatmap_items(self, failure_cells, crash_cells):
+        """Runs the heatmap for one tracker over two single-sequence columns with the
+        given per-sequence counts and returns ``{identifier: {column: value}}`` in
+        emission order."""
+        import asyncio
+        from unittest.mock import MagicMock
+
+        from vot.experiment.multirun import SupervisedExperiment
+        from vot.report import VegaSpec
+        from vot.report.heatmap import FailureHeatmap
+
+        class _Grid:
+            def __init__(self, cells):
+                self._cells = cells
+
+            def __getitem__(self, key):
+                return (self._cells[key],)
+
+        cells = {"FailureCount": failure_cells, "CrashCount": crash_cells}
+
+        class _Stubbed(FailureHeatmap):
+            async def _single_result(self, analysis, experiment, trackers, sequences):
+                return _Grid(cells[type(analysis).__name__])
+
+        experiment = MagicMock(spec=SupervisedExperiment)
+        experiment.identifier = "exp"
+        experiment.gather.return_value = [object()]
+
+        report = _Stubbed(axis="name", pattern=r"_(\d+)x")
+        sequences = [_FakeSequence("a_1x"), _FakeSequence("b_2x")]
+        items = asyncio.run(report.perexperiment(experiment, [_FakeTracker("t0", "T0", "Cat")], sequences))
+
+        return {item.identifier: {v["Column"]: v["Value"] for v in item.spec["data"]["values"]}
+                for item in items if isinstance(item, VegaSpec)}
+
+    def test_robustness_heatmap_is_failures_plus_crashes(self):
+        """With crashes present the report leads with a robustness heatmap whose cells
+        are the failures and crashes cells added up."""
+        heatmaps = self._heatmap_items({(0, 0): 1.0, (0, 1): 3.0}, {(0, 0): 2.0, (0, 1): 0.0})
+
+        self.assertEqual(list(heatmaps), ["robustness_heatmap_exp", "failures_heatmap_exp", "crashes_heatmap_exp"])
+        for column in ("1", "2"):
+            self.assertEqual(heatmaps["robustness_heatmap_exp"][column],
+                             heatmaps["failures_heatmap_exp"][column] + heatmaps["crashes_heatmap_exp"][column])
+        self.assertEqual(heatmaps["robustness_heatmap_exp"], {"1": 3.0, "2": 3.0})
+
+    def test_no_crashes_yields_only_the_failures_heatmap(self):
+        """Without crashes robustness equals failures, so a single heatmap is emitted."""
+        heatmaps = self._heatmap_items({(0, 0): 1.0, (0, 1): 3.0}, {(0, 0): 0.0, (0, 1): 0.0})
+
+        self.assertEqual(list(heatmaps), ["failures_heatmap_exp"])
+
     def test_vega_spec_orders_axes_explicitly(self):
         """The Vega spec pins both axis orders: numeric column order (the default
         lexicographic ordinal sort renders '10' before '2') and the registry

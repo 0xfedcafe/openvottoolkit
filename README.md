@@ -9,6 +9,31 @@ If you are looking for the old Matlab version, you can find an archived reposito
 
 Usage largely follows the upstream toolkit; consult its [documentation](http://vot-toolkit.readthedocs.io/), noting that it describes the official project and may not reflect this fork's changes. Please report issues with this fork on its own issue tracker rather than the VOT initiative's channels.
 
+Differences from the official toolkit
+-------------------------------------
+
+Results produced by this fork are not always numerically identical to those of the official toolkit. The differences that change reported numbers are listed here; state the toolkit you used when you publish results.
+
+**Tracker crashes are recovered, not fatal.** In a supervised experiment the official toolkit aborts a sequence when the tracker process raises or times out, so a crashing tracker gets no result. This fork restarts the tracker, marks the frame as a crash and re-initializes after the usual `skip_initialize` frames. Set `recover: false` on the experiment to get the official behaviour.
+
+**Robustness counts every interruption.** For a sequence with `K` stored repetitions, let `f_k` be the number of tracking failures (overlap with the groundtruth at or below `failure_overlap`) and `c_k` the number of crashes in repetition `k`. A frame carries at most one of the two markers, and either one forces a reset. The report shows three columns:
+
+| Column | Definition |
+| --- | --- |
+| Failures `F` | `(1/K) * sum_k f_k` |
+| Crashes `C` | `(1/K) * sum_k c_k` |
+| Robustness `R` | `F + C` |
+
+A tracker that never crashes has `R = F`, which is the robustness of the official toolkit. Over several sequences each column is averaged with the sequence length as the weight, as in the official toolkit, so `R = F + C` holds there as well. Robustness is a count of resets per run, not a rate per frame. The AR plot uses `exp(-S * R / N)` and the expected average overlap ends a run at a failure or a crash alike. The failure heatmap report adds a robustness heatmap (the cell-wise sum of the failures and crashes heatmaps) whenever a tracker crashed.
+
+**Expected average overlap is not truncated.** A run that ended in a failure is zero-padded by definition, so the EAO curve extends to the longest sequence instead of stopping at the tracker's longest run. The official Python toolkit averages a score interval only over the columns a tracker reached, which raises the EAO of trackers that fail often; this fork averages every tracker over the same interval.
+
+**Speed is pooled.** Frames per second are the number of timed frames divided by their total time, with every (re)initialization frame excluded, rather than the mean of per-frame rates.
+
+**Result files with crashes are not portable.** Crash frames are stored with a special code the official toolkit does not know, so it would ignore them when analysing such results. Results without crashes are interchangeable.
+
+**Cached analyses are tied to the toolkit version.** A new version recomputes instead of reusing values cached by an older one.
+
 Developers
 ----------
 

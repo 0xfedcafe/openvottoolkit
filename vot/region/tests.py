@@ -243,6 +243,25 @@ class TestRegionModule(unittest.TestCase):
         rect = Rectangle(10, 10, 5, 5)
         self.assertAlmostEqual(calculate_overlap(rect, Mask.convert(rect)), 1.0)
 
+    def test_rectangle_mask_round_trip_keeps_extent(self):
+        """Mask bounds are inclusive pixel indices: converting a mask back to a
+        rectangle must not drop the last row and column."""
+        import numpy as np
+
+        from vot.region import Rectangle, Mask
+
+        rect = Rectangle(2, 3, 4, 5)
+        back = Rectangle.convert(Mask.convert(rect))
+        self.assertEqual((back.x, back.y, back.width, back.height), (2, 3, 4, 5))
+
+        pixel = np.zeros((6, 6), dtype=np.uint8)
+        pixel[4, 1] = 1
+        single = Rectangle.convert(Mask(pixel))
+        self.assertEqual((single.x, single.y, single.width, single.height), (1, 4, 1, 1))
+
+        empty = Rectangle.convert(Mask(np.zeros((6, 6), dtype=np.uint8)))
+        self.assertTrue(empty.is_empty())
+
     def test_read_readonly_binary_trajectory(self):
         """A read-only binary trajectory must still be read as binary (peeked with 'rb')."""
         import os
