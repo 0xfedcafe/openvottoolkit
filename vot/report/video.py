@@ -10,9 +10,9 @@ import numpy.typing as npt
 
 from attributee import Boolean
 
-from vot.dataset import Sequence
+from vot.dataset import FrameList, Sequence
 from vot.dataset.proxy import FrameMapSequence
-from vot.region import SpecialCode, is_special
+from vot.region import Region, SpecialCode, is_special
 from vot.region.shapes import Mask
 from vot.tracker import Tracker
 from vot.tracker.results import Trajectory
@@ -56,7 +56,7 @@ class _PreviewRun:
     """Position of the run in ``gather()``'s trajectory list; ``None`` draws every trajectory."""
 
 
-def _region_bounds(region) -> tuple[int, int, int, int] | None:
+def _region_bounds(region: Region | None) -> tuple[int, int, int, int] | None:
     """Returns the ``(x1, y1, x2, y2)`` bounding box of a shape region, or ``None`` for
     special / empty regions that have no spatial extent."""
     from vot.region.shapes import Shape
@@ -78,7 +78,7 @@ class _LabeledObjectVideo(ObjectVideo):
     :meth:`set_box_label`), so trackers stacked into a single video can be told apart.
     """
 
-    def __init__(self, identifier: str, frames, fps: int = 10, traits: Traits = None,
+    def __init__(self, identifier: str, frames: FrameList, fps: int = 10, traits: Traits = None,
                  label: str | None = None, abs_frames: list[int] | None = None,
                  image_cache: MutableMapping | None = None, cache_key: str | None = None) -> None:
         super().__init__(identifier, frames, fps=fps, traits=traits)
@@ -376,17 +376,18 @@ class VideoWriterOpenCV(VideoWriter):
 class VideoWriterGif(VideoWriter):
     """Pillow-backed writer for animated GIF output."""
 
-    def __init__(self, filename: str, fps: int = 30):
+    def __init__(self, filename: str, fps: int = 30) -> None:
         super().__init__(filename, fps)
-        self._frames = []
+        # ``Any`` because Pillow is imported lazily in ``__call__``.
+        self._frames: list[Any] = []
 
-    def __call__(self, frame):
+    def __call__(self, frame: npt.NDArray[np.uint8]) -> None:
         """Append one RGB frame to the GIF."""
         from PIL import Image
 
         self._frames.append(Image.fromarray(frame).convert("RGB"))
 
-    def close(self):
+    def close(self) -> None:
         """Write all accumulated frames to the animated GIF."""
         if not self._frames:
             return
@@ -636,7 +637,7 @@ class PreviewVideos(SeparableReport):
 
         return video
 
-    async def perexperiment(self, experiment: Experiment, trackers: list[Tracker], sequences: list[Sequence]):
+    async def perexperiment(self, experiment: Experiment, trackers: list[Tracker], sequences: list[Sequence]) -> list[ObjectVideo]:
         """Generate per-sequence videos, optionally split per tracker.
 
         For a multistart experiment each anchor run becomes its own video, trimmed to the
@@ -701,6 +702,6 @@ class PreviewVideos(SeparableReport):
 
         return videos
 
-    def compatible(self, experiment):
+    def compatible(self, experiment: Experiment) -> bool:
         """Restrict this report element to experiments that expose gathered trajectories."""
         return isinstance(experiment, _VIDEO_EXPERIMENTS)

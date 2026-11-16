@@ -5,12 +5,12 @@ import os
 import yaml
 import collections
 import datetime
-from typing import Any
+from typing import IO, Any
 import numpy as np
 
 from vot.utilities.data import Grid
 
-def open_utf8(path, mode='r'):
+def open_utf8(path: str | os.PathLike[str], mode: str = 'r') -> IO[Any]:
     """Open a file with UTF-8 encoding.
 
     :param path: Path to the file.
@@ -21,7 +21,7 @@ def open_utf8(path, mode='r'):
     :rtype: file object"""
     return open(path, mode, encoding='utf-8')
 
-def touch(path, overwrite=True, content=""):
+def touch(path: str | os.PathLike[str], overwrite: bool = True, content: str | None = "") -> None:
     """Create an empty file at the specified path.
 
     :param path: Path to the file to be created.

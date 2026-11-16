@@ -395,7 +395,7 @@ class Coverage:
 class ScatterPlot(Plot):
     """A scatter plot."""
 
-    def draw(self, key, data) -> None:
+    def draw(self, key: typing.Any, data: typing.Any) -> None:
         """Draws the data on the plot."""
         if data is None or len(data) != 2:
             return
@@ -407,7 +407,7 @@ class ScatterPlot(Plot):
 class LinePlot(Plot):
     """A line plot."""
 
-    def draw(self, key, data) -> None:
+    def draw(self, key: typing.Any, data: typing.Any) -> None:
         """Draws the data on the plot."""
         if data is None or len(data) < 1:
             return
@@ -432,7 +432,7 @@ class ObjectVideo(Video):
         super().__init__(identifier, frames, fps=fps, traits=traits)
         self._regions = {}
 
-    def draw(self, frame: int, key, data) -> None:
+    def draw(self, frame: int, key: typing.Any, data: typing.Any) -> None:
         """Draws the data on the frame."""
         from vot.region import Region
         assert isinstance(data, Region)
@@ -472,7 +472,7 @@ class ObjectVideo(Video):
 
 
 
-def generate_serialized(trackers: list[Tracker], sequences: list[Sequence], results, storage: "Storage", serializer: str, name: str) -> None:
+def generate_serialized(trackers: list[Tracker], sequences: list[Sequence], results: typing.Mapping["Experiment", typing.Mapping[typing.Any, typing.Any]], storage: "Storage", serializer: str, name: str) -> None:
     """Generates a serialized report of the results."""
 
     from vot.utilities.io import JSONEncoder, YAMLEncoder
@@ -501,7 +501,7 @@ def generate_serialized(trackers: list[Tracker], sequences: list[Sequence], resu
     else:
         raise RuntimeError("Unknown serializer")
 
-def configure_axes(figure: Figure, rect: AxesRect | None = None, _=None) -> PlotAxes:
+def configure_axes(figure: Figure, rect: AxesRect | None = None, _: Traits = None) -> PlotAxes:
     """Configures the axes of the plot."""
 
     axes = PlotAxes(figure, (0.0, 0.0, 1.0, 1.0) if rect is None else rect)
@@ -549,8 +549,8 @@ class PlotStyle(object):
 
 
 StyleFactory = typing.Callable[[int], PlotStyle]
-AxesFactory = typing.Callable[[Figure, AxesRect | None, str | None], PlotAxes]
-FigureFactory = typing.Callable[[str | None], Figure]
+AxesFactory = typing.Callable[[Figure, AxesRect | None, Traits], PlotAxes]
+FigureFactory = typing.Callable[[Traits], Figure]
 
 
 def _get_default_colormap() -> colors.Colormap:
@@ -609,18 +609,18 @@ class Legend(object):
         self._counter = 0
         self._style_factory = style_factory
 
-    def _number(self, key) -> int:
+    def _number(self, key: typing.Hashable) -> int:
         """Returns the number for a key."""
         if not key in self._mapping:
             self._mapping[key] = self._counter
             self._counter += 1
         return self._mapping[key]
 
-    def number(self, key) -> int:
+    def number(self, key: typing.Hashable) -> int:
         """Returns the stable style index assigned to a key (assigning one on first use)."""
         return self._number(key)
 
-    def __getitem__(self, key) -> PlotStyle:
+    def __getitem__(self, key: typing.Hashable) -> PlotStyle:
         """Returns the style for a key."""
         number = self._number(key)
         return self._style_factory(number)
@@ -633,7 +633,7 @@ class Legend(object):
         """Returns the keys of the legend."""
         return self._mapping.keys()
 
-    def figure(self, key) -> Figure:
+    def figure(self, key: typing.Hashable) -> Figure:
         """Returns a figure for a key."""
         style = self[key]
         figure = Figure(figsize=(0.1, 0.1))  # TODO: hardcoded
@@ -654,16 +654,16 @@ class StyleManager(Attributee):
 
     _context = threading.local()
 
-    def __init__(self, **kwargs):
+    def __init__(self, **kwargs: typing.Any) -> None:
         """Initializes a new instance of the StyleManager class."""
         super().__init__(**kwargs)
         self._legends = dict()
 
-    def __getitem__(self, key) -> PlotStyle:
+    def __getitem__(self, key: typing.Hashable) -> PlotStyle:
         """Gets the style for the given key."""
         return self.plot_style(key)
 
-    def legend(self, key) -> Legend:
+    def legend(self, key: typing.Hashable) -> Legend:
         """Gets the legend for a given key."""
         if inspect.isclass(key):
             klass = key
@@ -675,16 +675,16 @@ class StyleManager(Attributee):
 
         return self._legends[klass]
 
-    def plot_style(self, key) -> PlotStyle:
+    def plot_style(self, key: typing.Hashable) -> PlotStyle:
         """Gets the plot style for a given key."""
         return self.legend(key)[key]
 
-    def make_axes(self, figure: Figure, rect: AxesRect | None = None, trait: str | None = None) -> PlotAxes:
+    def make_axes(self, figure: Figure, rect: AxesRect | None = None, trait: Traits = None) -> PlotAxes:
         """Makes the axes for a given figure."""
         axes_factory = typing.cast(AxesFactory, self.axes)
         return axes_factory(figure, rect, trait)
 
-    def make_figure(self, trait: str | None = None) -> tuple[Figure, PlotAxes]:
+    def make_figure(self, trait: Traits = None) -> tuple[Figure, PlotAxes]:
         """Makes the figure for a given trait.
 
         :param trait: The trait for which to make the figure.
@@ -906,7 +906,7 @@ def generate_document(workspace: "Workspace", trackers: list[Tracker], format: s
     from vot import config
     from vot.report.common import StackAnalysesTable, StackAnalysesPlots, SequenceSpeedPlots
 
-    def merge_tree(src, dest):
+    def merge_tree(src: typing.Mapping[str, list], dest: dict[str, list]) -> None:
 
         for key, value in src.items():
             if not key in dest:        
@@ -1031,7 +1031,7 @@ def generate_document(workspace: "Workspace", trackers: list[Tracker], format: s
 
         report_storage = workspace.storage.substorage("reports").substorage(name)
 
-        def only_plots(reports, storage: "Storage"):
+        def only_plots(reports: typing.Mapping[str, list], storage: "Storage") -> None:
             """Filter out all non-plot items from the report and save them to storage.
 
             :param reports: The reports to filter.

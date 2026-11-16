@@ -81,7 +81,7 @@ class MultiStartExperiment(Experiment):
 
         return complete, files, results
 
-    def gather(self, tracker: Tracker, sequence: Sequence, objects=None, pad: bool = False) -> list[Trajectory | None]:
+    def gather(self, tracker: Tracker, sequence: Sequence, objects: list[str] | None = None, pad: bool = False) -> list[Trajectory | None]:
         """Gather anchor trajectories, remapped to absolute sequence coordinates.
 
         Each anchor run is stored over an anchor-relative proxy sequence (see :meth:`execute`),

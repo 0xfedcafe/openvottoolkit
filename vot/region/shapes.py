@@ -19,7 +19,7 @@ class Shape(Region, ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def resize(self, factor=1) -> "Shape":
+    def resize(self, factor: float = 1.0) -> "Shape":
         """Resize the region by the given factor."""
         raise NotImplementedError
 
@@ -57,7 +57,7 @@ class Shape(Region, ABC):
 
 class Rectangle(Shape):
     """Rectangle region class for representing rectangular regions."""
-    def __init__(self, x: float = 0.0, y: float = 0.0, width: float = 0.0, height: float = 0.0):
+    def __init__(self, x: float = 0.0, y: float = 0.0, width: float = 0.0, height: float = 0.0) -> None:
         """Constructor for rectangle region.
 
         :param x: X coordinate of the top left corner. Defaults to 0.

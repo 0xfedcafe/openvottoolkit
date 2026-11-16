@@ -26,7 +26,7 @@ class Transformer(Attributee):
     Transformers are used to generate new modified sequences from existing ones.
     """
 
-    def __init__(self, cache: FilesystemStorage | None, **kwargs):
+    def __init__(self, cache: FilesystemStorage | None, **kwargs: typing.Any) -> None:
         """Initialize the transformer.
 
         :param cache: The cache to be used for storing generated sequences.

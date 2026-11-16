@@ -3,6 +3,7 @@ import io
 import datetime
 from typing import Any
 
+from matplotlib.figure import Figure as MplFigure
 from pylatex.base_classes import Container
 from pylatex.package import Package
 from pylatex import Document, Section, Command, LongTable, MultiColumn, Figure, UnsafeCommand
@@ -29,24 +30,24 @@ class Chunk(Container):
         """
         return self.dumps_content()
 
-def strip_comments(src, wrapper=True):
+def strip_comments(src: str, wrapper: bool = True) -> str:
     """Strips comments from a LaTeX source file."""
     return "\n".join([line for line in src.split("\n") if not line.startswith("%") and (wrapper or not line.startswith(r"\makeat"))])
 
-def insert_figure(figure):
+def insert_figure(figure: Plot) -> NoEscape:
     """Inserts a figure into a LaTeX document."""
     buffer = io.StringIO()
     figure.save(buffer, "PGF")
     return NoEscape(strip_comments(buffer.getvalue()))
 
-def insert_mplfigure(figure, wrapper=True):
+def insert_mplfigure(figure: MplFigure, wrapper: bool = True) -> NoEscape:
     """Inserts a matplotlib figure into a LaTeX document."""
     buffer = io.StringIO()
     figure.savefig(buffer, format="PGF", bbox_inches='tight', pad_inches=0.01)
     return NoEscape(strip_comments(buffer.getvalue(), wrapper))
 
 
-def generate_symbols(container, trackers):
+def generate_symbols(container: Container | list[Any], trackers: list[Tracker]) -> None:
     """Generates a LaTeX command for each tracker.
 
     The command is named after the tracker reference and contains the tracker symbol.
@@ -84,7 +85,7 @@ def generate_latex_document(
 
     order_marks = {1: "first", 2: "second", 3: "third"}
 
-    def format_cell(value, order):
+    def format_cell(value: object, order: int | None) -> str | Command:
         """Formats a cell in the data table."""
         cell = format_value(value)
         if order in order_marks:
@@ -110,7 +111,7 @@ def generate_latex_document(
     doc.preamble.append(UnsafeCommand('newcommand', r'\third', options=1, extra_arguments=r'{\color{blue} #1 }'))
 
     # TODO: make table more general (now it assumes a tracker per row)
-    def make_table(doc, table):
+    def make_table(doc: Document, table: Table) -> None:
 
         if len(table.header[2]) == 0:
             logger.debug("No measures found, skipping table")

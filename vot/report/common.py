@@ -3,6 +3,7 @@ import os
 import re
 import math
 from collections.abc import Iterator
+from typing import Any
 
 from attributee import Nested, String, List
 
@@ -45,7 +46,7 @@ def extract_measures_table(trackers: list[Tracker], results: dict) -> Table:
     table_data = dict()
     column_order = []
 
-    def safe(value, default):
+    def safe(value: Any, default: Any) -> Any:
         return value if not value is None else default
 
     for experiment, eresults in results.items():
@@ -305,7 +306,7 @@ class SequenceSpeedPlots(SeparableReport):
 
         return plots
 
-    def compatible(self, experiment):
+    def compatible(self, experiment: "Experiment") -> bool:
         from vot.experiment.multirun import MultiRunExperiment
         from vot.experiment.multistart import MultiStartExperiment
         return isinstance(experiment, (MultiRunExperiment, MultiStartExperiment))
@@ -353,7 +354,7 @@ class SequenceFailureCurvePlots(SeparableReport):
 
         return plots
 
-    def compatible(self, experiment):
+    def compatible(self, experiment: "Experiment") -> bool:
         from vot.experiment.multirun import SupervisedExperiment
         return isinstance(experiment, SupervisedExperiment)
 
@@ -391,6 +392,6 @@ class SequenceOverlapPlots(SeparableReport):
 
         return plots
 
-    def compatible(self, experiment):
+    def compatible(self, experiment: "Experiment") -> bool:
         from vot.experiment.multirun import MultiRunExperiment
         return isinstance(experiment, MultiRunExperiment)

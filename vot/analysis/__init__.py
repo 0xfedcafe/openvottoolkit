@@ -100,7 +100,7 @@ class Label(Result):
     Can have a set of possible values.
     """
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
         """Constructor."""
         super().__init__(*args, **kwargs)
 
@@ -155,7 +155,7 @@ class Measure(Result):
 class Drawable(Result):
     """Base class for results that can be visualized in plots."""
 
-    def __init__(self, name: str, abbreviation: str | None = None, trait: str | None = None):
+    def __init__(self, name: str, abbreviation: str | None = None, trait: str | None = None) -> None:
         """Constructor.
 
         :param name: Name of the result, used in reports.
@@ -183,7 +183,7 @@ class Multidimensional(Drawable):
         minimal: TSequence[float] | None = None,
         maximal: TSequence[float] | None = None,
         labels: TSequence[str] | None = None,
-        trait: str | None = None):
+        trait: str | None = None) -> None:
         """Constructor for Multidimensional class.
 
             name {str} -- Name of the measure, used in reports
@@ -246,7 +246,7 @@ class Plot(Drawable):
     """
 
     def __init__(self, name: str, abbreviation: str | None = None, wrt: str = "frames", minimal: float | None = None, \
-        maximal: float | None = None, trait: str | None = None):
+        maximal: float | None = None, trait: str | None = None) -> None:
         """Constructor for Plot class.
 
             name {str} -- Name of the measure, used in reports
@@ -299,7 +299,7 @@ class Analysis(Attributee):
 
     name = String(default=None, description="Name of the analysis")
 
-    def __init__(self, **kwargs):
+    def __init__(self, **kwargs: Any) -> None:
         """Constructor for Analysis class."""
         super().__init__(**kwargs)
         self._identifier_cache: str | None = None
@@ -389,11 +389,11 @@ class Analysis(Attributee):
         """Returns whether the analysis should be cached."""
         return True
 
-    def commit(self, experiment: Experiment, trackers: list[Tracker], sequences: list[Sequence]):
+    def commit(self, experiment: Experiment, trackers: list[Tracker], sequences: list[Sequence]) -> "AnalysisFuture":
         """Commits the analysis for execution on default processor."""
         return AnalysisProcessor.commit_default(self, experiment, trackers, sequences)
 
-    def run(self, experiment: Experiment, trackers: list[Tracker], sequences: list[Sequence]):
+    def run(self, experiment: Experiment, trackers: list[Tracker], sequences: list[Sequence]) -> Grid:
         """Runs the analysis on default processor."""
         return AnalysisProcessor.run_default(self, experiment, trackers, sequences)
 
@@ -430,7 +430,7 @@ class SeparableAnalysis(Analysis, Generic[_T_Tracker, _T_Sequence]):
         :returns: Tuple of results of the analysis."""
         raise NotImplementedError()
 
-    def __init__(self, **kwargs):
+    def __init__(self, **kwargs: Any) -> None:
         """Initializes the analysis.
 
         The axes semantic description is checked to be compatible with the dependencies.
@@ -591,7 +591,7 @@ class SequenceAggregator(Analysis): # pylint: disable=W0223
     sequences.
     """
 
-    def __init__(self, **kwargs):
+    def __init__(self, **kwargs: Any) -> None:
         """Base constructor."""
         super().__init__(**kwargs)
         # We only support one dependency in aggregator ...
@@ -674,5 +674,5 @@ class SequenceSeparableAnalysis(SeparableAnalysis[list[Tracker], Sequence]):
 
 analysis_registry = Registry("analysis")
 
-from .processor import process_stack_analyses, AnalysisProcessor, AnalysisError
+from .processor import process_stack_analyses, AnalysisProcessor, AnalysisError, AnalysisFuture
 

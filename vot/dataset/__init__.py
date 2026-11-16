@@ -13,7 +13,7 @@ import os
 
 from collections import namedtuple
 from abc import abstractmethod, ABC
-from typing import Mapping, Iterator, Callable, overload
+from typing import Any, Mapping, Iterator, Callable, overload
 
 from PIL.Image import Image
 import numpy as np
@@ -33,7 +33,7 @@ class DatasetException(ToolkitException):
     """Dataset and sequence related exceptions."""
     pass
 
-def pad_to_length(items: list, length: int, fill) -> list:
+def pad_to_length(items: list, length: int, fill: Any) -> list:
     """Right-pad ``items`` in place to ``length`` with ``fill`` (no-op if already long enough)."""
     if len(items) < length:
         items += [fill] * (length - len(items))

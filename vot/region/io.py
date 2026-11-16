@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
 from typing import Any, IO
 import io
 
@@ -11,7 +12,7 @@ import numpy.typing as npt
 import numba
 
 @numba.njit(cache=True)
-def mask_to_rle(m, maxstride=100000000):
+def mask_to_rle(m: npt.NDArray, maxstride: int = 100000000) -> list[int]:
     """Converts a binary mask to RLE encoding. This is a Numba decorated function that
     is compiled just-in-time for faster execution.
 
@@ -68,7 +69,7 @@ def mask_to_rle(m, maxstride=100000000):
     return rle
 
 @numba.njit(cache=True)
-def rle_to_mask(rle, width, height):
+def rle_to_mask(rle: npt.NDArray | list[int], width: int, height: int) -> npt.NDArray[np.uint8]:
     """Converts RLE encoding to a binary mask. This is a Numba decorated function that
     is compiled just-in-time for faster execution.
 
@@ -99,7 +100,7 @@ def rle_to_mask(rle, width, height):
     #return np.array(v, dtype=np.uint8).reshape((height, width))
     return v.reshape((height, width))
 
-def create_mask_from_string(mask_encoding):
+def create_mask_from_string(mask_encoding: Iterable[str | int]) -> tuple[npt.NDArray[np.uint8], tuple[int, int]]:
     """
     mask_encoding: a string in the following format: x0, y0, w, h, RLE
     output: mask, offset

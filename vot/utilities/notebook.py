@@ -13,6 +13,7 @@ if typing.TYPE_CHECKING:
     from vot.workspace import Workspace
     from vot.dataset import Sequence, Frame
     from vot.region import Region
+    from vot.utilities.draw import ImageDrawHandle
 
 
 def is_notebook() -> bool:
@@ -44,7 +45,7 @@ def _require_notebook_dependencies() -> tuple[typing.Any, typing.Any, typing.Any
     return display, widgets, ImageDrawHandle
 
 
-def _encode_image(handle) -> bytes:
+def _encode_image(handle: "ImageDrawHandle") -> bytes:
     with io.BytesIO() as output:
         handle.snapshot.save(output, format="PNG")
         return output.getvalue()

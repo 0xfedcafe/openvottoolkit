@@ -99,6 +99,25 @@ class TestParentWatchdog(unittest.TestCase):
         return False
 
 
+class TestFileHash(unittest.TestCase):
+    """:func:`vot.utilities.file_hash` hashes raw bytes, so the file is opened in
+    binary mode (which takes no text encoding)."""
+
+    def test_matches_hashlib(self) -> None:
+        import hashlib
+
+        from vot.utilities import file_hash
+
+        payload = b"\x00\xffvot\n" * 100
+        handle, path = tempfile.mkstemp()
+        try:
+            with os.fdopen(handle, "wb") as stream:
+                stream.write(payload)
+            self.assertEqual(file_hash(path), (hashlib.md5(payload).hexdigest(), hashlib.sha1(payload).hexdigest()))
+        finally:
+            os.remove(path)
+
+
 class TestToLogical(unittest.TestCase):
     """:func:`vot.utilities.to_logical` interprets strings and falls back to ``bool``."""
 

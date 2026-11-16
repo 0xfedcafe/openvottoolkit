@@ -497,6 +497,36 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ValueError):
             compute_j([], [None])
 
+    def test_vos_analyses_on_stubbed_runs(self):
+        """``J`` (one sequence) and ``MeanJ`` (all sequences) read trajectories through
+        ``MultiRunExperiment.gather`` and score a perfect run as 1."""
+        from unittest.mock import MagicMock
+
+        import numpy as np
+
+        from vot.analysis.vos import J, MeanJ
+        from vot.experiment.multirun import MultiRunExperiment
+        from vot.region import Mask
+
+        regions = [Mask(np.ones((10, 10), dtype=np.uint8)) for _ in range(3)]
+
+        def lookup(oid, index=None):
+            if oid != "object1":
+                return None
+            return regions if index is None else regions[index]
+
+        sequence = MagicMock()
+        sequence.__len__.return_value = len(regions)
+        sequence.size = (10, 10)
+        sequence.objects.return_value = ["object1", "_ignore"]
+        sequence.object.side_effect = lookup
+
+        experiment = MagicMock(spec=MultiRunExperiment)
+        experiment.gather.return_value = [self._make_trajectory(regions)]
+
+        self.assertEqual(J().subcompute(experiment, MagicMock(), sequence, []), (1.0,))
+        self.assertEqual(MeanJ().subcompute(experiment, MagicMock(), [sequence], []), (1.0,))
+
     def test_eao_curve_min_length_pads_failed_runs(self):
         """``compute_eao_curve`` extends failed runs as ``sum/N_s`` (the VOT2015
         zero-padding definition) out to ``min_length``. Without the extension the

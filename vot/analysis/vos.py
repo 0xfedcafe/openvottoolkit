@@ -7,26 +7,36 @@ are the intended input, but other toolkit shapes are supported as well.
 """
 
 from math import ceil, sqrt
-from typing import List, Sequence, Tuple
+from typing import Any, Callable, Sequence
 
 import numpy as np
+import numpy.typing as npt
 from attributee import Boolean, Float, String
 
-from vot.analysis import (Measure, MissingResultsException, SeparableAnalysis,
+from vot.analysis import (Measure, MissingResultsException, Result, SeparableAnalysis,
                           Sorting, TrackerSeparableAnalysis)
 from vot.dataset import Sequence as DatasetSequence
 from vot.experiment import Experiment
 from vot.experiment.multirun import MultiRunExperiment
 from vot.region import Region, Special, calculate_overlap
+from vot.region.shapes import Shape
 from vot.tracker import Tracker
 from vot.utilities.data import Grid
 
+#: Frame-wise regions; ``None`` marks a frame without a region.
+Regions = Sequence[Region | None]
+#: Image size as ``(width, height)``.
+Bounds = tuple[int, int]
+BoolMask = npt.NDArray[np.bool_]
+#: Signature shared by the per-object measures: ``(groundtruth, prediction, bounds, ignore)``.
+Metric = Callable[[Regions, Regions, Bounds | None, Regions], float]
 
-def _sequence_objects(sequence: DatasetSequence) -> List[str]:
+
+def _sequence_objects(sequence: DatasetSequence) -> list[str]:
     return [object_id for object_id in sequence.objects() if not object_id.startswith("_")]
 
 
-def _sequence_ignore(sequence: DatasetSequence, ignore_object: str) -> Sequence[Region]:
+def _sequence_ignore(sequence: DatasetSequence, ignore_object: str) -> Regions:
     ignore_regions = sequence.object(ignore_object)
     if ignore_regions is None:
         return [None] * len(sequence)
@@ -37,7 +47,7 @@ def _sequence_ignore(sequence: DatasetSequence, ignore_object: str) -> Sequence[
 
 
 def _gather_multiobject_runs(experiment: MultiRunExperiment, tracker: Tracker,
-                             sequence: DatasetSequence):
+                             sequence: DatasetSequence) -> list[list[dict[str, Region]]]:
     """Build frame-wise detections from the trajectories stored by an experiment."""
     objects = _sequence_objects(sequence)
     if not objects:
@@ -65,28 +75,28 @@ def _gather_multiobject_runs(experiment: MultiRunExperiment, tracker: Tracker,
         run_detections.append(frames)
     return run_detections
 
-def _validate_inputs(groundtruth: Sequence[Region], prediction: Sequence[Region]):
+def _validate_inputs(groundtruth: Regions, prediction: Regions) -> None:
     if len(groundtruth) != len(prediction):
         raise ValueError("Groundtruth and prediction must have the same number of frames")
 
 
-def _mask(region, width: int, height: int) -> np.ndarray:
+def _mask(region: Region | None, width: int, height: int) -> BoolMask:
     if region is None or isinstance(region, Special):
         return np.zeros((height, width), dtype=bool)
-    if not isinstance(region, Region) or not hasattr(region, "rasterize"):
+    if not isinstance(region, Shape):
         raise TypeError("VOS measures require regions that can be rasterized")
     rendered = region.rasterize((0, 0, width - 1, height - 1))
     return np.asarray(rendered, dtype=bool)
 
 
-def _apply_ignore(mask: np.ndarray, ignore_region, width: int, height: int) -> np.ndarray:
+def _apply_ignore(mask: BoolMask, ignore_region: Region | None, width: int, height: int) -> BoolMask:
     if ignore_region is None or isinstance(ignore_region, Special):
         return mask
     ignore_mask = _mask(ignore_region, width, height)
     return np.logical_and(mask, np.logical_not(ignore_mask))
 
 
-def _iou(groundtruth: np.ndarray, prediction: np.ndarray) -> float:
+def _iou(groundtruth: BoolMask, prediction: BoolMask) -> float:
     intersection = np.logical_and(groundtruth, prediction).sum()
     union = np.logical_or(groundtruth, prediction).sum()
     if union == 0:
@@ -94,14 +104,14 @@ def _iou(groundtruth: np.ndarray, prediction: np.ndarray) -> float:
     return float(intersection) / float(union)
 
 
-def _boundary(mask: np.ndarray) -> np.ndarray:
+def _boundary(mask: BoolMask) -> BoolMask:
     if not mask.any():
         return np.zeros_like(mask, dtype=bool)
     eroded = _morphology(mask, 1, dilate=False, disk=False)
     return np.logical_xor(mask, eroded)
 
 
-def _morphology(mask: np.ndarray, radius: int, dilate: bool, disk: bool = True) -> np.ndarray:
+def _morphology(mask: BoolMask, radius: int, dilate: bool, disk: bool = True) -> BoolMask:
     """Apply binary dilation or erosion using a square or disk footprint."""
     height, width = mask.shape
     padded = np.pad(mask, radius, mode="constant", constant_values=not dilate)
@@ -118,7 +128,7 @@ def _morphology(mask: np.ndarray, radius: int, dilate: bool, disk: bool = True) 
     return result
 
 
-def _contour_f(groundtruth: np.ndarray, prediction: np.ndarray, tolerance: int) -> float:
+def _contour_f(groundtruth: BoolMask, prediction: BoolMask, tolerance: int) -> float:
     gt_boundary = _boundary(groundtruth)
     pred_boundary = _boundary(prediction)
     gt_count = int(gt_boundary.sum())
@@ -138,11 +148,11 @@ def _contour_f(groundtruth: np.ndarray, prediction: np.ndarray, tolerance: int) 
     return 2.0 * recall * precision / (recall + precision)
 
 
-def compute_j(groundtruth: Sequence[Region], prediction: Sequence[Region],
-              bounds: Tuple[int, int] = None, official: bool = False, ignore: Sequence[Region] = None) -> float:
+def compute_j(groundtruth: Regions, prediction: Regions,
+              bounds: Bounds | None = None, official: bool = False, ignore: Regions | None = None) -> float:
     """Compute mean region similarity (J), i.e. intersection over union."""
     _validate_inputs(groundtruth, prediction)
-    scores = []
+    scores: list[float] = []
     
     if ignore is None:
         ignore = [None] * len(groundtruth)
@@ -168,15 +178,15 @@ def compute_j(groundtruth: Sequence[Region], prediction: Sequence[Region],
     return float(np.mean(scores)) if scores else 0.0
 
 
-def compute_f(groundtruth: Sequence[Region], prediction: Sequence[Region],
-              bounds: Tuple[int, int], threshold: float=0.008, official: bool = False, ignore: Sequence[Region] = None) -> float:
+def compute_f(groundtruth: Regions, prediction: Regions,
+              bounds: Bounds | None, threshold: float=0.008, official: bool = False, ignore: Regions | None = None) -> float:
     """Compute mean contour accuracy (F) using the DAVIS tolerance rule."""
     _validate_inputs(groundtruth, prediction)
     if bounds is None:
         raise ValueError("Image bounds are required to compute contour accuracy")
     width, height = bounds
     tolerance = max(1, int(ceil(threshold * sqrt(width * width + height * height))))
-    scores = []
+    scores: list[float] = []
 
     if ignore is None:
         ignore = [None] * len(groundtruth)
@@ -203,15 +213,16 @@ def compute_f(groundtruth: Sequence[Region], prediction: Sequence[Region],
     return float(np.mean(scores)) if scores else 0.0
 
 
-def compute_jf(groundtruth: Sequence[Region], prediction: Sequence[Region],
-               bounds: Tuple[int, int], official: bool = False, ignore: Sequence[Region] = None) -> float:
+def compute_jf(groundtruth: Regions, prediction: Regions,
+               bounds: Bounds | None, official: bool = False, ignore: Regions | None = None) -> float:
     """Compute J&F as the arithmetic mean of J and F."""
     return (compute_j(groundtruth, prediction, bounds, official=official, ignore=ignore) +
             compute_f(groundtruth, prediction, bounds, official=official, ignore=ignore)) / 2.0
 
 
-def _object_scores(metric, predictions, sequence, bounds, ignore_regions):
-    scores = []
+def _object_scores(metric: Metric, predictions: Sequence[dict[str, Region]], sequence: DatasetSequence,
+                   bounds: Bounds | None, ignore_regions: Regions) -> list[float]:
+    scores: list[float] = []
     for object_id in _sequence_objects(sequence):
         gt = [sequence.object(object_id, frame) for frame in range(len(sequence))]
         pred = [frame.get(object_id) for frame in predictions]
@@ -225,18 +236,18 @@ class _VOSAnalysis(SeparableAnalysis):
     bounded = Boolean(default=True, description="Rasterize regions to the sequence canvas.")
     ignore_masks = String(default="_ignore", description="Object ID used to get ignore masks.")
 
-    def compatible(self, experiment: Experiment):
+    def compatible(self, experiment: Experiment) -> bool:
         return isinstance(experiment, MultiRunExperiment)
 
     def subcompute(self, experiment: Experiment, tracker: Tracker,
-                   sequence: DatasetSequence, dependencies: List[Grid]):
+                   sequence: DatasetSequence, dependencies: list[Grid]) -> tuple[Any, ...]:
         assert isinstance(experiment, MultiRunExperiment)
         runs = _gather_multiobject_runs(experiment, tracker, sequence)
         bounds = sequence.size if self.bounded else None
         ignore_regions = _sequence_ignore(sequence, self.ignore_masks)
         if bounds is None and self.requires_bounds:
             raise ValueError("VOS contour measures require bounded sequences")
-        values = []
+        values: list[float] = []
         for predictions in runs:
             values.extend(_object_scores(self._compute, predictions, sequence, bounds, ignore_regions))
         if not values:
@@ -244,10 +255,10 @@ class _VOSAnalysis(SeparableAnalysis):
         return float(np.mean(values)),
 
     @property
-    def requires_bounds(self):
+    def requires_bounds(self) -> bool:
         return False
 
-    def _compute(self, groundtruth, prediction, bounds, ignore):
+    def _compute(self, groundtruth: Regions, prediction: Regions, bounds: Bounds | None, ignore: Regions) -> float:
         raise NotImplementedError()
 
 
@@ -255,14 +266,14 @@ class J(_VOSAnalysis):
     """Per-sequence VOS region similarity analysis."""
 
     @property
-    def _title_default(self):
+    def _title_default(self) -> str:
         return "Region similarity"
 
-    def describe(self):
+    def describe(self) -> tuple[Result | None, ...]:
         return Measure(self.title, "J", minimal=0, maximal=1,
                        direction=Sorting.DESCENDING),
 
-    def _compute(self, groundtruth, prediction, bounds, ignore):
+    def _compute(self, groundtruth: Regions, prediction: Regions, bounds: Bounds | None, ignore: Regions) -> float:
         return compute_j(groundtruth, prediction, bounds, ignore=ignore)
 
 
@@ -271,27 +282,28 @@ class MeanJ(TrackerSeparableAnalysis):
 
     ignore_masks = String(default="_ignore", description="Object ID used to get ignore masks.")
 
-    def compatible(self, experiment: Experiment):
+    def compatible(self, experiment: Experiment) -> bool:
         return isinstance(experiment, MultiRunExperiment)
 
     @property
-    def _title_default(self):
+    def _title_default(self) -> str:
         return "Mean J"
 
-    def describe(self):
+    def describe(self) -> tuple[Result | None, ...]:
         return Measure(self.title, "J", minimal=0, maximal=1,
                        direction=Sorting.DESCENDING),
 
-    def subcompute(self, experiment: Experiment, tracker: Tracker, sequences: List[DatasetSequence], dependencies: List[Grid]):
-        scores = []
-        for sequence in sequences:
-            bounds = sequence.size
-            ignore_regions = _sequence_ignore(sequence, self.ignore_masks)
-            for object_id in _sequence_objects(sequence):
-                runs = experiment.gather(tracker, sequence, objects=[object_id])
+    def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: list[DatasetSequence], dependencies: list[Grid]) -> tuple[Any, ...]:
+        assert isinstance(experiment, MultiRunExperiment)
+        scores: list[float] = []
+        for item in sequence:
+            bounds = item.size
+            ignore_regions = _sequence_ignore(item, self.ignore_masks)
+            for object_id in _sequence_objects(item):
+                runs = experiment.gather(tracker, item, objects=[object_id])
                 for run in runs:
-                    gt = [sequence.object(object_id, frame) for frame in range(len(sequence))]
-                    pred = [run.region(frame) for frame in range(len(sequence))]
+                    gt = [item.object(object_id, frame) for frame in range(len(item))]
+                    pred = [run.region(frame) for frame in range(len(item))]
                     scores.append(compute_j(gt, pred, bounds, ignore=ignore_regions))
         if not scores:
             raise MissingResultsException("Sequence contains no objects")
@@ -304,18 +316,18 @@ class F(_VOSAnalysis):
     threshold = Float(default=0.008, description="Tolerance threshold for contour accuracy.")
 
     @property
-    def _title_default(self):
+    def _title_default(self) -> str:
         return "Contour accuracy"
 
-    def describe(self):
+    def describe(self) -> tuple[Result | None, ...]:
         return Measure(self.title, "F", minimal=0, maximal=1,
                        direction=Sorting.DESCENDING),
 
     @property
-    def requires_bounds(self):
+    def requires_bounds(self) -> bool:
         return True
 
-    def _compute(self, groundtruth, prediction, bounds, ignore):
+    def _compute(self, groundtruth: Regions, prediction: Regions, bounds: Bounds | None, ignore: Regions) -> float:
         return compute_f(groundtruth, prediction, bounds, threshold=self.threshold, ignore=ignore)
 
 
@@ -325,27 +337,28 @@ class MeanF(TrackerSeparableAnalysis):
     threshold = Float(default=0.008, description="Tolerance threshold for contour accuracy.")
     ignore_masks = String(default="_ignore", description="Object ID used to get ignore masks.")
 
-    def compatible(self, experiment: Experiment):
+    def compatible(self, experiment: Experiment) -> bool:
         return isinstance(experiment, MultiRunExperiment)
 
     @property
-    def _title_default(self):
+    def _title_default(self) -> str:
         return "Mean F"
 
-    def describe(self):
+    def describe(self) -> tuple[Result | None, ...]:
         return Measure(self.title, "F", minimal=0, maximal=1,
                        direction=Sorting.DESCENDING),
 
-    def subcompute(self, experiment: Experiment, tracker: Tracker, sequences: List[DatasetSequence], dependencies: List[Grid]):
-        scores = []
-        for sequence in sequences:
-            bounds = sequence.size
-            ignore_regions = _sequence_ignore(sequence, self.ignore_masks)
-            for object_id in _sequence_objects(sequence):
-                runs = experiment.gather(tracker, sequence, objects=[object_id])
+    def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: list[DatasetSequence], dependencies: list[Grid]) -> tuple[Any, ...]:
+        assert isinstance(experiment, MultiRunExperiment)
+        scores: list[float] = []
+        for item in sequence:
+            bounds = item.size
+            ignore_regions = _sequence_ignore(item, self.ignore_masks)
+            for object_id in _sequence_objects(item):
+                runs = experiment.gather(tracker, item, objects=[object_id])
                 for run in runs:
-                    gt = [sequence.object(object_id, frame) for frame in range(len(sequence))]
-                    pred = [run.region(frame) for frame in range(len(sequence))]
+                    gt = [item.object(object_id, frame) for frame in range(len(item))]
+                    pred = [run.region(frame) for frame in range(len(item))]
                     scores.append(compute_f(gt, pred, bounds, threshold=self.threshold, ignore=ignore_regions))
         if not scores:
             raise MissingResultsException("Sequence contains no objects")
@@ -356,18 +369,18 @@ class JF(_VOSAnalysis):
     """Per-sequence VOS combined J&F analysis."""
 
     @property
-    def _title_default(self):
+    def _title_default(self) -> str:
         return "Region and contour accuracy"
 
-    def describe(self):
+    def describe(self) -> tuple[Result | None, ...]:
         return Measure(self.title, "J&F", minimal=0, maximal=1,
                        direction=Sorting.DESCENDING),
 
     @property
-    def requires_bounds(self):
+    def requires_bounds(self) -> bool:
         return True
 
-    def _compute(self, groundtruth, prediction, bounds, ignore):
+    def _compute(self, groundtruth: Regions, prediction: Regions, bounds: Bounds | None, ignore: Regions) -> float:
         return compute_jf(groundtruth, prediction, bounds, ignore=ignore)
 
 
@@ -376,27 +389,28 @@ class MeanJF(TrackerSeparableAnalysis):
 
     ignore_masks = String(default="_ignore", description="Object ID used to get ignore masks.")
 
-    def compatible(self, experiment: Experiment):
+    def compatible(self, experiment: Experiment) -> bool:
         return isinstance(experiment, MultiRunExperiment)
 
     @property
-    def _title_default(self):
+    def _title_default(self) -> str:
         return "Mean J&F"
 
-    def describe(self):
+    def describe(self) -> tuple[Result | None, ...]:
         return Measure(self.title, "J&F", minimal=0, maximal=1,
                        direction=Sorting.DESCENDING),
 
-    def subcompute(self, experiment: Experiment, tracker: Tracker, sequences: List[DatasetSequence], dependencies: List[Grid]):
-        scores = []
-        for sequence in sequences:
-            bounds = sequence.size
-            ignore_regions = _sequence_ignore(sequence, self.ignore_masks)
-            for object_id in _sequence_objects(sequence):
-                runs = experiment.gather(tracker, sequence, objects=[object_id])
+    def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: list[DatasetSequence], dependencies: list[Grid]) -> tuple[Any, ...]:
+        assert isinstance(experiment, MultiRunExperiment)
+        scores: list[float] = []
+        for item in sequence:
+            bounds = item.size
+            ignore_regions = _sequence_ignore(item, self.ignore_masks)
+            for object_id in _sequence_objects(item):
+                runs = experiment.gather(tracker, item, objects=[object_id])
                 for run in runs:
-                    gt = [sequence.object(object_id, frame) for frame in range(len(sequence))]
-                    pred = [run.region(frame) for frame in range(len(sequence))]
+                    gt = [item.object(object_id, frame) for frame in range(len(item))]
+                    pred = [run.region(frame) for frame in range(len(item))]
                     scores.append(compute_jf(gt, pred, bounds, ignore=ignore_regions))
         if not scores:
             raise MissingResultsException("Sequence contains no objects")

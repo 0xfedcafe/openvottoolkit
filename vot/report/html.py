@@ -6,8 +6,10 @@ import os
 import io
 import json
 import datetime
+from typing import Any
 
 import dominate
+from matplotlib.figure import Figure
 from dominate.tags import h1, h2, table, thead, tbody, tr, th, td, div, li, ol, ul, span, style, link, script, video, a, button, label, input_, meta
 from dominate.util import raw, text
 
@@ -22,14 +24,14 @@ from vot.utilities.data import Grid
 
 ORDER_CLASSES = {1: "first", 2: "second", 3: "third"}
 
-def insert_cell(value, order):
+def insert_cell(value: object, order: int | None) -> None:
     """Inserts a cell into the data table."""
     attrs = dict(data_sort_value=order, data_value=value)
     if order in ORDER_CLASSES:
         attrs["cls"] = ORDER_CLASSES[order]
     td(format_value(value), **attrs)
 
-def table_cell(value):
+def table_cell(value: object) -> str:
     """Returns a cell for the data table."""
     if isinstance(value, str):
         return value
@@ -39,7 +41,7 @@ def table_cell(value):
         return value.name
     return format_value(value)
 
-def grid_table(data: Grid, rows: list[str], columns: list[str]):
+def grid_table(data: Grid, rows: list[str], columns: list[str]) -> table:
     """Generates a table from a grid object."""
 
     assert data.dimensions == 2
@@ -62,7 +64,7 @@ def grid_table(data: Grid, rows: list[str], columns: list[str]):
 
     return element
 
-def generate_html_document(trackers: list[Tracker], sequences: list[Sequence], reports, storage: Storage, metadata: dict | None = None):
+def generate_html_document(trackers: list[Tracker], sequences: list[Sequence], reports: dict[str, list[Any]], storage: Storage, metadata: dict | None = None) -> None:
     """Generates an HTML document from the results of the experiments.
 
     :param trackers: List of trackers.
@@ -83,7 +85,7 @@ def generate_html_document(trackers: list[Tracker], sequences: list[Sequence], r
                       for item in section if isinstance(item, Video))
     video_progress = Progress("Exporting videos", video_total) if video_total else None
 
-    def insert_video(data: Video):
+    def insert_video(data: Video) -> None:
         """Insert a video into the document."""
         
         if not isinstance(data, Video):
@@ -105,13 +107,13 @@ def generate_html_document(trackers: list[Tracker], sequences: list[Sequence], r
         with video(src=name, controls=True, preload="auto", autoplay=False, loop=False, width="100%", height="100%"):
             raw("Your browser does not support the video tag.")
 
-    def insert_figure(figure):
+    def insert_figure(figure: Plot) -> None:
         """Inserts a matplotlib figure into the document."""
         buffer = io.StringIO()
         figure.save(buffer, "SVG")
         raw(buffer.getvalue())
 
-    def insert_vega(item: VegaSpec):
+    def insert_vega(item: VegaSpec) -> None:
         """Embeds a Vega-Lite spec live and writes the raw spec next to the report."""
         spec_json = json.dumps(item.spec)
         spec_name = item.identifier + ".vl.json"
@@ -123,20 +125,20 @@ def generate_html_document(trackers: list[Tracker], sequences: list[Sequence], r
         with script(type="text/javascript"):
             raw("vegaEmbed('#%s', %s, {actions: true}).catch(console.error);" % (target, spec_json))
 
-    def insert_mplfigure(figure):
+    def insert_mplfigure(figure: Figure) -> None:
         """Inserts a matplotlib figure into the document."""
         buffer = io.StringIO()
         figure.savefig(buffer, format="SVG", bbox_inches='tight', pad_inches=0.01, dpi=200)
         raw(buffer.getvalue())
 
-    def add_style(name, linked=False):
+    def add_style(name: str, linked: bool = False) -> None:
         """Adds a style to the document."""
         if linked:
             link(rel='stylesheet', href='file://' + os.path.join(os.path.dirname(__file__), name))
         else:
             style(read_resource(name))
 
-    def add_script(name, linked=False):
+    def add_script(name: str, linked: bool = False) -> None:
         """Adds a script to the document."""
         if linked:
             script(type='text/javascript', src='file://' + os.path.join(os.path.dirname(__file__), name))
@@ -171,7 +173,7 @@ def generate_html_document(trackers: list[Tracker], sequences: list[Sequence], r
             script(type="text/javascript", src="https://cdn.jsdelivr.net/npm/vega-embed@6")
 
     # TODO: make table more general (now it assumes a tracker per row)
-    def make_table(data: Table):
+    def make_table(data: Table) -> None:
         """Generates a table from a Table object."""
         if len(data.header[2]) == 0:
             logger.debug("No measures found, skipping table")
@@ -196,11 +198,11 @@ def generate_html_document(trackers: list[Tracker], sequences: list[Sequence], r
                             for value, order in zip(row, data.order):
                                 insert_cell(value, order[tracker] if not order is None else None)
 
-    def item_kind(item):
+    def item_kind(item: Plot | Video | VegaSpec) -> str:
         """Human-readable analysis subtype used to group/filter an item in the panel."""
         return item.kind or ("Preview" if isinstance(item, Video) else "Other")
 
-    def vega_identifiers(section):
+    def vega_identifiers(section: list[Any]) -> set[str]:
         """Identifiers in a section that are rendered live as Vega-Lite."""
         return {item.identifier for item in section if isinstance(item, VegaSpec)}
 
@@ -220,7 +222,7 @@ def generate_html_document(trackers: list[Tracker], sequences: list[Sequence], r
                 kinds.append(kind)
     has_duplicates = len(duplicate_ids) > 0
 
-    def make_control_panel():
+    def make_control_panel() -> None:
         """A sticky panel that doubles as the tracker legend and the visibility filter."""
         with div(id="control-panel"):
             with div(cls="cp-bar"):
@@ -256,7 +258,7 @@ def generate_html_document(trackers: list[Tracker], sequences: list[Sequence], r
                         input_(type="checkbox", id="cp-mpl-dup")
                         text(" Static heatmap duplicates")
 
-    def insert_item(item):
+    def insert_item(item: Plot | Video | VegaSpec) -> None:
         """Wraps a plot/video/spec in a collapsible, filterable container."""
         duplicate = isinstance(item, Plot) and item.identifier in duplicate_ids
         classes = ["report-item", "video" if isinstance(item, Video) else "plot"]

@@ -3,17 +3,17 @@
 Stacks are used to organize experiments and to run them in batch mode.
 """
 import os
-from typing import Mapping, Iterator
+from typing import Any, Mapping, Iterator, cast
 
 import yaml
 
-from attributee import Attributee, String, Boolean, Map, Object
+from attributee import Attributee, CoerceContext, String, Boolean, Map, Object
 from attributee.io import Serializable
 
 from vot.experiment import Experiment, experiment_registry
 
 
-def experiment_resolver(typename: str, context, **kwargs) -> Experiment:
+def experiment_resolver(typename: str, context: CoerceContext, **kwargs: Any) -> Experiment:
     """Resolves experiment objects from stack definitions. This function is used by the
     stack module to resolve experiment objects from stack definitions. It is not
     intended to be used directly.
@@ -33,7 +33,8 @@ def experiment_resolver(typename: str, context, **kwargs) -> Experiment:
     # (vot.stack -> vot.workspace.storage -> vot.workspace -> vot.stack).
     from vot.workspace.storage import NullStorage
 
-    identifier = context.key
+    # Experiments are entries of the stack's ``experiments`` map, so the key is always set.
+    identifier = cast(str, context.key)
 
     workspace = getattr(context.parent, "workspace", None)
     storage = workspace.storage if workspace is not None else NullStorage()
@@ -58,6 +59,9 @@ class Stack(Attributee, Serializable):
     url = String(default="")
     deprecated = Boolean(default=False)
     experiments = Map(Object(experiment_resolver))
+
+    #: Name the stack was resolved from; assigned by the workspace loader, absent otherwise.
+    _name: str | None
 
     @property
     def name(self) -> str | None:

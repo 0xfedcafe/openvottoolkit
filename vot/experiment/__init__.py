@@ -109,7 +109,7 @@ class Experiment(Attributee):
     sequences = List(String(), default=[], description="Dataset sequence names or glob patterns this experiment runs on (empty = all)")
     ignore_special = Boolean(default=True, description="Ignore special objects in experiment")
 
-    def __init__(self, _identifier: str, _storage: "Storage", **kwargs):
+    def __init__(self, _identifier: str, _storage: "Storage", **kwargs: Any) -> None:
         """Initialize an experiment.
 
         :param _identifier: Identifier of the experiment
@@ -239,7 +239,7 @@ class Experiment(Attributee):
             return tracker.storage.results(tracker, self, sequence)
         return self._storage.results(tracker, self, sequence)
 
-    def log(self, identifier: str):
+    def log(self, identifier: str) -> typing.IO:
         """Get a log file for the experiment.
 
         :param identifier: Identifier of the log

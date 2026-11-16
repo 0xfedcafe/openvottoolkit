@@ -8,7 +8,9 @@ form vot uses.
 """
 
 from types import TracebackType
-from typing import Any
+from typing import Any, TypeVar
+
+_Tag = TypeVar("_Tag", bound="dom_tag")
 
 
 class dom_tag:
@@ -20,7 +22,7 @@ class dom_tag:
     is_inline: bool
 
     def __init__(self, *args: Any, **kwargs: Any) -> None: ...
-    def __enter__(self) -> "dom_tag": ...
+    def __enter__(self: _Tag) -> _Tag: ...
     def __exit__(
         self,
         type: type[BaseException] | None,

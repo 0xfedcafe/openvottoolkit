@@ -1,5 +1,6 @@
 """Tests for report plotting helpers."""
 
+import typing
 import unittest
 
 from vot.report import LinePlot
@@ -39,6 +40,11 @@ class TestExtractPlots(unittest.TestCase):
         self.assertEqual(extract_plots([], {}), {})
 
 
+def _duck(cls: type) -> typing.Any:
+    """Marks a test double as untyped so it can stand in for the toolkit class it mimics."""
+    return cls
+
+
 class _FakeRegion:
     """A minimal region exposing ``bounds()`` for diagonal computation."""
 
@@ -49,6 +55,7 @@ class _FakeRegion:
         return (0, 0, self._width, self._height)
 
 
+@_duck
 class _FakeSequence:
     """A minimal sequence exposing ``name`` and ``groundtruth()``."""
 
@@ -60,6 +67,7 @@ class _FakeSequence:
         return [_FakeRegion(w, h) for w, h in self._boxes]
 
 
+@_duck
 class _FakeTracker:
     """A minimal tracker exposing ``reference``, ``label`` and ``metadata()``."""
 
@@ -83,6 +91,7 @@ class TestFailureHeatmap(unittest.TestCase):
 
         a = report._column_value(_FakeSequence("a", [(3, 4)]))        # diagonal 5.0
         b = report._column_value(_FakeSequence("b", [(3.1, 4.0)]))    # diagonal ~5.06
+        assert a is not None and b is not None
         self.assertEqual(a, (5, "5"))
         self.assertEqual(a[0], b[0])  # same column identity
 
@@ -138,6 +147,9 @@ class TestFailureHeatmap(unittest.TestCase):
         sum scales with the column population (e.g. 4 merged slices) rather than
         tracker behaviour."""
         import asyncio
+        from unittest.mock import MagicMock
+
+        from vot.experiment.multirun import SupervisedExperiment
         from vot.report import VegaSpec
         from vot.report.heatmap import FailureHeatmap
 
@@ -154,17 +166,15 @@ class TestFailureHeatmap(unittest.TestCase):
                     return None
                 return _Grid({(0, 0): 1.0, (0, 1): 3.0, (0, 2): 5.0})
 
-        class _Experiment:
-            identifier = "exp"
-
-            def gather(self, tracker, sequence):
-                return [object()]
+        experiment = MagicMock(spec=SupervisedExperiment)
+        experiment.identifier = "exp"
+        experiment.gather.return_value = [object()]
 
         report = _Stubbed(axis="name", pattern=r"_(\d+)x")
         sequences = [_FakeSequence("a_1x"), _FakeSequence("b_1x"), _FakeSequence("c_2x")]
         trackers = [_FakeTracker("t0", "T0", "Cat")]
 
-        items = asyncio.run(report.perexperiment(_Experiment(), trackers, sequences))
+        items = asyncio.run(report.perexperiment(experiment, trackers, sequences))
 
         spec = next(item for item in items if isinstance(item, VegaSpec)).spec
         cells = {value["Column"]: value["Value"] for value in spec["data"]["values"]}
@@ -207,6 +217,7 @@ class TestFailureHeatmap(unittest.TestCase):
 class TestStackAnalysesTable(unittest.TestCase):
     """Tests for the overview table report's ``experiments`` filter."""
 
+    @_duck
     class _Experiment:
         def __init__(self, identifier):
             self.identifier = identifier
@@ -215,7 +226,7 @@ class TestStackAnalysesTable(unittest.TestCase):
             return []
 
     # ``generate`` rejects an empty sequence list; the stubbed ``process`` never reads it.
-    _SEQUENCES = [object()]
+    _SEQUENCES: list[typing.Any] = [object()]
 
     def _table(self, **kwargs):
         from vot.report.common import StackAnalysesTable
@@ -248,6 +259,7 @@ class TestStackAnalysesTable(unittest.TestCase):
         self.assertEqual(len(result["size_study"]), 1)
 
 
+@_duck
 class _SpyExperiment:
     """An experiment stub that counts ``select`` / ``transform`` applications."""
 
@@ -276,6 +288,9 @@ class TestReportTransformOnce(unittest.TestCase):
     def test_process_selects_and_transforms_once(self):
         """``process`` (the raw-dataset entry point, e.g. the table) transforms once."""
         import asyncio
+        from unittest.mock import MagicMock
+
+        from vot.dataset import Sequence
         from vot.report import Report
 
         report = Report()
@@ -285,13 +300,17 @@ class TestReportTransformOnce(unittest.TestCase):
             return iter([])
 
         report._commit = fake_commit
-        asyncio.run(report.process([], exp, [], ["s1", "s2"]))
+        asyncio.run(report.process([], exp, [], [MagicMock(spec=Sequence), MagicMock(spec=Sequence)]))
         self.assertEqual(exp.select_calls, 1)
         self.assertEqual(exp.transform_calls, 1)
 
     def test_single_result_does_not_transform(self):
         """``_single_result`` (the SeparableReport path) never re-transforms."""
         import asyncio
+        from unittest.mock import MagicMock
+
+        from vot.analysis import Analysis
+        from vot.dataset import Sequence
         from vot.report import Report
 
         report = Report()
@@ -301,7 +320,7 @@ class TestReportTransformOnce(unittest.TestCase):
             return iter(["result"])
 
         report._commit = fake_commit
-        out = asyncio.run(report._single_result(object(), exp, [], ["s1"]))
+        out = asyncio.run(report._single_result(MagicMock(spec=Analysis), exp, [], [MagicMock(spec=Sequence)]))
         self.assertEqual(out, "result")
         self.assertEqual(exp.transform_calls, 0)
         self.assertEqual(exp.select_calls, 0)

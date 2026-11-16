@@ -32,9 +32,16 @@ from attributee import String, Integer, Boolean
 
 from vot.experiment import Experiment
 from vot.dataset import Sequence
+from matplotlib.figure import Figure
+
 from vot.region import Rectangle
 from vot.tracker import Tracker
-from vot.report import SeparableReport, Plot as ReportPlot, VegaSpec, Coverage
+from vot.report import SeparableReport, Plot as ReportPlot, PlotOutput, VegaSpec, Coverage
+
+#: Trackers grouped into ordered category bands: ``(category, trackers)``.
+Categories = list[tuple[str, list[Tracker]]]
+#: Per-tracker heatmap rows, keyed by tracker reference.
+HeatmapGrid = dict[str, list[float]]
 
 
 # Metric name -> (analysis class import path attribute, human label, vega title noun)
@@ -44,7 +51,7 @@ _METRICS = [
 ]
 
 
-def _region_diagonal(region) -> float | None:
+def _region_diagonal(region: Any) -> float | None:
     """Bounding-box diagonal (px) of a region, or None for special/empty regions."""
     if isinstance(region, Rectangle):
         # bounds() quantizes to whole pixels; at px-scale objects that rounding shifts
@@ -92,7 +99,7 @@ class FailureHeatmap(SeparableReport):
 
     # -- column-value derivation ------------------------------------------------
 
-    def _column_value(self, sequence: "Sequence"):
+    def _column_value(self, sequence: "Sequence") -> tuple[float | str, str] | None:
         """Return the (sortkey, label) for a sequence, or None to drop it."""
         if self.axis == "name":
             if not self.pattern:
@@ -103,6 +110,10 @@ class FailureHeatmap(SeparableReport):
             raw = m.group(1)
         else:  # size
             groundtruth = sequence.groundtruth()
+            if groundtruth is None:
+                # Unreachable for a supervised experiment (its sequences are annotated);
+                # the accessor is merely typed as optional.
+                return None
             diags = [d for d in (_region_diagonal(r) for r in groundtruth) if d is not None]
             if not diags:
                 return None
@@ -130,7 +141,7 @@ class FailureHeatmap(SeparableReport):
 
     # -- grid assembly ----------------------------------------------------------
 
-    def _ordered_categories(self, trackers: list["Tracker"]):
+    def _ordered_categories(self, trackers: list["Tracker"]) -> Categories:
         """List of (category, [trackers]); honours ``category_order`` then first-seen.
 
         Uncategorised trackers fall into 'Other'.
@@ -152,6 +163,10 @@ class FailureHeatmap(SeparableReport):
     async def perexperiment(self, experiment: "Experiment", trackers: list["Tracker"],
                             sequences: list["Sequence"]) -> list:
         from vot.analysis import failures as failures_module
+        from vot.experiment.multirun import SupervisedExperiment
+
+        # ``compatible`` admits supervised experiments only.
+        assert isinstance(experiment, SupervisedExperiment)
 
         # Restrict and map sequences to column values.
         seq_pattern = re.compile(self.sequences) if self.sequences else None
@@ -236,7 +251,8 @@ class FailureHeatmap(SeparableReport):
 
     # -- Vega-Lite --------------------------------------------------------------
 
-    def _vega_spec(self, identifier, metric_label, categories, column_labels, grid) -> dict:
+    def _vega_spec(self, identifier: str, metric_label: str, categories: Categories,
+                   column_labels: list[str], grid: HeatmapGrid) -> dict:
         """Build a category-banded Vega-Lite heatmap matching the paper figures."""
         values = []
         vmax = 0.0
@@ -306,7 +322,8 @@ class FailureHeatmap(SeparableReport):
 
     # -- matplotlib -------------------------------------------------------------
 
-    def _mpl_plot(self, identifier, metric_label, categories, column_labels, grid, kind=None) -> "ReportPlot":
+    def _mpl_plot(self, identifier: str, metric_label: str, categories: Categories,
+                  column_labels: list[str], grid: HeatmapGrid, kind: str | None = None) -> "ReportPlot":
         """Static matplotlib equivalent of the Vega heatmap, for LaTeX/PDF output."""
         import numpy as np
         import matplotlib
@@ -356,12 +373,12 @@ class _FigurePlot(ReportPlot):
     ourselves while still being rendered by every backend's ``Plot`` branch.
     """
 
-    def __init__(self, identifier: str, figure, kind: str | None = None) -> None:
+    def __init__(self, identifier: str, figure: Figure, kind: str | None = None) -> None:
         self._identifier = identifier
         self._kind = kind
         self._figure = figure
 
-    def save(self, output, fmt: str) -> None:
+    def save(self, output: PlotOutput, fmt: str) -> None:
         """Saves the wrapped figure, keeping the white background (not transparent)."""
         self._figure.savefig(output, format=fmt, bbox_inches="tight", pad_inches=0.05,
                              facecolor="white")

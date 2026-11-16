@@ -866,5 +866,58 @@ class TestImporters(_TempCase):
         self.assertGreater(len(list_image_files(sequence_dir / "color")), 0)
 
 
+
+class TestDavis(_TempCase):
+    """Tests for the DAVIS adapter (``vot.dataset.davis``) on a synthetic dataset root."""
+
+    def _make_root(self, frames: int = 3) -> Path:
+        """Writes a one-sequence DAVIS 2017 layout: object 1 in every frame, object 2
+        only in the first one."""
+        from PIL import Image
+
+        root = self.tmp / "davis"
+        images = root / "JPEGImages" / "480p" / "clip"
+        annotations = root / "Annotations" / "480p" / "clip"
+        imagesets = root / "ImageSets" / "2017"
+        for directory in (images, annotations, imagesets):
+            directory.mkdir(parents=True)
+        (imagesets / "val.txt").write_text("clip\n")
+
+        for index in range(frames):
+            Image.fromarray(np.zeros((12, 16, 3), dtype=np.uint8)).save(images / ("%05d.jpg" % index))
+            label = np.zeros((12, 16), dtype=np.uint8)
+            label[2:6, 2:6] = 1
+            if index == 0:
+                label[8:10, 8:12] = 2
+            Image.fromarray(label).save(annotations / ("%05d.png" % index))
+        return root
+
+    def test_load_dataset(self) -> None:
+        from vot.dataset import load_dataset
+        from vot.region import Special, SpecialCode
+        from vot.region.shapes import Mask
+
+        dataset = load_dataset(str(self._make_root()))
+        self.assertEqual(list(dataset.keys()), ["clip"])
+
+        sequence = dataset["clip"]
+        self.assertEqual(len(sequence), 3)
+        self.assertEqual(sequence.size, (16, 12))
+        self.assertEqual(sorted(sequence.objects()), ["object1", "object2"])
+        self.assertIsInstance(sequence.object("object1", 2), Mask)
+        self.assertIsInstance(sequence.object("object2", 0), Mask)
+
+        # A frame without an annotation for the object is padded with UNKNOWN.
+        missing = sequence.object("object2", 1)
+        assert isinstance(missing, Special)
+        self.assertEqual(missing.code, SpecialCode.UNKNOWN)
+
+    def test_non_davis_directory_is_not_indexed(self) -> None:
+        from vot.dataset.davis import list_sequences, read_sequence
+
+        self.assertIsNone(list_sequences(str(self.tmp)))
+        self.assertIsNone(read_sequence(str(self.tmp)))
+
+
 if __name__ == "__main__":
     unittest.main()

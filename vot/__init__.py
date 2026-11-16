@@ -2,6 +2,7 @@
 
 import os
 import logging
+from typing import Any
 
 from .version import __version__
 
@@ -116,7 +117,7 @@ def get_logger() -> logging.Logger:
 
     return Proxy(init)
 
-def log_debug(message: str, *args, **kwargs) -> None:
+def log_debug(message: str, *args: object, **kwargs: Any) -> None:
     """Prints a debug message to the logger if debug mode is enabled.
 
     :param message: The message to be printed.
@@ -125,7 +126,7 @@ def log_debug(message: str, *args, **kwargs) -> None:
     :param kwargs: Additional keyword arguments to be formatted into the message."""
     get_logger().debug(message, *args, **kwargs)
 
-def log_info(message: str, *args, **kwargs) -> None:
+def log_info(message: str, *args: object, **kwargs: Any) -> None:
     """Prints an info message to the logger.
 
     :param message: The message to be printed.

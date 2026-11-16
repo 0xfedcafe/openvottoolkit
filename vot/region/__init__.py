@@ -18,7 +18,7 @@ class RegionException(ToolkitException):
 
 class ConversionException(RegionException):
     """Region conversion exception, the conversion cannot be performed."""
-    def __init__(self, *args, source: Region | None = None) -> None:
+    def __init__(self, *args: object, source: Region | None = None) -> None:
         """Constructor.
 
         :param *args: Arguments for the base exception

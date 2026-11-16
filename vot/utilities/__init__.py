@@ -254,7 +254,7 @@ def file_hash(filename: str) -> tuple[str, str]:
     md5 = hashlib.md5()
     sha1 = hashlib.sha1()
 
-    with open_utf8(filename, 'rb') as f:
+    with open(filename, 'rb') as f:
         while True:
             data = f.read(bufsize)
             if not data:
@@ -567,7 +567,11 @@ class Timer(object):
             print('Elapsed: %.4fs' % elapsed)
 
 class Registry(ClassRegistry):
-    """A class registry for storing classes with a fallback to entry point registry."""
+    """A class registry for storing classes with a fallback to entry point registry.
+
+    Keys are annotated as ``Any``: ``class_registry`` types them as ``Hashable`` up to
+    5.x and as ``str`` from 6.0, and the overrides have to type-check against both.
+    """
 
     def __init__(self, group: str, attr_name: str | None = None) -> None:
         """Initializes the registry.
@@ -601,7 +605,7 @@ class Registry(ClassRegistry):
         # By default use the entry point mechanism
         self._entry_point = EntryPointClassRegistry(group="vot_" + group, attr_name=attr_name)
 
-    def __missing__(self, key: typing.Hashable) -> type:
+    def __missing__(self, key: typing.Any) -> type:
         """Attempts to load a class from the entry point registry if it is not found in
         the local registry.
 
@@ -611,12 +615,11 @@ class Registry(ClassRegistry):
         :returns: Loaded class."""
         return self._entry_point.get_class(key)
  
-    def get_class(self, key: typing.Hashable) -> type:
+    def get_class(self, key: typing.Any) -> type:
         """Returns the class associated with the specified key. If the class is not
         found in the local registry, it is loaded from the entry point registry.
 
         :param key: Key of the class to load
-        :type key: typing.Hashable
 
         :returns: Loaded class
         :rtype: typing.Type[T]"""
@@ -625,7 +628,7 @@ class Registry(ClassRegistry):
         except KeyError:
             return self._entry_point.get_class(key)
  
-    def keys(self) -> set[typing.Hashable]:
+    def keys(self) -> set[typing.Any]:
         """Returns the set of registered keys (local registry and entry points).
 
         :returns: Set of registered keys
@@ -641,7 +644,7 @@ class Registry(ClassRegistry):
         :returns: Iterator over the registered classes
         :rtype: Iterator"""
 
-        items: dict[typing.Hashable, type] = {}
+        items: dict[typing.Any, type] = {}
         for key in self._entry_point.keys():
             items[key] = self._entry_point.get_class(key)
             
@@ -652,7 +655,7 @@ class Registry(ClassRegistry):
      
         return iter(items.values())
 
-    def items(self) -> typing.Iterator[tuple[typing.Hashable, type]]:
+    def items(self) -> typing.Iterator[tuple[typing.Any, type]]:
         return zip(self.keys(), self.classes())
 
 class ObjectResolver(object):
