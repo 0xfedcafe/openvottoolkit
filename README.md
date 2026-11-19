@@ -16,6 +16,8 @@ Results produced by this fork are not always numerically identical to those of t
 
 **Tracker crashes are recovered, not fatal.** In a supervised experiment the official toolkit aborts a sequence when the tracker process raises or times out, so a crashing tracker gets no result. This fork restarts the tracker, marks the frame as a crash and re-initializes after the usual `skip_initialize` frames. Set `recover: false` on the experiment to get the official behaviour.
 
+**A crash in a one-pass experiment ends the run, not the result.** In an unsupervised experiment the official toolkit stores nothing for a sequence on which the tracker crashed, so the tracker has no score there. This fork keeps the frames answered before the crash, marks the frame of the crash and leaves the rest without output. There is no re-initialization in a one-pass experiment, so the tracker is lost from the crash on: the accuracy and success analyses count each of those frames as zero overlap (where the object is annotated), as they would for a tracker that kept running and missed the target. Set `recover: false` to get the official behaviour.
+
 **Robustness counts every interruption.** For a sequence with `K` stored repetitions, let `f_k` be the number of tracking failures (overlap with the groundtruth at or below `failure_overlap`) and `c_k` the number of crashes in repetition `k`. A frame carries at most one of the two markers, and either one forces a reset. The report shows three columns:
 
 | Column | Definition |
@@ -28,7 +30,9 @@ A tracker that never crashes has `R = F`, which is the robustness of the officia
 
 **Expected average overlap is not truncated.** A run that ended in a failure is zero-padded by definition, so the EAO curve extends to the longest sequence instead of stopping at the tracker's longest run. The official Python toolkit averages a score interval only over the columns a tracker reached, which raises the EAO of trackers that fail often; this fork averages every tracker over the same interval.
 
-**Speed is pooled.** Frames per second are the number of timed frames divided by their total time, with every (re)initialization frame excluded, rather than the mean of per-frame rates.
+**Speed is pooled.** Frames per second are the number of timed frames divided by their total time, with every (re)initialization frame excluded, rather than the mean of per-frame rates. Repetitions and sequences are pooled the same way, so the reported frame rate is always `1000 / frame time`.
+
+**Missing results stop an analysis before it starts.** If a tracker has no results for a sequence of a selected experiment, `vot analysis` and `vot report` stop at once and list what is missing by experiment and tracker. The official toolkit computes everything else first and then ends without output. Evaluate the missing sequences, or select the experiments, sequences and trackers that have results.
 
 **Result files with crashes are not portable.** Crash frames are stored with a special code the official toolkit does not know, so it would ignore them when analysing such results. Results without crashes are interchangeable.
 

@@ -420,8 +420,12 @@ class Tests(unittest.TestCase):
         analysis = SequenceSpeed(skip_initial=0)
         result = analysis.subcompute(experiment, MagicMock(), sequence, [])
 
-        _, _, per_frame_fps, frames = result
-        self.assertEqual(frames, 10)
+        fps, time_ms, per_frame_fps, samples = result
+        # The weight of the sequence is its number of timed updates, not its length.
+        self.assertEqual(samples, 6)
+        # Pooled over both runs: 6 updates in 3 * 0.5 + 3 * 0.25 = 2.25 seconds.
+        self.assertAlmostEqual(time_ms, 375.0)
+        self.assertAlmostEqual(fps, 6 / 2.25)
         # Disjoint slices → six independent samples at their absolute frames.
         self.assertEqual([f for f, _ in per_frame_fps], [0, 1, 2, 5, 6, 7])
         for frame, fps in per_frame_fps[:3]:
@@ -862,3 +866,228 @@ class Tests(unittest.TestCase):
 
         self.assertAlmostEqual(average_fps, 2.0)
         self.assertAlmostEqual(average_time_ms, 500.0)
+
+    def test_average_speed_is_pooled_over_sequences(self):
+        """The dataset frame time is the mean over every timed update and the frame
+        rate its reciprocal. Averaging per-sequence frame rates would report 3 FPS next
+        to a 400 ms frame time here."""
+        from typing import cast
+        from unittest.mock import MagicMock
+
+        from vot.analysis.speed import AverageSpeed
+        from vot.utilities.data import Grid
+
+        # 100 updates at 2 FPS (500 ms) and 100 updates at 4 FPS (250 ms): 75 seconds in all.
+        slow = (2.0, 500.0, [], 100)
+        fast = (4.0, 250.0, [], 100)
+
+        fps, time_ms, _ = AverageSpeed().aggregate(MagicMock(), [MagicMock(), MagicMock()], cast(Grid, [slow, fast]))
+
+        self.assertAlmostEqual(time_ms, 375.0)
+        self.assertAlmostEqual(fps, 200 / 75.0)
+        self.assertAlmostEqual(fps, 1000.0 / time_ms)
+
+    def test_average_speed_weights_sequences_by_timed_updates(self):
+        """A sequence contributes in proportion to its timed updates, and one without
+        timings contributes nothing instead of pulling the averages toward zero."""
+        from typing import cast
+        from unittest.mock import MagicMock
+
+        from vot.analysis.speed import AverageSpeed
+        from vot.utilities.data import Grid
+
+        short = (2.0, 500.0, [], 10)
+        long = (4.0, 250.0, [], 30)
+        untimed = (0.0, 0.0, [], 0)
+
+        fps, time_ms, _ = AverageSpeed().aggregate(MagicMock(), [MagicMock()] * 3, cast(Grid, [short, long, untimed]))
+
+        self.assertAlmostEqual(time_ms, (10 * 500.0 + 30 * 250.0) / 40)
+        self.assertAlmostEqual(fps, 1000.0 / time_ms)
+
+    def test_sequence_speed_pools_repetitions(self):
+        """Repetitions of unequal length are pooled, so FPS and frame time agree."""
+        from unittest.mock import MagicMock
+
+        from vot.region import Rectangle
+        from vot.tracker.results import Trajectory
+        from vot.experiment.multirun import MultiRunExperiment
+        from vot.analysis.speed import SequenceSpeed
+
+        first = Trajectory(6)
+        for frame in range(6):
+            first.set(frame, Rectangle(0, 0, 10, 10), {"time": 0.5})
+        second = Trajectory(6)
+        for frame in range(2):
+            second.set(frame, Rectangle(0, 0, 10, 10), {"time": 0.25})
+
+        experiment = MagicMock(spec=MultiRunExperiment)
+        experiment.gather.return_value = [first, second]
+
+        fps, time_ms, _, samples = SequenceSpeed(skip_initial=0).subcompute(experiment, MagicMock(), MagicMock(), [])
+
+        self.assertEqual(samples, 8)
+        self.assertAlmostEqual(time_ms, 1000.0 * (6 * 0.5 + 2 * 0.25) / 8)
+        self.assertAlmostEqual(fps, 1000.0 / time_ms)
+
+    def test_extend_crashes_marks_frames_up_to_the_next_initialization(self):
+        from vot.region import Rectangle, Special, SpecialCode, is_special
+        from vot.analysis.accuracy import extend_crashes
+
+        box = Rectangle(0, 0, 10, 10)
+        unknown = Special(SpecialCode.UNKNOWN)
+        regions = [Special(SpecialCode.INITIALIZATION), box, Special(SpecialCode.CRASH), unknown, unknown,
+                   Special(SpecialCode.INITIALIZATION), box, unknown]
+
+        extended = extend_crashes(regions)
+
+        crashed = [i for i, region in enumerate(extended) if is_special(region, SpecialCode.CRASH)]
+        self.assertEqual(crashed, [2, 3, 4])
+        # An unknown state reported by a running tracker is not a crash.
+        self.assertTrue(is_special(extended[7], SpecialCode.UNKNOWN))
+        # The input is left as it was.
+        self.assertTrue(is_special(regions[3], SpecialCode.UNKNOWN))
+
+    def test_gather_overlaps_scores_crashed_frames_as_zero(self):
+        """In a one-pass experiment a crash at frame 3 of 6 leaves three frames
+        unanswered; they count as zero overlap, so the tracker is not scored on the
+        two good frames alone."""
+        import numpy as np
+
+        from vot.region import Rectangle, Region, Special, SpecialCode
+        from vot.analysis.accuracy import extend_crashes, gather_overlaps
+
+        box = Rectangle(0, 0, 10, 10)
+        groundtruth: list[Region] = [box] * 6
+        trajectory: list[Region] = [Special(SpecialCode.INITIALIZATION), box, box, Special(SpecialCode.CRASH),
+                                    Special(SpecialCode.UNKNOWN), Special(SpecialCode.UNKNOWN)]
+
+        ignored, frames = gather_overlaps(trajectory, groundtruth, burnin=1)
+        self.assertEqual(frames, [1, 2])
+        self.assertAlmostEqual(float(np.mean(ignored)), 1.0)
+
+        scored, frames = gather_overlaps(extend_crashes(trajectory), groundtruth, burnin=1, score_crashes=True)
+        self.assertEqual(frames, [1, 2, 3, 4, 5])
+        self.assertAlmostEqual(float(np.mean(scored)), 2 / 5)
+
+    def test_gather_overlaps_leaves_out_crashed_frames_without_groundtruth(self):
+        """A lost frame is only scored where the object is annotated, and not inside
+        the burn-in period."""
+        from vot.region import Rectangle, Region, Special, SpecialCode
+        from vot.analysis.accuracy import extend_crashes, gather_overlaps
+
+        box = Rectangle(0, 0, 10, 10)
+        groundtruth: list[Region] = [box, box, box, Special(SpecialCode.UNKNOWN), box]
+        trajectory: list[Region] = [Special(SpecialCode.INITIALIZATION), Special(SpecialCode.CRASH),
+                                    Special(SpecialCode.UNKNOWN), Special(SpecialCode.UNKNOWN),
+                                    Special(SpecialCode.UNKNOWN)]
+
+        _, frames = gather_overlaps(extend_crashes(trajectory), groundtruth, burnin=2, score_crashes=True)
+
+        # Frame 1 is in the burn-in period, frame 3 has no groundtruth.
+        self.assertEqual(frames, [2, 4])
+
+    def test_crash_scoring_depends_on_the_experiment(self):
+        """Only a one-pass experiment scores the frames lost to a crash; a supervised
+        one reinitializes and counts the crash in the robustness measures."""
+        from unittest.mock import MagicMock
+
+        from vot.region import Rectangle, Special, SpecialCode, is_special
+        from vot.experiment.multirun import SupervisedExperiment, UnsupervisedExperiment
+        from vot.analysis.accuracy import scored_regions
+
+        regions = [Special(SpecialCode.INITIALIZATION), Rectangle(0, 0, 10, 10),
+                   Special(SpecialCode.CRASH), Special(SpecialCode.UNKNOWN)]
+
+        one_pass, score = scored_regions(MagicMock(spec=UnsupervisedExperiment), regions)
+        self.assertTrue(score)
+        self.assertTrue(is_special(one_pass[3], SpecialCode.CRASH))
+
+        supervised, score = scored_regions(MagicMock(spec=SupervisedExperiment), regions)
+        self.assertFalse(score)
+        self.assertTrue(is_special(supervised[3], SpecialCode.UNKNOWN))
+
+    def test_sequence_accuracy_counts_frames_lost_to_a_crash(self):
+        """End to end: a tracker that is perfect for half of a one-pass sequence and
+        then crashes has half the accuracy, and the lost frames survive tag filtering
+        that removes the crash frame itself."""
+        from unittest.mock import MagicMock
+
+        from vot.region import Rectangle, Special, SpecialCode
+        from vot.experiment.multirun import UnsupervisedExperiment
+        from vot.analysis.accuracy import SequenceAccuracy
+
+        box = Rectangle(0, 0, 10, 10)
+        trajectory = self._make_trajectory(
+            [Special(SpecialCode.INITIALIZATION)] + [box] * 4 + [Special(SpecialCode.CRASH)]
+            + [Special(SpecialCode.UNKNOWN)] * 3)
+
+        experiment = MagicMock(spec=UnsupervisedExperiment)
+        experiment.gather.return_value = [trajectory]
+
+        sequence = MagicMock()
+        sequence.objects.return_value = ["object"]
+        sequence.object.side_effect = lambda name: [box] * 9 if name == "object" else None
+        sequence.size = (100, 100)
+        sequence.tag_mask.return_value = None
+
+        accuracy = SequenceAccuracy(burnin=1).subcompute(experiment, MagicMock(), sequence, [])[0]
+        self.assertAlmostEqual(accuracy, 4 / 8)
+
+        # A tag filter that drops the crash frame must not revive the frames after it.
+        sequence.tag_mask.return_value = [True] * 5 + [False] + [True] * 3
+        accuracy = SequenceAccuracy(burnin=1, filter_tag="tag").subcompute(experiment, MagicMock(), sequence, [])[0]
+        self.assertAlmostEqual(accuracy, 4 / 7)
+
+    @staticmethod
+    def _results_experiment(identifier, present):
+        """An experiment stub with one compatible analysis whose ``scan`` reports
+        result files for the ``(tracker, sequence)`` names in ``present``."""
+        from unittest.mock import MagicMock
+
+        experiment = MagicMock()
+        experiment.identifier = identifier
+        experiment.compatible_analyses.return_value = [MagicMock()]
+        experiment.scan.side_effect = lambda tracker, sequence: (
+            True, ["file"] if (tracker.identifier, sequence.name) in present else [], None)
+        return experiment
+
+    @staticmethod
+    def _named(names, attribute):
+        from unittest.mock import MagicMock
+
+        items = []
+        for name in names:
+            item = MagicMock()
+            setattr(item, attribute, name)
+            items.append(item)
+        return items
+
+    def test_require_results_lists_everything_that_is_missing(self):
+        from vot.analysis import MissingResultsException, require_results
+
+        trackers = self._named(["good", "bad"], "identifier")
+        sequences = self._named(["a", "b", "c"], "name")
+        present = {("good", "a"), ("good", "b"), ("good", "c"), ("bad", "b")}
+        experiment = self._results_experiment("baseline", present)
+
+        with self.assertRaises(MissingResultsException) as context:
+            require_results([(experiment, sequences)], trackers)
+
+        message = str(context.exception)
+        self.assertIn("2 tracker/sequence pairs", message)
+        self.assertIn("baseline / bad: 2 of 3 sequences (a, c)", message)
+        self.assertNotIn("good", message)
+
+    def test_require_results_passes_when_complete_or_not_analysed(self):
+        from vot.analysis import require_results
+
+        trackers = self._named(["good"], "identifier")
+        sequences = self._named(["a", "b"], "name")
+
+        require_results([(self._results_experiment("baseline", {("good", "a"), ("good", "b")}), sequences)], trackers)
+
+        # An experiment without a compatible analysis is not analysed, so its results are not required.
+        idle = self._results_experiment("idle", set())
+        idle.compatible_analyses.return_value = []
+        require_results([(idle, sequences)], trackers)

@@ -9,7 +9,8 @@ from typing import Callable, Literal, overload
 from attributee import Boolean, Integer, Float, List, String
 
 from vot.experiment import Experiment
-from vot.tracker import Tracker, Trajectory, ObjectQuery, ObjectStatus, OnlineTrackerRuntime, TrackerException
+from vot.tracker import (Tracker, Trajectory, ObjectQuery, ObjectStatus, OnlineTrackerRuntime,
+                         RunResult, TrackerException, TrackerRuntime)
 from vot.dataset import Sequence
 from vot.region import Special, SpecialCode, calculate_overlap
 from vot.dataset.proxy import FrameMapSequence
@@ -162,9 +163,19 @@ class UnsupervisedExperiment(MultiRunExperiment):
 
     This experiment is used to run a tracker multiple times on the same sequence without
     any supervision.
+
+    When ``recover`` is enabled a tracker error (a crash or a runtime timeout) ends the
+    run instead of discarding it: the frames answered before the error are kept, the
+    frame of the error is recorded with ``SpecialCode.CRASH`` and the frames after it
+    have no output. There is no reinitialization in a one-pass experiment, so the
+    tracker is lost for the rest of the sequence and the accuracy analyses score those
+    frames with zero overlap. The run is stored like any other result; evaluate with
+    ``force`` to repeat it once the tracker is fixed. With ``recover`` disabled the error
+    is raised and the sequence has no result.
     """
 
     multiobject = Boolean(default=False)
+    recover = Boolean(default=True)
 
     @property
     def _multiobject(self) -> bool:
@@ -173,6 +184,34 @@ class UnsupervisedExperiment(MultiRunExperiment):
         :returns: True if the experiment is multi-object, False otherwise.
         :rtype: bool"""
         return self.multiobject
+
+    def _run(self, runtime: TrackerRuntime, sequence: Sequence, frames: Sequence,
+             queries: list[ObjectQuery], offset: int = 0) -> tuple[RunResult, int | None]:
+        """Runs the tracker over ``frames`` and handles a tracker error.
+
+        :param runtime: The tracker runtime.
+        :param sequence: The sequence being evaluated, for the log message.
+        :param frames: The frames to run on (the sequence or a part of it).
+        :param queries: The object queries of the run.
+        :param offset: Index of the first of ``frames`` in the sequence, for the log message.
+
+        :raises TrackerException: If the tracker fails and ``recover`` is disabled, or the
+            runtime cannot report what it produced before the error.
+        :returns: The run result and the index (in ``frames``) of the frame the tracker
+            failed at, or ``None`` if it answered every frame. After a failure the result
+            only holds the frames before it."""
+        try:
+            return runtime.run(frames, queries), None
+        except TrackerException as te:
+            if not self.recover or te.partial is None or not isinstance(runtime, OnlineTrackerRuntime):
+                raise
+            crashed = len(te.partial.times)
+            logger.warning(
+                "Tracker %s error on sequence %s at frame %d: %s; the remaining %d frames are recorded as lost",
+                runtime.tracker.identifier, sequence.name, crashed + offset, te, len(frames) - crashed - 1
+            )
+            runtime.restart()
+            return te.partial, crashed
 
     def execute(
         self,
@@ -225,15 +264,23 @@ class UnsupervisedExperiment(MultiRunExperiment):
 
                 if runtime.multiobject:
                     
-                    status = runtime.run(sequence, queries)
-              
-                    for o, key in enumerate(queries_keys):
-                        trajectories[key].set(0, Special(SpecialCode.INITIALIZATION), status.objects[o][0].properties)
-                    for frame in range(1, len(sequence)):
+                    status, crashed = self._run(runtime, sequence, sequence, queries)
+                    answered = len(sequence) if crashed is None else crashed
+
+                    if answered > 0:
+                        for o, key in enumerate(queries_keys):
+                            trajectories[key].set(0, Special(SpecialCode.INITIALIZATION), status.objects[o][0].properties)
+                    for frame in range(1, answered):
                         for o, key in enumerate(queries_keys):
                             trajectories[key].set(frame, status.objects[o][frame].region, status.objects[o][frame].properties)
 
-                    times = status.times
+                    times = status.times + [0.0] * (len(sequence) - answered)
+
+                    if crashed is not None:
+                        # Every object is lost with the tracker; one that was due to
+                        # appear later is lost from the frame it appears in.
+                        for o, key in enumerate(queries_keys):
+                            trajectories[key].set(max(crashed, queries[o].offset), Special(SpecialCode.CRASH), {"time": 0})
 
                     if callback:
                         callback(float(i) / self.repetitions)
@@ -246,13 +293,18 @@ class UnsupervisedExperiment(MultiRunExperiment):
                         offset = query.offset
                         
                         proxy = FrameMapSequence(sequence, list(range(offset, len(sequence))))
-                        status = runtime.run(proxy, [ObjectQuery(query.state, query.properties, 0)])
-                        
+                        status, crashed = self._run(runtime, sequence, proxy,
+                                                    [ObjectQuery(query.state, query.properties, 0)], offset)
+                        answered = len(proxy) if crashed is None else crashed
+
                         trajectory = trajectories[queries_keys[q]]
-                        trajectory.set(offset, Special(SpecialCode.INITIALIZATION), status.objects[0][0].properties)
-                        for frame in range(1, len(proxy)):
+                        if answered > 0:
+                            trajectory.set(offset, Special(SpecialCode.INITIALIZATION), status.objects[0][0].properties)
+                        for frame in range(1, answered):
                             trajectory.set(frame + offset, status.objects[0][frame].region, status.objects[0][frame].properties)
                             times[frame + offset] += status.times[frame]
+                        if crashed is not None:
+                            trajectory.set(crashed + offset, Special(SpecialCode.CRASH), {"time": 0})
                             
                         if callback:
                             callback((float(i-1) / self.repetitions) + \

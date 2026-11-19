@@ -414,6 +414,10 @@ class PatternFileListChannel(Channel):
         if i <= start:
             raise DatasetException("Empty sequence, no frames found.")
 
+        self._width: int | None = None
+        self._height: int | None = None
+        self._depth: int | None = None
+
         if os.path.isfile(self.filename(0)):
             im = cv2.imread(self.filename(0))
 
@@ -423,8 +427,11 @@ class PatternFileListChannel(Channel):
             self._width = im.shape[1]
             self._height = im.shape[0]
             self._depth = im.shape[2]
-        else:
+        elif check_files:
             raise DatasetException("Failed to read image file {}".format(self.filename(0)))
+        # Otherwise the frame count was given and the frames are not on the disk: results
+        # can be analysed without the images, with the frame size taken from the sequence
+        # metadata. The size of the channel itself stays unknown.
 
     def __len__(self) -> int:
         """Returns the number of frames in the sequence.
@@ -465,19 +472,21 @@ class PatternFileListChannel(Channel):
         return self._width, self._height
 
     @property
-    def width(self) -> int:
-        """Returns the width of the frames in the sequence.
+    def width(self) -> int | None:
+        """Returns the width of the frames in the sequence, or None when the frames are
+        not on the disk.
 
         :returns: Width of the frames
-        :rtype: int"""
+        :rtype: int | None"""
         return self._width
 
     @property
-    def height(self) -> int:
-        """Returns the height of the frames in the sequence.
+    def height(self) -> int | None:
+        """Returns the height of the frames in the sequence, or None when the frames are
+        not on the disk.
 
         :returns: Height of the frames
-        :rtype: int"""
+        :rtype: int | None"""
         return self._height
 
     def filename(self, index: int) -> str:

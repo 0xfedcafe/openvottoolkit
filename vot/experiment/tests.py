@@ -265,6 +265,114 @@ class TestUnsupervisedExperiment(_ExperimentTempCase):
 
         self.assertEqual(self._stored_runs(experiment, tracker, sequence), 5)
 
+    def _crashing(self, crash_at: int):
+        """A tracker whose online runtime answers every frame with a box and raises a
+        tracker error on the call for frame ``crash_at``; also returns the list that
+        records its restarts."""
+        from vot.region import Rectangle
+        from vot.tracker import ObjectStatus, OnlineTrackerRuntime, Tracker, TrackerException
+
+        restarts: list[int] = []
+
+        class Runtime(OnlineTrackerRuntime):
+
+            def __init__(self, tracker) -> None:
+                super().__init__(tracker)
+                self._frame = 0
+
+            def stop(self) -> None:
+                pass
+
+            def restart(self) -> None:
+                restarts.append(self._frame)
+
+            def _answer(self):
+                if self._frame == crash_at:
+                    raise TrackerException("tracker process died", tracker=self.tracker)
+                status = ObjectStatus(Rectangle(self._frame, 0, 5, 5), {"confidence": 0.9})
+                self._frame += 1
+                return status, 0.5
+
+            def initialize(self, frame, new=None):
+                self._frame = 0
+                return self._answer()
+
+            def update(self, frame, new=None):
+                return self._answer()
+
+        class CrashingTracker:
+
+            identifier = "crashing"
+            reference = "crashing"
+            storage = None
+
+            def runtime(self, log: bool = False):
+                return Runtime(cast(Tracker, self))
+
+        return cast(Tracker, CrashingTracker()), restarts
+
+    def _codes(self, experiment, tracker, sequence) -> list:
+        """The stored trajectory as special codes, with ``None`` for an ordinary region."""
+        from vot.region import Special
+        from vot.tracker import Trajectory
+
+        trajectory = Trajectory.read(experiment.results(tracker, sequence), "{}_001".format(sequence.name))
+        return [region.code if isinstance(region, Special) else None for region in trajectory]
+
+    def test_crash_keeps_answered_frames_and_marks_the_crash(self):
+        """A tracker error ends the run but not the result: the frames before it are
+        stored, its frame is a crash and the rest has no output."""
+        from vot.dataset.dummy import generate_dummy
+        from vot.region import SpecialCode
+        from vot.tracker import Trajectory
+
+        sequence = generate_dummy(length=6, objects=1)
+        tracker, restarts = self._crashing(crash_at=3)
+        experiment = self._make_experiment(repetitions=1)
+
+        experiment.execute(tracker, sequence)
+
+        self.assertEqual(self._codes(experiment, tracker, sequence), [
+            SpecialCode.INITIALIZATION, None, None, SpecialCode.CRASH, SpecialCode.UNKNOWN, SpecialCode.UNKNOWN])
+        # The runtime is restarted so that it can serve the next run.
+        self.assertEqual(restarts, [3])
+
+        trajectory = Trajectory.read(experiment.results(tracker, sequence), "{}_001".format(sequence.name))
+        self.assertAlmostEqual(trajectory.properties(2)["confidence"], 0.9, places=6)
+        self.assertAlmostEqual(trajectory.properties(2)["time"], 0.5, places=6)
+        self.assertEqual(trajectory.properties(3)["time"], 0)
+        self.assertEqual(trajectory.crashes(), [3])
+
+    def test_crash_on_the_first_frame_is_recorded(self):
+        from vot.dataset.dummy import generate_dummy
+        from vot.region import SpecialCode
+
+        sequence = generate_dummy(length=4, objects=1)
+        tracker, _ = self._crashing(crash_at=0)
+        experiment = self._make_experiment(repetitions=1)
+
+        experiment.execute(tracker, sequence)
+
+        self.assertEqual(self._codes(experiment, tracker, sequence),
+                         [SpecialCode.CRASH] + [SpecialCode.UNKNOWN] * 3)
+
+    def test_crash_is_raised_when_recovery_is_disabled(self):
+        from vot.dataset.dummy import generate_dummy
+        from vot.tracker import TrackerException
+
+        sequence = generate_dummy(length=6, objects=1)
+        tracker, restarts = self._crashing(crash_at=3)
+        experiment = self._make_experiment(repetitions=1, recover=False)
+
+        with self.assertRaises(TrackerException) as context:
+            experiment.execute(tracker, sequence)
+
+        # The error still carries what the tracker produced before it.
+        assert context.exception.partial is not None
+        self.assertEqual(len(context.exception.partial.times), 3)
+        self.assertEqual(self._stored_runs(experiment, tracker, sequence), 0)
+        self.assertEqual(restarts, [])
+
 
 if __name__ == "__main__":
     unittest.main()

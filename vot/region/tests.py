@@ -207,23 +207,20 @@ class TestParseRegion(unittest.TestCase):
             assert isinstance(region, Special), line
             self.assertEqual(region.code, SpecialCode.UNKNOWN, msg=line)
 
-    def test_partial_nonfinite_raises(self):
-        """A line mixing finite and non-finite values is corrupt and must raise."""
-        from vot.region.io import parse_region
-        from vot.region import RegionException
+    def test_partial_nonfinite_is_unknown(self):
+        """A line that is only partly NaN/Inf reads as "object absent" as well.
 
-        for line in ("nan,5,10,20", "5,10,nan,20", "inf,5,10,20",
+        The VOT-LT2019 annotations contain such lines (sequence freesbiedog:
+        "736.65,nan,nan,nan") and the original toolkit reads them as absent.
+        """
+        from vot.region.io import parse_region
+        from vot.region import Special, SpecialCode
+
+        for line in ("736.65,nan,nan,nan", "nan,5,10,20", "5,10,nan,20", "inf,5,10,20",
                      "5,nan", "0,0,nan,100,100,100,100,0"):
-            with self.assertRaises(RegionException, msg=line):
-                parse_region(line)
-
-    def test_partial_nonfinite_error_names_line(self):
-        """The raised error includes the offending line for diagnosis."""
-        from vot.region.io import parse_region
-        from vot.region import RegionException
-
-        with self.assertRaisesRegex(RegionException, r"nan,5,10,20"):
-            parse_region("nan,5,10,20")
+            region = parse_region(line)
+            assert isinstance(region, Special), line
+            self.assertEqual(region.code, SpecialCode.UNKNOWN, msg=line)
 
 
 class TestRegionModule(unittest.TestCase):

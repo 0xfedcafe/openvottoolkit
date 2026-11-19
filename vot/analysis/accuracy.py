@@ -3,7 +3,7 @@
 Computes average overlap between predicted and groundtruth regions.
 """
 
-from typing import Sequence as TSequence, Any
+from typing import Iterable, Sequence as TSequence, Any
 
 import numpy as np
 import numpy.typing as npt
@@ -17,17 +17,66 @@ from vot.analysis import (Analysis, Measure, Result,
                           Curve, filter_by_mask)
 from vot.dataset import Sequence
 from vot.experiment import Experiment
-from vot.experiment.multirun import (MultiRunExperiment)
-from vot.region import Region, SpecialCode, calculate_overlaps
+from vot.experiment.multirun import MultiRunExperiment, UnsupervisedExperiment
+from vot.region import Region, Special, SpecialCode, calculate_overlaps
 from vot.region.raster import Bounds
 from vot.tracker import Tracker
 from vot.utilities.data import Grid
+
+def extend_crashes(trajectory: Iterable[Region]) -> list[Region]:
+    """Marks every frame that a crashed tracker left unanswered.
+
+    An experiment records the frame at which the tracker process failed with
+    ``SpecialCode.CRASH`` and has no output for the frames that follow, up to the next
+    initialization. In a one-pass experiment there is no next initialization, so the
+    tracker owed an answer for every remaining frame. This returns the regions with the
+    crash marker repeated over that span, which tells such frames apart from frames where
+    a running tracker reported an unknown state.
+
+    The span is found on the complete trajectory, so call this before any frames are
+    filtered out.
+
+    :param trajectory: Regions of a tracker trajectory, one per frame.
+
+    :returns: The regions, with every frame from a crash up to (not including) the next
+        initialization marked as a crash."""
+    regions = list(trajectory)
+    crashed = False
+    for i, region in enumerate(regions):
+        if is_special(region, SpecialCode.INITIALIZATION):
+            crashed = False
+        elif is_special(region, SpecialCode.CRASH):
+            crashed = True
+        elif crashed:
+            regions[i] = Special(SpecialCode.CRASH)
+    return regions
+
+
+def scored_regions(experiment: Experiment, trajectory: Iterable[Region]) -> tuple[list[Region], bool]:
+    """Prepares a trajectory for overlap scoring under the rules of its experiment.
+
+    A one-pass (unsupervised) experiment asks the tracker for an answer on every frame,
+    so the frames lost to a crash are part of its score and count as zero overlap. A
+    supervised experiment reinitializes the tracker after a crash; the crash is counted
+    by the robustness measures and its frame is left out of the accuracy, like the frame
+    of a failure.
+
+    :param experiment: The experiment that produced the trajectory.
+    :param trajectory: Regions of a tracker trajectory, one per frame.
+
+    :returns: The regions to score and the ``score_crashes`` flag for
+        :func:`gather_overlaps`."""
+    if isinstance(experiment, UnsupervisedExperiment):
+        return extend_crashes(trajectory), True
+    return list(trajectory), False
+
 
 def gather_overlaps(trajectory: list[Region], groundtruth: list[Region], burnin: int = 10,
     ignore_unknown: bool = True, ignore_invisible: bool = False,
     bounds: Bounds | None = None,
     threshold: float | None = None,
-    ignore_masks: list[Region] | None = None) -> tuple[npt.NDArray, list[int]]:
+    ignore_masks: list[Region] | None = None,
+    score_crashes: bool = False) -> tuple[npt.NDArray, list[int]]:
     """Gather overlaps between trajectory and groundtruth regions.
 
     :param trajectory: List of regions predicted by the tracker.
@@ -46,6 +95,12 @@ def gather_overlaps(trajectory: list[Region], groundtruth: list[Region], burnin:
     :type threshold: float, optional
     :param ignore_masks: List of regions to ignore. Defaults to None.
     :type ignore_masks: list[Region], optional
+    :param score_crashes: Count a frame marked with ``SpecialCode.CRASH`` as zero overlap
+        instead of leaving it out. Used for one-pass experiments, where a crashed tracker
+        has no output for the rest of the sequence (see :func:`extend_crashes`). The
+        frame is still left out when the groundtruth is unknown there or it falls into
+        the burn-in period. Defaults to False.
+    :type score_crashes: bool, optional
 
     :returns: Overlaps for the considered frames and the indices of those frames.
     :rtype: tuple[npt.NDArray, list[int]]"""
@@ -66,6 +121,11 @@ def gather_overlaps(trajectory: list[Region], groundtruth: list[Region], burnin:
             mask[i] = False
         elif ignore_invisible and region_gt.is_empty():
             mask[i] = False
+        # The tracker crashed and owed an answer for this frame: zero overlap
+        elif score_crashes and is_special(region_tr, SpecialCode.CRASH):
+            overlaps[i] = 0
+            if overlaps[i] <= threshold:
+                mask[i] = False
         # Skip if predicted is unknown
         elif is_special(region_tr, SpecialCode.UNKNOWN) and ignore_unknown:
             mask[i] = False
@@ -141,14 +201,16 @@ class Overlaps(SeparableAnalysis):
             assert object_groundtruth is not None, f"Missing groundtruth for object {o}"
 
             for trajectory in trajectories:
-                traj_regions = filter_by_mask(trajectory, frame_mask)
+                regions, score_crashes = scored_regions(experiment, trajectory)
+                traj_regions = filter_by_mask(regions, frame_mask)
                 gt_regions = filter_by_mask(object_groundtruth, frame_mask)
                 masks = filter_by_mask(ignore_masks, frame_mask)
                 assert traj_regions is not None and gt_regions is not None
 
                 overlaps, frames = gather_overlaps(traj_regions, gt_regions, self.burnin,
                                         ignore_unknown=self.ignore_unknown, ignore_invisible=self.ignore_invisible,
-                                        bounds=bounds, threshold=self.threshold, ignore_masks=masks)
+                                        bounds=bounds, threshold=self.threshold, ignore_masks=masks,
+                                        score_crashes=score_crashes)
 
                 results.append((o, overlaps, frames))
 
@@ -221,14 +283,16 @@ class SequenceAccuracy(SeparableAnalysis):
             cummulative: float = 0.0
 
             for trajectory in trajectories:
-                traj_regions = filter_by_mask(trajectory, frame_mask)
+                regions, score_crashes = scored_regions(experiment, trajectory)
+                traj_regions = filter_by_mask(regions, frame_mask)
                 gt_regions = filter_by_mask(object_groundtruth, frame_mask)
                 masks = filter_by_mask(ignore_masks, frame_mask)
                 assert traj_regions is not None and gt_regions is not None
 
                 overlaps, _ = gather_overlaps(traj_regions, gt_regions, self.burnin,
                                         ignore_unknown=self.ignore_unknown, ignore_invisible=self.ignore_invisible,
-                                        bounds=bounds, threshold=self.threshold, ignore_masks=masks)
+                                        bounds=bounds, threshold=self.threshold, ignore_masks=masks,
+                                        score_crashes=score_crashes)
 
                 if overlaps.size > 0:
                     cummulative += float(np.mean(overlaps))
@@ -369,7 +433,8 @@ class SuccessPlot(SeparableAnalysis):
             valid_trajectories = 0
 
             for trajectory in trajectories:
-                traj_regions = filter_by_mask(trajectory, frame_mask)
+                regions, score_crashes = scored_regions(experiment, trajectory)
+                traj_regions = filter_by_mask(regions, frame_mask)
                 gt_regions = filter_by_mask(object_groundtruth, frame_mask)
                 masks = filter_by_mask(ignore_masks, frame_mask)
                 assert traj_regions is not None and gt_regions is not None
@@ -377,7 +442,8 @@ class SuccessPlot(SeparableAnalysis):
                 overlaps, _ = gather_overlaps(traj_regions, gt_regions, burnin=self.burnin,
                                             ignore_unknown=self.ignore_unknown,
                                             ignore_invisible=self.ignore_invisible,
-                                            bounds=bounds, threshold=self.threshold, ignore_masks=masks)
+                                            bounds=bounds, threshold=self.threshold, ignore_masks=masks,
+                                            score_crashes=score_crashes)
 
                 if len(overlaps) == 0:
                     continue

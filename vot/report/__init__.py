@@ -970,6 +970,11 @@ def generate_document(workspace: "Workspace", trackers: list[Tracker], format: s
         if len(sequences) == 0:
             logger.warning("No sequences selected")
 
+        # Fail before anything is computed if a tracker lacks results, naming what is missing.
+        from vot.analysis import require_results
+        require_results([(experiment, experiment.transform(experiment.select(sequences)))
+                         for experiment in experiments], trackers)
+
         # ``asyncio.get_event_loop()`` no longer auto-creates a loop in Python 3.12+
         # and emits the "There is no current event loop in thread 'MainThread'"
         # warning. Create one explicitly here, install it for the duration of

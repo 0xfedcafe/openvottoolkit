@@ -25,7 +25,7 @@ from vot import ToolkitException
 from vot.dataset import Sequence
 from vot.tracker import Tracker
 from vot.experiment import Experiment
-from vot.analysis import SeparableAnalysis, Analysis
+from vot.analysis import SeparableAnalysis, Analysis, require_results
 from vot.utilities import arg_hash, class_fullname, Progress
 from vot.utilities.data import Grid
 
@@ -932,6 +932,8 @@ def process_stack_analyses(
     :param sequences: Optional list of sequence names to filter to. ``None`` means all.
     :param experiments: Optional list of experiment identifiers to filter to. ``None`` means all.
 
+    :raises MissingResultsException: If a tracker has no results for a sequence of a
+        selected experiment. This is checked before any analysis is started.
     :returns: A nested dict mapping each :class:`Experiment` to a per-analysis result grid,
         or ``None`` if the run was interrupted or one or more analyses errored.
     """
@@ -975,15 +977,18 @@ def process_stack_analyses(
     selected_sequences: list[Sequence] = list(workspace.dataset) if sequences is None \
         else [s for s in workspace.dataset if s.name in sequences]
 
-    for experiment in selected_experiments:
+    selection = [(experiment, experiment.transform(experiment.select(selected_sequences)))
+                 for experiment in selected_experiments]
+
+    require_results(selection, trackers_list)
+
+    for experiment, experiment_sequences in selection:
 
         logger.debug("Traversing experiment %s", experiment.identifier)
 
         experiment_results: dict[Analysis, Grid | None] = dict()
 
         results[experiment] = experiment_results
-
-        experiment_sequences = experiment.transform(experiment.select(selected_sequences))
 
         for analysis in experiment.analyses:
 

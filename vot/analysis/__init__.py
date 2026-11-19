@@ -43,6 +43,41 @@ class MissingResultsException(ToolkitException):
             args = ("Missing results",)
         super().__init__(*args)
 
+def require_results(selection: Iterable[tuple[Experiment, TSequence[Sequence]]], trackers: TSequence[Tracker]) -> None:
+    """Checks that every tracker has results for every sequence before anything is analysed.
+
+    An analysis that meets a tracker without results for a sequence fails, and the
+    failure surfaces only when that task is reached, after the rest was computed and
+    with nothing written. This check runs first and names everything that is missing.
+
+    A tracker/sequence pair counts as missing when it has no result files at all. A pair
+    with fewer repetitions than the experiment asks for is analysed on what is there.
+    Experiments without a compatible analysis are not checked.
+
+    :param selection: The experiments to analyse, each with its (transformed) sequences.
+    :param trackers: The trackers to analyse.
+
+    :raises MissingResultsException: If results are missing, listing them by experiment
+        and tracker."""
+    lines = []
+    pairs = 0
+    for experiment, sequences in selection:
+        if not experiment.compatible_analyses():
+            continue
+        for tracker in trackers:
+            missing = [sequence.name for sequence in sequences if not experiment.scan(tracker, sequence)[1]]
+            if not missing:
+                continue
+            pairs += len(missing)
+            shown = ", ".join(missing[:5]) + (", ..." if len(missing) > 5 else "")
+            lines.append("  {} / {}: {} of {} sequences ({})".format(
+                experiment.identifier, tracker.identifier, len(missing), len(sequences), shown))
+    if lines:
+        raise MissingResultsException(
+            "Results are missing for {} tracker/sequence pairs, so nothing was computed:\n{}\n"
+            "Evaluate them first, or restrict the analysis to the experiments, sequences and "
+            "trackers that have results.".format(pairs, "\n".join(lines)))
+
 class Sorting(Enum):
     """Sorting direction enumeration class."""
     UNSORTABLE = auto()

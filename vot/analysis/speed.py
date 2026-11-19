@@ -42,8 +42,11 @@ _SPEED_EXPERIMENTS = (MultiRunExperiment, MultiStartExperiment)
 class SpeedMetrics:
     """Average frame rate and frame time for a tracker run.
 
-    ``frames`` is the number of frames the averages cover; it weights the metrics when
-    they are combined across sequences. A run with no usable timings is all zeros."""
+    ``frames`` is the number of timed tracking updates the averages cover. Metrics are
+    combined by pooling: with ``n`` samples taking ``T`` seconds in total, the frame time
+    is ``1000 * T / n`` and the frame rate ``n / T``, so ``fps == 1000 / time_ms`` holds
+    for a single run and for every combination of runs. A run with no usable timings is
+    all zeros and carries no weight."""
 
     fps: float = 0.0
     time_ms: float = 0.0
@@ -52,19 +55,25 @@ class SpeedMetrics:
     @classmethod
     def from_sequence_result(cls, result: tuple[Any, ...]) -> "SpeedMetrics":
         """Reads a :meth:`SequenceSpeed.subcompute` result tuple
-        ``(fps, time_ms, per_frame_fps, frames)``, discarding the per-frame curve."""
+        ``(fps, time_ms, per_frame_fps, samples)``, discarding the per-frame curve."""
         fps, time_ms, _, frames = result
         return cls(fps, time_ms, frames)
 
     @staticmethod
-    def averaged(metrics: list["SpeedMetrics"]) -> "SpeedMetrics":
-        """Frame-count-weighted mean of several metrics, zeroed when no frames contribute."""
-        weight = sum(metric.frames for metric in metrics)
-        if weight <= 0 or math.isnan(weight):
+    def pooled(metrics: list["SpeedMetrics"]) -> "SpeedMetrics":
+        """Pools several metrics: total samples over total time.
+
+        Each metric stands for ``frames`` samples of ``time_ms`` on average, so the pooled
+        frame time is their sample-weighted mean and the pooled frame rate its reciprocal.
+        Averaging the frame rates instead (an arithmetic mean of rates) would overstate
+        the speed and disagree with the reported frame time. Metrics without samples are
+        skipped; the result is all zeros when none has any."""
+        usable = [metric for metric in metrics if metric.frames > 0 and metric.time_ms > 0]
+        samples = sum(metric.frames for metric in usable)
+        if samples <= 0:
             return SpeedMetrics()
-        fps = sum(metric.fps * metric.frames for metric in metrics) / weight
-        time_ms = sum(metric.time_ms * metric.frames for metric in metrics) / weight
-        return SpeedMetrics(fps, time_ms, weight)
+        time_ms = sum(metric.time_ms * metric.frames for metric in usable) / samples
+        return SpeedMetrics(1000.0 / time_ms, time_ms, samples)
 
 
 def _per_frame_times(trajectory: Trajectory) -> list[tuple[int, float]]:
@@ -186,7 +195,8 @@ class SequenceSpeed(SeparableAnalysis):
         :type dependencies: list[Grid]
 
         :raises MissingResultsException: When no trajectory files exist for the pair.
-        :returns: ``(average_fps, average_time_ms, per_frame_fps, frame_count)``.
+        :returns: ``(average_fps, average_time_ms, per_frame_fps, samples)``, where
+            ``samples`` is the number of timed updates the averages cover (over all runs).
         :rtype: tuple[Any, ...]
         """
         assert isinstance(experiment, _SPEED_EXPERIMENTS)
@@ -212,22 +222,20 @@ class SequenceSpeed(SeparableAnalysis):
             for frame, fps in curve:
                 merged.setdefault(frame, []).append(fps)
 
-        # Average across repetitions, weighting each run equally. A run without usable
-        # update timings carries no speed information — averaging it in as zero would
-        # silently dilute the estimate.
-        usable = [run for run in runs if run.frames > 0]
-        average_fps = sum(run.fps for run in usable) / len(usable) if usable else 0.0
-        average_time_ms = sum(run.time_ms for run in usable) / len(usable) if usable else 0.0
+        # Pool the repetitions: total samples over total time. A run without usable
+        # update timings carries no speed information and no weight.
+        combined = SpeedMetrics.pooled(runs)
 
         per_frame_fps = sorted((frame, sum(values) / len(values)) for frame, values in merged.items())
 
-        return average_fps, average_time_ms, per_frame_fps, len(sequence)
+        return combined.fps, combined.time_ms, per_frame_fps, combined.frames
 
 
 class AverageSpeed(SequenceAggregator):
     """Aggregates :class:`SequenceSpeed` results into a single per-tracker FPS / time pair.
 
-    The averages are weighted by sequence length so longer sequences contribute proportionally more.
+    The sequences are pooled: the frame time is the mean over every timed update of the
+    dataset and the frame rate is its reciprocal, so the two always agree.
     """
 
     analysis = SequenceSpeed()
@@ -265,5 +273,5 @@ class AverageSpeed(SequenceAggregator):
         :rtype: tuple[Any, ...]
         """
         metrics = [SpeedMetrics.from_sequence_result(entry) for entry in results if entry is not None]
-        combined = SpeedMetrics.averaged(metrics)
+        combined = SpeedMetrics.pooled(metrics)
         return combined.fps, combined.time_ms, None

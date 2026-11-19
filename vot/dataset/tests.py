@@ -247,6 +247,28 @@ class TestCommonReadWrite(_TempCase):
         self.assertEqual(len(sequence), 6)
         self.assertEqual(list(sequence.channels()), ["color"])
 
+    def test_read_sequence_without_frames(self) -> None:
+        # Results are analysed on machines that hold the annotations but not the images:
+        # the declared length and frame size are then enough to load the sequence.
+        seq_dir = _make_sequence(self.tmp / "seq", length=6, width=16, height=12)
+        shutil.rmtree(seq_dir / "color")
+        sequence = common.read_sequence(seq_dir)
+        assert sequence is not None
+        self.assertEqual(len(sequence), 6)
+        self.assertEqual(sequence.size, (16, 12))
+        groundtruth = sequence.groundtruth()
+        assert groundtruth is not None
+        self.assertEqual(len(groundtruth), 6)
+
+    def test_read_sequence_without_frames_or_length(self) -> None:
+        # Without a declared length there is nothing to say how long the sequence is.
+        seq_dir = _make_sequence(self.tmp / "seq", length=6, declare_length=False)
+        shutil.rmtree(seq_dir / "color")
+        sequence = common.read_sequence(seq_dir)
+        assert sequence is not None
+        with self.assertRaises(Exception):
+            len(sequence)
+
     def test_read_sequence_missing_metadata(self) -> None:
         self.assertIsNone(common.read_sequence(self.tmp))
 

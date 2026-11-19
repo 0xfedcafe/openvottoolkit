@@ -258,9 +258,16 @@ class Workspace(Attributee):
 
         self._dataset = load_dataset(dataset_directory)
 
-        # Register storage with all experiments in the stack
+        # Register storage with all experiments in the stack. The stack is built before
+        # the workspace storage is known, so the transformers of each experiment get
+        # their cache here as well; the re-detection experiment cannot run without it.
+        transformer_cache = None
+        if isinstance(self._storage, FilesystemStorage):
+            transformer_cache = self._storage.substorage("cache").substorage("transformer")
         for experiment in self.stack.experiments.values():
             experiment._storage = self._storage
+            for transformer in experiment.transformers:
+                transformer._cache = transformer_cache
 
     @property
     def directory(self) -> str:

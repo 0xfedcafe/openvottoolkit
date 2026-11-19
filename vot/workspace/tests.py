@@ -60,6 +60,44 @@ class TestStacks(unittest.TestCase):
             Workspace.initialize(testdir, default_config, download=True)
             Workspace.load(testdir)
 
+    def test_transformers_receive_workspace_cache(self) -> None:
+        """The re-detection transformer stores its generated sequences in the workspace.
+
+        The stack is built before the workspace storage is known, so the workspace has to
+        hand the cache to the transformers afterwards; without it the re-detection
+        experiment of the long-term stacks stops with "Local cache is required".
+        """
+        from vot.workspace.storage import FilesystemStorage
+
+        with tempfile.TemporaryDirectory() as testdir:
+            with open(os.path.join(testdir, "stack.yaml"), "w") as handle:
+                handle.write("title: Test\n"
+                             "experiments:\n"
+                             "  redetection:\n"
+                             "    type: unsupervised\n"
+                             "    transformers:\n"
+                             "      - type: redetection\n"
+                             "        length: 20\n")
+            with open(os.path.join(testdir, "config.yaml"), "w") as handle:
+                handle.write("stack: ./stack.yaml\nregistry: []\n")
+            # One sequence, described by its metadata only; it is not read here.
+            os.makedirs(os.path.join(testdir, "sequences", "one"))
+            with open(os.path.join(testdir, "sequences", "list.txt"), "w") as handle:
+                handle.write("one\n")
+            with open(os.path.join(testdir, "sequences", "one", "sequence"), "w") as handle:
+                handle.write("name=one\nfps=30\nformat=default\nchannels.color=color/%08d.jpg\n"
+                             "length=2\nwidth=16\nheight=12\n")
+            with open(os.path.join(testdir, "sequences", "one", "groundtruth.txt"), "w") as handle:
+                handle.write("1,1,4,4\n2,2,4,4\n")
+
+            workspace = Workspace.load(testdir)
+            transformers = list(workspace.stack.experiments["redetection"].transformers)
+            self.assertEqual(len(transformers), 1)
+            cache = transformers[0]._cache
+            assert isinstance(cache, FilesystemStorage)
+            expected = os.path.join(os.path.realpath(testdir), "cache", "transformer")
+            self.assertEqual(os.path.realpath(cache.directory()), expected)
+
     def test_cache(self) -> None:
         """Test if local storage cache works."""
 

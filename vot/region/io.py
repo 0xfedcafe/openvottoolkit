@@ -172,17 +172,12 @@ def parse_region(string: str, separator: str = ",") -> "Region":
     # input is not a mask - check if special, rectangle or polygon
     tokens = [float(t) for t in string.split(separator)]
 
-    # A region line filled entirely with non-finite values (NaN/Inf) is the
-    # trajectory-format sentinel for "object absent in this frame". A line that
-    # is only partially non-finite is corrupt -- not a sanctioned encoding --
-    # so fail loudly rather than silently guess a region.
-    nonfinite = [not math.isfinite(t) for t in tokens]
-    if all(nonfinite):
+    # A region line with non-finite values (NaN/Inf) is the trajectory-format
+    # sentinel for "object absent in this frame". Published annotations also hold
+    # lines that are only partly non-finite (VOT-LT2019, sequence freesbiedog:
+    # "736.65,nan,nan,nan"), and the original toolkit reads those as absent too.
+    if any(not math.isfinite(t) for t in tokens):
         return Special(SpecialCode.UNKNOWN)
-    if any(nonfinite):
-        raise RegionException(
-            "Region line mixes finite and non-finite values: {!r}".format(string)
-        )
 
     if len(tokens) == 1:
         return Special(int(tokens[0]))

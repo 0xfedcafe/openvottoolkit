@@ -35,6 +35,10 @@ class TrackerException(ToolkitException):
         super().__init__(*args)
         self._tracker_log: str | None = tracker_log
         self._tracker: "Tracker" = tracker
+        #: Output produced before the error, set when it is raised from a full run
+        #: (:meth:`OnlineTrackerRuntime.run`): the statuses and times of the frames that
+        #: were answered. An experiment may keep them and record the rest as lost.
+        self.partial: "RunResult | None" = None
 
     @property
     def log(self) -> str | None:
@@ -825,12 +829,17 @@ class OnlineTrackerRuntime(TrackerRuntime):
             # Filter out objects appearing in the current frame
             new = [ObjectStatus(queries[j].state, queries[j].properties) for j in range(len(queries)) if queries[j].offset == i]
 
-            if i == 0:
-                # ``frame`` IS the 0th element of ``frames`` here — no need to index back
-                # into ``frames``, which keeps the parameter type as ``Iterable[Frame]``.
-                status, time = self.initialize(frame, new)
-            else:
-                status, time = self.update(frame, new)
+            try:
+                if i == 0:
+                    # ``frame`` IS the 0th element of ``frames`` here — no need to index back
+                    # into ``frames``, which keeps the parameter type as ``Iterable[Frame]``.
+                    status, time = self.initialize(frame, new)
+                else:
+                    status, time = self.update(frame, new)
+            except TrackerException as te:
+                # Frames ``0 .. i - 1`` were answered; hand them to the caller with the error.
+                te.partial = RunResult(statuses, times)
+                raise
 
             times.append(time)
 
