@@ -31,13 +31,9 @@ class Tests(unittest.TestCase):
         self.assertEqual(np.mean(overlaps), 1)
 
     def _run_eao_subcompute(self, trajectory_regions):
-        """Run :meth:`EAOCurve.subcompute` against a stubbed experiment that
-        returns the supplied trajectory, intercepting ``compute_eao_curve`` so
-        the test can inspect how the trajectory was split into runs.
-
-        Returns the ``(overlaps_all, weights_all, success_all)`` lists that
-        ``subcompute`` would have passed on to ``compute_eao_curve``.
-        """
+        """Run :meth:`EAOCurve.subcompute` on a stubbed experiment that returns the given
+        trajectory and return the ``(overlaps, weights, success)`` lists it passes to
+        ``compute_eao_curve``."""
         from unittest.mock import MagicMock, patch
 
         from vot.region import Rectangle
@@ -171,13 +167,8 @@ class Tests(unittest.TestCase):
         self.assertEqual([len(o) for o in overlaps_all], [4, 1, 4])
 
     def test_eao_curve_failure_and_crash_at_first_frame_are_equivalent(self):
-        """A tracker that initializes at frame 0 then fails immediately
-        produces the same EAO contribution as a tracker that crashes on the
-        first frame: both spend one frame on a failed attempt and then
-        successfully track the same five frames after a 5-frame grace
-        period. The redesign requires this equivalence because a crash and a
-        first-frame failure both mean "the tracker produced no usable output
-        for one frame, then was reset"."""
+        """Failing right after the first init and crashing on the first frame contribute
+        the same to EAO: one wasted frame, then the same five tracked frames."""
         from vot.region import Rectangle, Region, Special, SpecialCode
 
         rect = Rectangle(0, 0, 10, 10)
@@ -199,8 +190,7 @@ class Tests(unittest.TestCase):
         regions_b += [Special(SpecialCode.INITIALIZATION)]
         regions_b += [rect for _ in range(tracked)]
 
-        # Combined incident count is identical (1 in each case): the FAILURE
-        # in A and the CRASH in B both represent the single wasted frame.
+        # One incident in each case.
         traj_a = self._make_trajectory(regions_a)
         traj_b = self._make_trajectory(regions_b)
         fa, ca = len(traj_a.failures()), len(traj_a.crashes())
@@ -208,10 +198,8 @@ class Tests(unittest.TestCase):
         self.assertEqual(fa + ca, fb + cb)
         self.assertEqual(fa + ca, 1)
 
-        # EAO contribution is identical: one length-1 failed run with the
-        # incident's zero overlap, then one length-``tracked + 1`` success
-        # run (the +1 is the INIT frame itself, which scores 0 against the
-        # groundtruth before the Rects all score 1).
+        # Same contribution: one failed run of length 1, then one successful run of
+        # ``tracked + 1`` frames (the +1 is the INIT frame, which scores 0).
         overlaps_a, weights_a, success_a = self._run_eao_subcompute(regions_a)
         overlaps_b, weights_b, success_b = self._run_eao_subcompute(regions_b)
 
@@ -221,8 +209,7 @@ class Tests(unittest.TestCase):
                          [len(o) for o in overlaps_b])
         for oa, ob in zip(overlaps_a, overlaps_b):
             self.assertEqual(list(oa), list(ob))
-        # And concretely: a length-1 failed run + a length-``tracked + 1``
-        # success run, both starting from a zero-overlap special frame.
+        # Concretely: a failed run of length 1 and a successful run of ``tracked + 1``.
         self.assertEqual(success_a, [False, True])
         self.assertEqual([len(o) for o in overlaps_a], [1, tracked + 1])
 
@@ -333,11 +320,8 @@ class Tests(unittest.TestCase):
         self.assertEqual([len(o) for o in overlaps_all], [5])
 
     def test_per_frame_times_keeps_frame_indices_and_drops_zeros(self):
-        """``_per_frame_times`` returns ``(frame_index, elapsed)`` for every frame
-        with a positive ``time`` property. Frames with zero or missing time —
-        which is how realtime records the skipped frames it replayed cached
-        regions for — are dropped, but the surviving entries keep their real
-        absolute frame indices."""
+        """``_per_frame_times`` keeps frames with a positive ``time`` at their real frame
+        indices and drops the rest (realtime records skipped frames with zero time)."""
         from vot.region import Rectangle, Special, SpecialCode
         from vot.tracker.results import Trajectory
         from vot.analysis.speed import _per_frame_times
@@ -361,10 +345,8 @@ class Tests(unittest.TestCase):
         self.assertAlmostEqual(pairs[-1][1], 2.2)
 
     def test_compute_speed_curve_preserves_frame_indices(self):
-        """``compute_speed`` returns the FPS curve as ``(frame_index, fps)``
-        pairs so a sparse realtime run plots its points at their real frame
-        positions instead of collapsing to a packed array index. ``skip_initial``
-        applies to the average only — the curve preserves every live sample."""
+        """``compute_speed`` returns the FPS curve as ``(frame_index, fps)`` pairs;
+        ``skip_initial`` applies to the average only."""
         from vot.region import Rectangle, Special, SpecialCode
         from vot.tracker.results import Trajectory
         from vot.analysis.speed import compute_speed
@@ -382,17 +364,14 @@ class Tests(unittest.TestCase):
 
         # The curve includes all seven live frames (init included) at their real indices.
         self.assertEqual([f for f, _ in per_frame_fps], [0, 1, 2, 3, 4, 5, 64])
-        # The init frame never enters the average; ``skip_initial=5`` then drops the
-        # five warmup updates, leaving only the late frame: FPS = 1/2, consistent
-        # with the frame time (pooled, not a mean of inverses).
+        # The init frame is never averaged; ``skip_initial=5`` drops the five warmup
+        # updates, leaving the late frame: FPS = 1/2.
         self.assertAlmostEqual(metrics.fps, 0.5)
         self.assertAlmostEqual(metrics.fps, 1000.0 / metrics.time_ms)
 
     def test_sequence_speed_merges_disjoint_trajectories_by_absolute_frame(self):
-        """``SequenceSpeed.subcompute`` merges per-frame FPS samples across
-        trajectories by absolute frame index — so two multistart anchor runs
-        covering disjoint slices of the sequence stay at their real positions
-        instead of being averaged element-wise on a packed array."""
+        """``SequenceSpeed.subcompute`` merges FPS samples by absolute frame index, so
+        multistart anchor runs covering different slices stay at their real positions."""
         from unittest.mock import MagicMock
 
         from vot.region import Rectangle
@@ -487,11 +466,9 @@ class Tests(unittest.TestCase):
 
     @staticmethod
     def _supervised_run(length, failures=(), crashes=()):
-        """A trajectory shaped the way ``SupervisedExperiment`` writes one (with
-        ``skip_initialize=1``): the tracker is (re)initialized on the frame after every
-        interruption, a crash may hit any frame including an initialization, and a
-        failure can only happen on an update. Every other frame tracks the groundtruth
-        perfectly. Failure frames must therefore not directly follow an interruption."""
+        """A trajectory as ``SupervisedExperiment`` writes it (``skip_initialize=1``):
+        reinitialized on the frame after every interruption, perfect tracking otherwise.
+        Failure frames must not directly follow an interruption."""
         from vot.region import Rectangle, Special, SpecialCode
         from vot.tracker.results import Trajectory
 
@@ -712,10 +689,8 @@ class Tests(unittest.TestCase):
         self.assertEqual(MeanJ().subcompute(experiment, MagicMock(), [sequence], []), (1.0,))
 
     def test_eao_curve_min_length_pads_failed_runs(self):
-        """``compute_eao_curve`` extends failed runs as ``sum/N_s`` (the VOT2015
-        zero-padding definition) out to ``min_length``. Without the extension the
-        curve ends at the longest run and a score window outliving every run is
-        silently truncated, inflating EAO of frequently-failing trackers."""
+        """``compute_eao_curve`` extends failed runs as ``sum/N_s`` (VOT2015 zero padding)
+        out to ``min_length`` instead of ending at the longest run."""
         import numpy as np
         from vot.analysis.supervised import compute_eao_curve
 
@@ -1091,3 +1066,128 @@ class Tests(unittest.TestCase):
         idle = self._results_experiment("idle", set())
         idle.compatible_analyses.return_value = []
         require_results([(idle, sequences)], trackers)
+
+
+class TestFailureStates(unittest.TestCase):
+    """Failures, crashes and tracked frames by the state of the target."""
+
+    def test_target_state_gives_diagonal_and_recent_largest_shift(self):
+        import numpy as np
+
+        from vot.analysis.failures import target_state
+        from vot.region import Rectangle, Special, SpecialCode
+
+        # 3 x 4 box (diagonal 5): jumps by its diagonal, leaves the view, comes back twice the size.
+        groundtruth = [Rectangle(0, 0, 3, 4), Rectangle(0, 0, 3, 4), Rectangle(5, 0, 3, 4), Rectangle(5, 0, 3, 4),
+                       Rectangle(5, 0, 3, 4), Special(SpecialCode.UNKNOWN), Rectangle(100, 100, 6, 8), None]
+        diagonal, motion = target_state(groundtruth, 2)
+
+        np.testing.assert_allclose(diagonal, [5, 5, 5, 5, 5, np.nan, 10, np.nan])
+        # The jump stays the largest shift for two frames. Shifts across a frame without the
+        # target are unknown.
+        np.testing.assert_allclose(motion, [np.nan, 0, 1, 1, 0, 0, np.nan, np.nan])
+
+    @staticmethod
+    def _sequence(groundtruth):
+        from unittest.mock import MagicMock
+
+        sequence = MagicMock()
+        sequence.objects.return_value = ["target"]
+        sequence.object.side_effect = lambda _object, frame: groundtruth[frame]
+        sequence.__len__ = lambda self: len(groundtruth)
+        return sequence
+
+    @staticmethod
+    def _states(trajectories, groundtruth, **settings):
+        from unittest.mock import MagicMock
+
+        from vot.analysis.failures import FailureStates
+        from vot.experiment.multirun import SupervisedExperiment
+
+        experiment = MagicMock(spec=SupervisedExperiment)
+        experiment.gather.return_value = trajectories
+        return FailureStates(**settings).subcompute(experiment, MagicMock(), TestFailureStates._sequence(groundtruth), [])
+
+    @staticmethod
+    def _run():
+        """A run covering every case: a failure on a small fast target, a crash while starting,
+        a crash during tracking, a failure out of view and a stray failure marker."""
+        from vot.region import Rectangle, Special, SpecialCode
+        from vot.tracker.results import Trajectory
+
+        small, moved, large = Rectangle(0, 0, 3, 4), Rectangle(5, 0, 3, 4), Rectangle(100, 100, 30, 40)
+        groundtruth = [small, small, moved, moved, moved, large, large, large, large,
+                       Special(SpecialCode.UNKNOWN), Special(SpecialCode.UNKNOWN), None]
+        regions = [Special(SpecialCode.INITIALIZATION),   # 0  started on the small target
+                   small,                                  # 1  tracked, still
+                   moved,                                  # 2  tracked, target just jumped
+                   Special(SpecialCode.FAILURE),           # 3  lost the small, fast target
+                   Special(SpecialCode.UNKNOWN),           # 4
+                   Special(SpecialCode.CRASH),             # 5  crashed while starting on the large target
+                   Special(SpecialCode.INITIALIZATION),    # 6  started on the large target
+                   large,                                  # 7  tracked
+                   Special(SpecialCode.CRASH),             # 8  crashed during tracking
+                   Special(SpecialCode.INITIALIZATION),    # 9  started with the target out of view
+                   Special(SpecialCode.FAILURE),           # 10 failed with the target out of view
+                   Special(SpecialCode.FAILURE)]           # 11 marker outside a run: not a counted failure
+        trajectory = Trajectory(len(regions))
+        for frame, region in enumerate(regions):
+            trajectory.set(frame, region)
+        return trajectory, groundtruth
+
+    def test_counts_are_attributed_to_the_state_of_the_frame(self):
+        trajectory, groundtruth = self._run()
+        result = self._states([trajectory], groundtruth, size_bins=[10], motion_bins=[0.5], window=2)
+        (tracked_size, failed_size, started_size, crashed_size, tracked_motion, failed_motion,
+         tracked_both, failed_both, totals, length) = result
+
+        self.assertEqual(length, 12)
+        # Bins: sizes below and from 10 px, shifts below and from half a diagonal.
+        self.assertEqual(tracked_size, [2, 1])
+        self.assertEqual(failed_size, [1, 0])
+        self.assertEqual(started_size, [1, 1])       # the start out of view has no size
+        self.assertEqual(crashed_size, [0, 1])       # only the crash while starting
+        self.assertEqual(tracked_motion, [2, 1])
+        self.assertEqual(failed_motion, [0, 1])
+        self.assertEqual(tracked_both, [[1, 1], [1, 0]])
+        self.assertEqual(failed_both, [[0, 1], [0, 0]])
+        # failures, of which with the target out of view, crashes, of which during tracking, tracked frames
+        self.assertEqual(totals, [2, 1, 2, 1, 3])
+        # Same as the trajectory's own counts.
+        self.assertEqual(totals[0], len(trajectory.failures()))
+        self.assertEqual(totals[2], len(trajectory.crashes()))
+
+    def test_counts_are_averaged_over_repetitions(self):
+        from vot.region import Rectangle, Special, SpecialCode
+        from vot.tracker.results import Trajectory
+
+        trajectory, groundtruth = self._run()
+        clean = Trajectory(len(groundtruth))
+        clean.set(0, Special(SpecialCode.INITIALIZATION))
+        for frame in range(1, len(groundtruth)):
+            clean.set(frame, Rectangle(0, 0, 3, 4))
+
+        once = self._states([trajectory], groundtruth, size_bins=[10], motion_bins=[0.5], window=2)
+        twice = self._states([trajectory, trajectory], groundtruth, size_bins=[10], motion_bins=[0.5], window=2)
+        mixed = self._states([trajectory, clean], groundtruth, size_bins=[10], motion_bins=[0.5], window=2)
+
+        self.assertEqual(once, twice)
+        # The clean repetition tracks all 8 frames that show the target.
+        self.assertEqual(mixed[1], [0.5, 0])
+        self.assertEqual(mixed[8], [1.0, 0.5, 1.0, 0.5, (3 + 8) / 2])
+
+    def test_missing_results_are_reported(self):
+        from vot.analysis import MissingResultsException
+
+        _, groundtruth = self._run()
+        with self.assertRaises(MissingResultsException):
+            self._states([], groundtruth)
+
+    def test_bins_follow_the_edges(self):
+        trajectory, groundtruth = self._run()
+        result = self._states([trajectory], groundtruth)
+        # Ten size edges and six motion edges by default.
+        self.assertEqual((len(result[0]), len(result[4])), (11, 7))
+        self.assertEqual((len(result[6]), len(result[6][0])), (11, 7))
+        # Diagonal 5 falls into bin 4-6, diagonal 50 into 40-60.
+        self.assertEqual([index for index, value in enumerate(result[0]) if value], [1, 9])

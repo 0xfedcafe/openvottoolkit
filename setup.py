@@ -3,10 +3,28 @@
 from os.path import join, dirname, abspath, isfile
 from setuptools import find_packages, setup
 import json
+import re
+
+# PyPI renders the README on its own, so relative links have to point at GitHub.
+REPOSITORY = "0xfedcafe/toolkit"
+BRANCH = "publish"
+
+def absolute_links(text):
+    """Rewrite relative Markdown links to absolute GitHub URLs (raw URLs for images)."""
+    def replace(match):
+        image, label, target = match.groups()
+        if re.match(r"[a-z][a-z0-9+.-]*:|#|/", target, re.IGNORECASE):
+            return match.group(0)
+        if image:
+            base = "https://raw.githubusercontent.com/%s/%s/" % (REPOSITORY, BRANCH)
+        else:
+            base = "https://github.com/%s/blob/%s/" % (REPOSITORY, BRANCH)
+        return "%s[%s](%s%s)" % (image, label, base, target)
+    return re.sub(r"(!?)\[([^\]]*)\]\(([^)\s]+)\)", replace, text)
 
 this_directory = abspath(dirname(__file__))
 with open(join(this_directory, 'README.md'), encoding='utf-8') as f:
-    long_description = f.read()
+    long_description = absolute_links(f.read())
 
 install_requires = []
 if isfile(join(this_directory, "requirements.txt")):

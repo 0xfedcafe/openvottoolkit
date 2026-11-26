@@ -10,7 +10,7 @@ from typing import Any
 
 import dominate
 from matplotlib.figure import Figure
-from dominate.tags import h1, h2, table, thead, tbody, tr, th, td, div, li, ol, ul, span, style, link, script, video, a, button, label, input_, meta
+from dominate.tags import h1, h2, table, thead, tbody, tr, th, td, div, li, ol, ul, span, style, link, script, video, canvas, a, button, label, input_, meta
 from dominate.util import raw, text
 
 from vot import toolkit_version, check_debug, get_logger
@@ -19,6 +19,7 @@ from vot.dataset import Sequence
 from vot.workspace import Storage
 from vot.report.common import format_value, read_resource, merge_repeats
 from vot.report import StyleManager, Table, Plot, Video, VegaSpec
+from vot.report.video import OverlayVideo
 from vot.utilities import Progress
 from vot.utilities.data import Grid
 
@@ -79,18 +80,50 @@ def generate_html_document(trackers: list[Tracker], sequences: list[Sequence], r
     :type metadata: dict
     """
 
-    # Encoding the preview videos is the slow part of HTML report generation; show a
-    # progress bar over them so a long export is not a silent wait.
+    # Encoding the videos is the slow part: show progress.
     video_total = sum(1 for section in reports.values()
                       for item in section if isinstance(item, Video))
     video_progress = Progress("Exporting videos", video_total) if video_total else None
+
+    # Frame videos already written; previews of the same sequence share one file.
+    written_sources: set[str] = set()
+
+    def insert_overlay(data: OverlayVideo) -> None:
+        """Insert an interactive preview: frame video, canvas and the script with the regions."""
+
+        name = data.source + ".mp4"
+        if name not in written_sources:
+            with storage.write(name, binary=True) as handle:
+                data.save(handle, "mp4")
+            written_sources.add(name)
+
+        # A script, not JSON: a page opened from disk cannot fetch files.
+        regions = data.identifier + ".overlay.js"
+        with storage.write(regions) as handle:
+            handle.write("votOverlayData(%s, %s);\n" % (
+                json.dumps(data.identifier), json.dumps(data.overlay(), separators=(",", ":"))))
+
+        if video_progress is not None:
+            video_progress.relative(1)
+
+        with div(cls="overlay-player", data_overlay=data.identifier, data_source=regions):
+            with div(cls="overlay-stage"):
+                # No native controls: browser fullscreen would lose the canvas.
+                with video(src=name, preload="none", muted=True, playsinline=True):
+                    raw("Your browser does not support the video tag.")
+                canvas()
+            div(cls="overlay-controls")
 
     def insert_video(data: Video) -> None:
         """Insert a video into the document."""
         
         if not isinstance(data, Video):
             raise ValueError("data must be a Video object")
-        
+
+        if isinstance(data, OverlayVideo):
+            insert_overlay(data)
+            return
+
         if data.has_trait("gif"):
             format = "gif"
         else:
@@ -136,7 +169,8 @@ def generate_html_document(trackers: list[Tracker], sequences: list[Sequence], r
         if linked:
             link(rel='stylesheet', href='file://' + os.path.join(os.path.dirname(__file__), name))
         else:
-            style(read_resource(name))
+            # Raw: escaping would break quotes and ``>`` combinators in the CSS.
+            style(raw(read_resource(name)))
 
     def add_script(name: str, linked: bool = False) -> None:
         """Adds a script to the document."""
@@ -155,6 +189,7 @@ def generate_html_document(trackers: list[Tracker], sequences: list[Sequence], r
     linked = check_debug()
 
     has_vega = any(isinstance(item, VegaSpec) for section in reports.values() for item in section)
+    has_overlay = any(isinstance(item, OverlayVideo) for section in reports.values() for item in section)
 
     with doc.head:
         meta(charset="utf-8")
@@ -165,9 +200,12 @@ def generate_html_document(trackers: list[Tracker], sequences: list[Sequence], r
         add_script("table.js", linked)
         add_script("report.js", linked)
         add_script("controls.js", linked)
+        if has_overlay:
+            add_style("overlay.css", linked)
+            add_script("overlay.js", linked)
         if has_vega:
-            # Vega-Lite rendering relies on these CDN bundles (needs network at view time);
-            # the static matplotlib heatmap is the offline fallback for the same data.
+            # Vega-Lite is loaded from a CDN (needs network when viewed); the matplotlib
+            # twin is the offline fallback.
             script(type="text/javascript", src="https://cdn.jsdelivr.net/npm/vega@5")
             script(type="text/javascript", src="https://cdn.jsdelivr.net/npm/vega-lite@5")
             script(type="text/javascript", src="https://cdn.jsdelivr.net/npm/vega-embed@6")
@@ -206,8 +244,7 @@ def generate_html_document(trackers: list[Tracker], sequences: list[Sequence], r
         """Identifiers in a section that are rendered live as Vega-Lite."""
         return {item.identifier for item in section if isinstance(item, VegaSpec)}
 
-    # A matplotlib Plot sharing its identifier with a Vega spec is the static twin kept for
-    # LaTeX/PDF; in HTML the live Vega version is shown instead and the twin is hidden by default.
+    # A Plot sharing its identifier with a Vega spec is its static twin: hidden in HTML by default.
     duplicate_ids = set()
     kinds = []
     for section in reports.values():

@@ -266,6 +266,365 @@ class TestFailureHeatmap(unittest.TestCase):
         self.assertIn("svg", buffer.getvalue()[:512].lower())
 
 
+def _FigurePlotType() -> type:
+    from vot.report.heatmap import _FigurePlot
+    return _FigurePlot
+
+
+class TestFailureRateHeatmap(unittest.TestCase):
+    """Failure rate heatmaps on hand-made counts."""
+
+    @staticmethod
+    def _counts(tracked, failed, started=None, crashed=None, totals=None):
+        """Counts of one tracker for two size bins and two motion bins; the motion and
+        joint counts repeat the size counts."""
+        import numpy as np
+
+        from vot.report.heatmap import _Counts
+
+        tracked, failed = np.array(tracked, dtype=float), np.array(failed, dtype=float)
+        started = np.array(started if started is not None else [50, 50], dtype=float)
+        crashed = np.array(crashed if crashed is not None else [0, 0], dtype=float)
+        totals = np.array(totals if totals is not None else [failed.sum(), 0, crashed.sum(), 0, tracked.sum()], dtype=float)
+        return _Counts(tracked, failed, started, crashed, tracked.copy(), failed.copy(),
+                       np.diag(tracked), np.diag(failed), totals)
+
+    @staticmethod
+    def _report(**settings):
+        from vot.report.heatmap import FailureRateHeatmap
+
+        settings = {"size_bins": [10], "motion_bins": [0.5], "joint_size_bins": [10], "minimum": 100, "attempts": 5, **settings}
+        return FailureRateHeatmap(**settings)
+
+    @staticmethod
+    def _texts(plot):
+        """Texts in the cells and headings of a heatmap, and its legend texts."""
+        figure = plot._figure
+        cells = [text.get_text() for axis in figure.axes for text in axis.texts]
+        legend = [text.get_text() for legend in figure.legends for text in legend.get_texts()]
+        return cells, legend
+
+    def _all(self, counts, **settings):
+        """Everything the report emits for the counts, in order."""
+        trackers = [_FakeTracker(reference, reference.upper(), "Cat") for reference in counts]
+        return self._report(**settings)._items("exp", [("Cat", trackers)], counts, 3)
+
+    def _items(self, counts, **settings):
+        """The matplotlib figures, by identifier."""
+        from vot.report import Plot
+
+        return {item.identifier: item for item in self._all(counts, **settings) if isinstance(item, Plot)}
+
+    def _specs(self, counts, **settings):
+        """The Vega-Lite specs, by identifier."""
+        from vot.report import VegaSpec
+
+        return {item.identifier: item.spec for item in self._all(counts, **settings) if isinstance(item, VegaSpec)}
+
+    @staticmethod
+    def _cells(spec):
+        """The cells of a spec with a row per tracker, as ``{(tracker, column): cell}``."""
+        return {(cell["Tracker"], cell["Column"]): cell for cell in spec["data"]["values"]}
+
+    def test_bin_labels(self):
+        from vot.report.heatmap import _bin_labels
+
+        self.assertEqual(_bin_labels([4, 6, 8.5]), ["<4", "4-6", "6-8.5", "8.5+"])
+        self.assertEqual(_bin_labels([0.02]), ["<0.02", "0.02+"])
+        self.assertEqual(_bin_labels([]), ["all"])
+
+    def test_span_drops_sparse_columns_at_the_ends_only(self):
+        import numpy as np
+
+        from vot.report.heatmap import _span
+
+        # Column 0 is empty, column 1 a quarter full, 2 and 4 full, 3 empty.
+        filled = np.zeros((4, 6), dtype=bool)
+        filled[0, 1] = True
+        filled[:, 2] = filled[:, 4] = True
+        self.assertEqual(_span(filled, 0.5), [2, 3, 4])      # gaps inside the span stay
+        self.assertEqual(_span(filled, 0.25), [1, 2, 3, 4])  # one cell of four is a quarter
+        self.assertEqual(_span(np.zeros((4, 6), dtype=bool), 0.25), [0, 1, 2, 3, 4, 5])
+        # Leading axes are pooled: here two panels of two rows.
+        self.assertEqual(_span(filled.reshape(2, 2, 6), 0.5), [2, 3, 4])
+
+    def test_joint_rows_merge_size_bins(self):
+        from vot.report.heatmap import FailureRateHeatmap
+
+        labels, groups = FailureRateHeatmap()._joint_rows()
+        self.assertEqual(labels, ["<6", "6-8", "8-12", "12-20", "20-40", "40+"])
+        self.assertEqual(groups, [[0, 1], [2], [3, 4], [5, 6], [7, 8], [9, 10]])
+        # Edges that are not size edges are dropped.
+        labels, groups = FailureRateHeatmap(size_bins=[4, 8], joint_size_bins=[5, 8])._joint_rows()
+        self.assertEqual((labels, groups), (["<8", "8+"], [[0, 1], [2]]))
+
+    def test_rates_are_failures_per_thousand_evaluated_frames(self):
+        items = self._items({"a": self._counts(tracked=[950, 9990], failed=[50, 10])})
+
+        self.assertEqual(list(items), ["failure_rate_size_exp", "failure_rate_motion_exp", "failure_rate_size_motion_exp"])
+        cells, legend = self._texts(items["failure_rate_size_exp"])
+        # 50 of 1000 evaluated frames, and 10 of 10000.
+        self.assertIn("50", cells)
+        self.assertIn("1.0", cells)
+        self.assertEqual(legend, [])
+        self.assertEqual([item.kind for item in items.values()], ["Failure rate heatmap"] * 3)
+
+    def test_tracker_that_cannot_start_is_marked_and_has_no_rate(self):
+        counts = {"a": self._counts(tracked=[950, 9990], failed=[50, 10], started=[0, 40], crashed=[40, 0]),
+                  "b": self._counts(tracked=[900, 9990], failed=[100, 10])}
+        items = self._items(counts)
+
+        self.assertEqual(list(items)[-1], "crash_rate_size_exp")
+        cells, legend = self._texts(items["failure_rate_size_exp"])
+        # The first tracker cannot start on small targets: a cross, no rate. The second keeps its.
+        self.assertEqual(cells.count("\u00d7"), 1)
+        self.assertNotIn("50", cells)
+        self.assertIn("100", cells)
+        self.assertEqual(len(legend), 1)
+        self.assertTrue(legend[0].startswith("\u00d7") and "cannot start" in legend[0])
+
+        cells, _ = self._texts(items["crash_rate_size_exp"])
+        self.assertEqual([cell for cell in cells if cell in ("0", "100")], ["100", "0", "0", "0"])
+        self.assertEqual(items["crash_rate_size_exp"].kind, "Crash rate heatmap")
+
+        # In the category panel the first tracker is left out of the small row: 100 of 1000.
+        cells, legend = self._texts(items["failure_rate_size_motion_exp"])
+        self.assertIn("100", cells)
+        self.assertNotIn("\u00d7", cells)
+
+    def test_category_row_is_marked_when_no_tracker_can_start(self):
+        counts = {"a": self._counts(tracked=[950, 9990], failed=[50, 10], started=[0, 40], crashed=[40, 0])}
+        cells, legend = self._texts(self._items(counts)["failure_rate_size_motion_exp"])
+        self.assertEqual(cells.count("\u00d7"), 2)   # both motion columns of the small row
+        self.assertTrue(any("no tracker of the category can start" in entry for entry in legend))
+
+    def test_few_start_attempts_do_not_mark_a_tracker(self):
+        counts = {"a": self._counts(tracked=[950, 9990], failed=[50, 10], started=[0, 40], crashed=[4, 0])}
+        cells, _ = self._texts(self._items(counts)["failure_rate_size_exp"])
+        self.assertNotIn("\u00d7", cells)
+        self.assertIn("50", cells)
+
+    def test_cells_with_too_little_data_are_grey_and_explained(self):
+        counts = {"a": self._counts(tracked=[40, 9990], failed=[10, 10]),
+                  "b": self._counts(tracked=[900, 9990], failed=[100, 10])}
+        cells, legend = self._texts(self._items(counts)["failure_rate_size_exp"])
+        self.assertNotIn("200", cells)                      # 10 of 50 frames: too few
+        self.assertEqual(legend, ["fewer than 100 frames"])
+
+    def test_states_without_data_are_not_drawn(self):
+        # No small targets for any tracker: the column is dropped.
+        counts = {"a": self._counts(tracked=[0, 9990], failed=[0, 10])}
+        plot = self._items(counts)["failure_rate_size_exp"]
+        labels = [label.get_text() for label in plot._figure.axes[0].get_xticklabels()]
+        self.assertEqual(labels, ["10+"])
+        self.assertEqual(self._texts(plot)[1], [])
+
+    def test_failures_out_of_view_are_stated(self):
+        counts = {"a": self._counts(tracked=[950, 9990], failed=[50, 10], totals=[80, 20, 0, 0, 10940])}
+        cells, _ = self._texts(self._items(counts)["failure_rate_size_exp"])
+        self.assertTrue(any("25% of all failures happened with the target out of view" in cell for cell in cells))
+        self.assertTrue(any("3 sequences" in cell for cell in cells))
+
+    def test_joint_heatmap_can_be_switched_off(self):
+        items = self._items({"a": self._counts(tracked=[950, 9990], failed=[50, 10])}, joint=False)
+        self.assertEqual(list(items), ["failure_rate_size_exp", "failure_rate_motion_exp"])
+
+    def test_figures_can_be_saved(self):
+        import io
+
+        counts = {"a": self._counts(tracked=[950, 9990], failed=[50, 10], started=[0, 40], crashed=[40, 0])}
+        for item in self._items(counts).values():
+            for fmt in ("png", "pdf", "svg"):
+                output = io.BytesIO()
+                item.save(output, fmt)
+                self.assertGreater(len(output.getvalue()), 1000, (item.identifier, fmt))
+
+    def test_pictures_are_sharp_enough_to_enlarge(self):
+        import io
+
+        from PIL import Image
+
+        counts = {"a": self._counts(tracked=[950, 9990], failed=[50, 10])}
+        figure = self._items(counts)["failure_rate_size_exp"]
+        output = io.BytesIO()
+        figure.save(output, "png")
+        image = Image.open(io.BytesIO(output.getvalue()))
+        self.assertEqual(round(image.info["dpi"][0]), 300)
+        # About three times the pixels of matplotlib's default 100 dpi.
+        self.assertGreater(image.size[0], 2 * 100 * figure._figure.get_size_inches()[0])
+
+    def test_every_heatmap_has_a_live_twin_with_the_same_identifier(self):
+        from vot.report import Plot, VegaSpec
+
+        counts = {"a": self._counts(tracked=[950, 9990], failed=[50, 10], started=[0, 40], crashed=[40, 0])}
+        items = self._all(counts)
+        # The spec first, then its matplotlib twin.
+        self.assertEqual([(type(item), item.identifier) for item in items],
+                         [(kind, identifier)
+                          for identifier in ("failure_rate_size_exp", "failure_rate_motion_exp",
+                                             "failure_rate_size_motion_exp", "crash_rate_size_exp")
+                          for kind in (VegaSpec, _FigurePlotType())])
+        self.assertTrue(all(isinstance(item, (Plot, VegaSpec)) for item in items))
+        self.assertEqual([item.kind for item in items], ["Failure rate heatmap"] * 6 + ["Crash rate heatmap"] * 2)
+
+    def test_spec_holds_the_cells_of_the_figure(self):
+        counts = {"a": self._counts(tracked=[950, 9990], failed=[50, 10], started=[0, 40], crashed=[40, 0]),
+                  "b": self._counts(tracked=[40, 9990], failed=[10, 10])}
+        spec = self._specs(counts)["failure_rate_size_exp"]
+        cells = self._cells(spec)
+
+        # Cannot start: a cross, no rate, the counts are kept.
+        blocked = cells[("A", "<10")]
+        self.assertEqual((blocked["State"], blocked["Text"]), ("blocked", "×"))
+        self.assertNotIn("Shade", blocked)
+        self.assertIn("cannot start", blocked["Note"])
+        self.assertEqual((blocked["Count"], blocked["Total"]), (50, 1000))
+        # Too few frames: no rate either.
+        self.assertEqual((cells[("B", "<10")]["State"], cells[("B", "<10")]["Note"]), ("nodata", "fewer than 100 frames"))
+        # Text as in the figure; the shade is clamped to the scale (3 to 300).
+        value = cells[("A", "10+")]
+        self.assertEqual((value["State"], value["Text"], value["Shade"], value["Light"]), ("value", "1.0", 3.0, False))
+        self.assertEqual((value["Count"], value["Total"], value["Note"]), (10, 10000, ""))
+
+        # One band per category, with explicit sort orders.
+        band = spec["vconcat"][0]
+        self.assertEqual(band["encoding"]["x"]["sort"], ["<10", "10+"])
+        self.assertEqual(band["encoding"]["y"]["sort"], ["A", "B"])
+        # Rates on a log scale; special cells have their own colours and legend.
+        rates, others = band["layer"][0], band["layer"][1]
+        self.assertEqual(rates["encoding"]["color"]["scale"]["type"], "log")
+        self.assertEqual(rates["encoding"]["color"]["scale"]["domain"], [3.0, 300.0])
+        self.assertEqual(others["encoding"]["color"]["scale"]["range"], ["#D55E00", "#f1f1f1"])
+        self.assertEqual(len(others["encoding"]["color"]["scale"]["domain"]), 2)
+        self.assertIsNotNone(others["encoding"]["color"]["legend"])
+        # Tooltips on cells and on their text; only special cells show a note.
+        counted = ["Tracker", "Column", "Text", "Count", "Total"]
+        self.assertEqual([field["field"] for field in rates["encoding"]["tooltip"]], counted)
+        self.assertEqual([field["field"] for field in others["encoding"]["tooltip"]], counted + ["Note"])
+        self.assertEqual([layer["encoding"]["tooltip"] for layer in band["layer"][2:]],
+                         [rates["encoding"]["tooltip"], others["encoding"]["tooltip"]])
+        self.assertEqual(spec["title"]["text"], "Track loss by target size")
+        self.assertTrue(spec["title"]["subtitle"][0].startswith("failures per 1000 evaluated frames, 3 sequences"))
+
+    def test_crash_heatmap_of_nothing_but_zeros_is_left_out(self):
+        # 1 crash in 1000 attempts rounds to zero, and 4 of 4 is too few attempts: no heatmap.
+        rare = {"a": self._counts(tracked=[950, 9990], failed=[50, 10], started=[999, 50], crashed=[1, 0])}
+        few = {"a": self._counts(tracked=[950, 9990], failed=[50, 10], started=[0, 50], crashed=[4, 0])}
+        for counts in (rare, few):
+            self.assertNotIn("crash_rate_size_exp", self._items(counts))
+            self.assertNotIn("crash_rate_size_exp", self._specs(counts))
+        # One crash in 100 start attempts shows as 1 %.
+        shown = {"a": self._counts(tracked=[950, 9990], failed=[50, 10], started=[99, 50], crashed=[1, 0])}
+        self.assertIn("crash_rate_size_exp", self._items(shown))
+
+    def test_spec_without_special_cells_has_no_layer_for_them(self):
+        spec = self._specs({"a": self._counts(tracked=[950, 9990], failed=[50, 10])})["failure_rate_size_exp"]
+        marks = [layer["mark"]["type"] for layer in spec["vconcat"][0]["layer"]]
+        self.assertEqual(marks, ["rect", "text", "text"])
+        self.assertEqual({cell["State"] for cell in spec["data"]["values"]}, {"value"})
+
+    def test_spec_leaves_out_the_columns_the_figure_leaves_out(self):
+        spec = self._specs({"a": self._counts(tracked=[0, 9990], failed=[0, 10])})["failure_rate_size_exp"]
+        self.assertEqual({cell["Column"] for cell in spec["data"]["values"]}, {"10+"})
+        self.assertEqual(spec["vconcat"][0]["encoding"]["x"]["sort"], ["10+"])
+
+    def test_crash_spec_is_a_percentage(self):
+        counts = {"a": self._counts(tracked=[950, 9990], failed=[50, 10], started=[0, 40], crashed=[40, 0])}
+        spec = self._specs(counts)["crash_rate_size_exp"]
+        cells = self._cells(spec)
+        self.assertEqual((cells[("A", "<10")]["Text"], cells[("A", "<10")]["Shade"], cells[("A", "<10")]["Light"]), ("100", 100, True))
+        self.assertEqual((cells[("A", "10+")]["Text"], cells[("A", "10+")]["Count"], cells[("A", "10+")]["Total"]), ("0", 0, 40))
+        scale = spec["vconcat"][0]["layer"][0]["encoding"]["color"]["scale"]
+        self.assertEqual(scale["domain"], [0, 100])
+        self.assertNotIn("type", scale)
+
+    def test_joint_spec_has_a_panel_per_category(self):
+        import numpy as np
+
+        from vot.report import VegaSpec
+
+        able = self._counts(tracked=[900, 9990], failed=[100, 10])
+        unable = self._counts(tracked=[950, 9990], failed=[50, 10], started=[0, 40], crashed=[40, 0])
+        trackers = {"a": _FakeTracker("a", "A", "First"), "b": _FakeTracker("b", "B", "First"), "c": _FakeTracker("c", "C", "Second")}
+        categories = [("First", [trackers["a"], trackers["b"]]), ("Second", [trackers["c"]])]
+        items = self._report()._items("exp", categories, {"a": able, "b": unable, "c": unable}, 3)
+        spec = next(item.spec for item in items if isinstance(item, VegaSpec) and item.identifier == "failure_rate_size_motion_exp")
+
+        self.assertEqual([view["title"]["text"] for view in spec["concat"]], ["First", "Second"])
+        self.assertEqual(spec["concat"][0]["title"]["subtitle"], "A, B")
+        cells = {(cell["Category"], cell["Row"], cell["Column"]): cell for cell in spec["data"]["values"]}
+        # First category: the blocked tracker is left out of the small row, so 100 of 1000.
+        self.assertEqual((cells[("First", "<10", "<0.5")]["Text"], cells[("First", "<10", "<0.5")]["Total"]), ("100", 1000))
+        # On large targets both count: 20 failures in 20000 frames.
+        self.assertEqual((cells[("First", "10+", "0.5+")]["Text"], cells[("First", "10+", "0.5+")]["Count"]), ("1.0", 20))
+        # The second category has no tracker that can start on small targets.
+        self.assertEqual({cells[("Second", "<10", column)]["State"] for column in ("<0.5", "0.5+")}, {"blocked"})
+        self.assertTrue(np.isfinite([cell["Total"] for cell in cells.values()]).all())
+
+    def test_specs_are_plain_json(self):
+        import json
+
+        counts = {"a": self._counts(tracked=[950, 9990], failed=[50, 10], started=[0, 40], crashed=[40, 0]),
+                  "b": self._counts(tracked=[0, 0], failed=[0, 0], started=[0, 0])}
+        for identifier, spec in self._specs(counts).items():
+            text = json.dumps(spec, allow_nan=False)   # raises on NaN or infinity
+            self.assertEqual(json.loads(text), spec, identifier)
+
+    def test_report_sums_the_sequences_of_a_tracker(self):
+        import asyncio
+        from unittest.mock import MagicMock
+
+        from vot.analysis.failures import FailureStates
+        from vot.experiment.multirun import SupervisedExperiment
+        from vot.report import Coverage, Plot
+        from vot.report.heatmap import FailureRateHeatmap
+
+        def cell(tracked, failed):
+            counts = self._counts(tracked=tracked, failed=failed)
+            return tuple(part.tolist() for part in counts) + (60,)
+
+        class _Grid:
+            def __getitem__(self, key):
+                # The first tracker has results for two sequences, none for the third.
+                return {(0, 0): cell([450, 0], [50, 0]), (0, 1): cell([450, 9990], [50, 10]), (0, 2): None}[key]
+
+        asked = []
+
+        class _Stubbed(FailureRateHeatmap):
+            async def _single_result(self, analysis, experiment, trackers, sequences):
+                assert isinstance(analysis, FailureStates)
+                asked.append((type(analysis).__name__, list(analysis.size_bins), list(analysis.motion_bins), analysis.window))
+                return _Grid()
+
+        experiment = MagicMock(spec=SupervisedExperiment)
+        experiment.identifier = "exp"
+        experiment.gather.return_value = [object()]
+
+        report = _Stubbed(size_bins=[10], motion_bins=[0.5], joint_size_bins=[10], minimum=100, window=3, sequences="^keep")
+        sequences = [_FakeSequence("keep_a"), _FakeSequence("keep_b"), _FakeSequence("keep_c"), _FakeSequence("other")]
+        items = asyncio.run(report.perexperiment(experiment, [_FakeTracker("t0", "T0", "Cat")], sequences))
+
+        # The analysis gets the bins of the report and the selected sequences.
+        self.assertEqual(asked, [("FailureStates", [10.0], [0.5], 3)])
+        coverage = [item for item in items if isinstance(item, Coverage)]
+        self.assertEqual([(c.experiment, c.sequences) for c in coverage], [("exp", ["keep_a", "keep_b", "keep_c"])])
+        # 100 failures in 1000 evaluated frames over the two sequences with results.
+        cells, _ = self._texts(next(item for item in items if isinstance(item, Plot)))
+        self.assertIn("100", cells)
+
+    def test_only_supervised_experiments_are_compatible(self):
+        from unittest.mock import MagicMock
+
+        from vot.experiment.multirun import SupervisedExperiment, UnsupervisedExperiment
+        from vot.report.heatmap import FailureRateHeatmap
+
+        supervised = MagicMock(spec=SupervisedExperiment)
+        supervised.identifier = "baseline"
+        self.assertTrue(FailureRateHeatmap().compatible(supervised))
+        self.assertFalse(FailureRateHeatmap(experiments="^other$").compatible(supervised))
+        self.assertFalse(FailureRateHeatmap().compatible(MagicMock(spec=UnsupervisedExperiment)))
+
+
 class TestStackAnalysesTable(unittest.TestCase):
     """Tests for the overview table report's ``experiments`` filter."""
 
@@ -329,13 +688,8 @@ class _SpyExperiment:
 
 
 class TestReportTransformOnce(unittest.TestCase):
-    """Sequences must be selected+transformed exactly once per report path.
-
-    Regression guard: the ``SeparableReport`` path transforms in ``generate`` before
-    ``perexperiment`` and must NOT transform again when committing analyses, otherwise a
-    splitting/resizing transformer is applied twice — producing sequences that were never
-    evaluated (``MissingResultsException``) and plot ranges misaligned with the results.
-    """
+    """Sequences must be selected and transformed exactly once per report path (the
+    ``SeparableReport`` path used to transform twice)."""
 
     def test_process_selects_and_transforms_once(self):
         """``process`` (the raw-dataset entry point, e.g. the table) transforms once."""
@@ -401,3 +755,421 @@ class TestLatexReport(unittest.TestCase):
                 self.assertEqual(stray, [], "no PDF should be written to the working directory")
             finally:
                 os.chdir(previous_cwd)
+
+
+class TestPreviewVideoGroups(unittest.TestCase):
+    """How :class:`vot.report.video.PreviewVideos` splits the trackers over its videos."""
+
+    @staticmethod
+    def _trackers(count: int) -> list[typing.Any]:
+        from vot.stack.tests import _OracleTracker
+        return [_OracleTracker("tracker{}".format(index)) for index in range(count)]
+
+    @staticmethod
+    def _names(groups: list[list[typing.Any]]) -> list[list[int]]:
+        return [[int(tracker.identifier[len("tracker"):]) for tracker in members] for members in groups]
+
+    def test_all_trackers_share_a_video_by_default(self):
+        from vot.report.video import PreviewVideos
+        self.assertEqual(self._names(PreviewVideos()._groups(self._trackers(13))), [list(range(13))])
+
+    def test_a_limit_that_is_not_exceeded_changes_nothing(self):
+        from vot.report.video import PreviewVideos
+        self.assertEqual(self._names(PreviewVideos(group=5)._groups(self._trackers(5))), [[0, 1, 2, 3, 4]])
+
+    def test_trackers_are_dealt_out_in_turn(self):
+        """Thirteen trackers with at most five per video give three videos, each mixing
+        the start, the middle and the end of the report order."""
+        from vot.report.video import PreviewVideos
+        groups = self._names(PreviewVideos(group=5)._groups(self._trackers(13)))
+        self.assertEqual(groups, [[0, 3, 6, 9, 12], [1, 4, 7, 10], [2, 5, 8, 11]])
+
+    def test_consecutive_split(self):
+        from vot.report.video import PreviewVideos
+        groups = self._names(PreviewVideos(group=5, interleave=False)._groups(self._trackers(13)))
+        self.assertEqual(groups, [[0, 1, 2, 3, 4], [5, 6, 7, 8, 9], [10, 11, 12]])
+
+    def test_listed_groups_replace_the_split(self):
+        """Listed trackers form the videos in the listed order; unlisted trackers, unknown
+        names and empty groups are dropped."""
+        from vot.report.video import PreviewVideos
+        report = PreviewVideos(group=2, groups=[["tracker3", "tracker0"], ["missing"], ["tracker1", "missing"]])
+        self.assertEqual(self._names(report._groups(self._trackers(5))), [[3, 0], [1]])
+
+
+class TestOverlayRegions(unittest.TestCase):
+    """Region data an interactive preview hands to the report page."""
+
+    def test_region_encodings(self):
+        import numpy as np
+
+        from vot.region import Point, Special, SpecialCode
+        from vot.region.shapes import Mask, Polygon, Rectangle
+        from vot.report.video import _encode_region
+
+        self.assertIsNone(_encode_region(None))
+        self.assertEqual(_encode_region(Special(SpecialCode.FAILURE)), 2)
+        self.assertEqual(_encode_region(Special(SpecialCode.CRASH)), 3)
+        # Rounded to 0.1 px; whole numbers have no fraction.
+        self.assertEqual(_encode_region(Rectangle(10.04, 12.0, 14.26, 10)), [10, 12, 14.3, 10])
+        self.assertEqual(_encode_region(Polygon([(0, 0), (4.5, 0), (4.5, 3)])), {"p": [0, 0, 4.5, 0, 4.5, 3]})
+        self.assertEqual(_encode_region(Point(3, 4.25)), {"c": [3, 4.2]})
+
+        pixels = np.array([[0, 1, 1], [1, 1, 0]], dtype=np.uint8)
+        encoded = _encode_region(Mask(pixels, offset=(7, 9)))
+        self.assertEqual(encoded["m"], [7, 9, 3, 2])
+        # Run lengths, row by row and zeros first: 0 | 1 1 1 1 | 0.
+        self.assertEqual(encoded["r"], [1, 4, 1])
+        # Decoding paints the same pixels.
+        painted, position, on = [], 0, False
+        for run in encoded["r"]:
+            painted += [1 if on else 0] * run
+            position, on = position + run, not on
+        self.assertEqual(painted, pixels.flatten().tolist())
+
+        self.assertEqual(_encode_region(Mask(np.zeros((4, 4), dtype=np.uint8))), {"m": [0, 0, 0, 0], "r": []})
+
+    def test_a_run_is_cut_to_the_frames_it_covers(self):
+        """Frames an anchor run never reached (unknown state) are not written."""
+        from vot.region import Special, SpecialCode
+        from vot.region.shapes import Rectangle
+        from vot.report.video import _encode_run
+
+        unknown = Special(SpecialCode.UNKNOWN)
+        regions = [unknown, None, Special(SpecialCode.INITIALIZATION), Rectangle(1, 2, 3, 4),
+                   Special(SpecialCode.FAILURE), unknown, Rectangle(5, 6, 7, 8), unknown, unknown]
+        self.assertEqual(_encode_run(regions), {"s": 2, "r": [1, [1, 2, 3, 4], 2, 0, [5, 6, 7, 8]]})
+        self.assertIsNone(_encode_run([unknown, None]))
+        self.assertIsNone(_encode_run(None))
+
+    def test_overlap_with_the_groundtruth_is_stored_per_frame(self):
+        """One level per frame of the run, from ``0`` (apart) to ``z`` (the same region),
+        and ``-`` where the tracker or the groundtruth has no region to compare."""
+        from vot.region import Special, SpecialCode
+        from vot.region.shapes import Rectangle
+        from vot.report.video import _encode_run
+
+        truth = [Rectangle(0, 0, 10, 10), Rectangle(0, 0, 10, 10), None, Rectangle(0, 0, 10, 10),
+                 Rectangle(0, 0, 10, 10), Rectangle(0, 0, 10, 10)]
+        regions = [None, Rectangle(0, 0, 10, 10), Rectangle(0, 0, 10, 10), Special(SpecialCode.FAILURE),
+                   Rectangle(50, 50, 10, 10), Rectangle(0, 0, 10, 5)]
+        run = _encode_run(regions, truth, (100, 100))
+        assert run is not None
+        self.assertEqual(run["s"], 1)
+        # The same region, no groundtruth, a failure, no overlap, half of the groundtruth.
+        self.assertEqual(run["o"][:4], "z--0")
+        self.assertIn(run["o"][4], "hi")
+        self.assertEqual(len(run["o"]), len(run["r"]))
+        self.assertNotIn("o", _encode_run(regions) or {})
+
+
+class _ThreeTrackerWorkspace(unittest.TestCase):
+    """A workspace with two experiments, two sequences and three trackers (one perfect,
+    two that fail regularly), built once per subclass."""
+
+    STACK = {"title": "previews", "experiments": {
+        "baseline": {"type": "supervised", "repetitions": 1, "skip_initialize": 5,
+                     "analyses": [{"type": "supervised_average_ar", "sensitivity": 30}]},
+        "unsupervised": {"type": "unsupervised", "repetitions": 1,
+                         "analyses": [{"type": "average_accuracy"}]}}}
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        import tempfile
+        from pathlib import Path
+
+        import vot.stack.tests as harness
+        from vot.experiment import run_experiment
+        from vot.tracker import Tracker
+
+        cls.directory = Path(tempfile.mkdtemp(prefix="vot_report_test_"))
+        cls.trackers: list[Tracker] = [harness._OracleTracker("perfect"),
+                                       harness._OracleTracker("misser", miss_every=15),
+                                       harness._OracleTracker("worse", miss_every=7)]
+        cls.stack_run = harness._StackRun(cls.directory, cls.STACK, cls.trackers[0], kind="single")
+        for tracker in cls.trackers[1:]:
+            for experiment in cls.stack_run.workspace.stack:
+                run_experiment(experiment, tracker, experiment.select(list(cls.stack_run.workspace.dataset)))
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        import shutil
+        shutil.rmtree(cls.directory, ignore_errors=True)
+
+    def _document(self, name: str, format: str, kind: str, **settings: typing.Any) -> tuple[typing.Any, list[str]]:
+        """Writes a report with only the given report type; returns its directory and its
+        files by relative path."""
+        from vot.report import ReportConfiguration, generate_document
+
+        index = [dict(type=kind, **settings)]
+        generate_document(self.stack_run.workspace, self.trackers, format, name, report=ReportConfiguration(index=index))
+        directory = self.directory / "reports" / name
+        files = sorted(str(path.relative_to(directory)) for path in directory.rglob("*") if path.is_file())
+        return directory, files
+
+
+class TestPreviewVideoReports(_ThreeTrackerWorkspace):
+    """Preview videos in whole reports."""
+
+    def _report(self, name: str, format: str = "html", **settings: typing.Any) -> tuple[typing.Any, list[str]]:
+        """Writes a report with only preview videos; returns its directory and its files."""
+        return self._document(name, format, "preview_videos", **settings)
+
+    @staticmethod
+    def _size(path: typing.Any) -> tuple[int, int, int]:
+        """Width, height and number of frames of a video file."""
+        import cv2
+        capture = cv2.VideoCapture(str(path))
+        try:
+            return (int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)), int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT)),
+                    int(capture.get(cv2.CAP_PROP_FRAME_COUNT)))
+        finally:
+            capture.release()
+
+    def test_interactive_preview_stores_frames_once_and_regions_beside_them(self):
+        import json
+
+        import vot.stack.tests as harness
+
+        directory, files = self._report("interactive", interactive=True, groundtruth=True)
+        # One video per sequence, shared by both experiments; one region script per
+        # experiment and sequence.
+        self.assertEqual(files, ["baseline/first.overlay.js", "baseline/second.overlay.js", "report.html",
+                                 "sequences/first.mp4", "sequences/second.mp4",
+                                 "unsupervised/first.overlay.js", "unsupervised/second.overlay.js"])
+        # Plain frames only: no legend strip.
+        self.assertEqual(self._size(directory / "sequences" / "first.mp4"), (harness.WIDTH, harness.HEIGHT, 60))
+
+        text = (directory / "baseline" / "first.overlay.js").read_text()
+        prefix = 'votOverlayData("baseline/first", '
+        self.assertTrue(text.startswith(prefix) and text.rstrip().endswith(");"))
+        data = json.loads(text.rstrip()[len(prefix):-2])
+        self.assertEqual((data["fps"], data["frames"], data["runs"]), (30, 60, ["repetition 1"]))
+        self.assertEqual([track["group"] for track in data["tracks"]], ["groundtruth", "perfect", "misser", "worse"])
+        self.assertEqual([track["groundtruth"] for track in data["tracks"]], [True, False, False, False])
+        colors = [track["color"] for track in data["tracks"]]
+        self.assertEqual(len(set(colors)), 4)
+
+        groundtruth, perfect, misser, _ = [track["runs"][0] for track in data["tracks"]]
+        self.assertEqual((groundtruth["s"], len(groundtruth["r"])), (0, 60))
+        self.assertEqual(groundtruth["r"][4], [12, 12, 14, 10])
+        # The perfect tracker reports the groundtruth from the second frame on and never fails.
+        self.assertEqual(perfect["r"][0], 1)
+        self.assertEqual(perfect["r"][4], groundtruth["r"][4])
+        self.assertNotIn(2, perfect["r"])
+        # Failures are kept as their code.
+        self.assertIn(2, misser["r"])
+        # The overlap is stored where both have a region; here always the top level.
+        self.assertEqual(len(perfect["o"]), len(perfect["r"]))
+        self.assertEqual(set(perfect["o"]), {"-", "z"})
+        self.assertNotIn("o", groundtruth)
+
+        html = (directory / "report.html").read_text()
+        self.assertEqual(html.count('class="overlay-player"'), 4)
+        self.assertEqual(html.count('src="sequences/first.mp4"'), 2)
+        self.assertIn('data-source="unsupervised/second.overlay.js"', html)
+        self.assertIn("window.votOverlayData", html)
+
+    def test_groundtruth_of_an_interactive_preview_starts_hidden_unless_asked_for(self):
+        import json
+
+        directory, _ = self._report("interactive_hidden", interactive=True)
+        text = (directory / "unsupervised" / "second.overlay.js").read_text()
+        data = json.loads(text[text.index("{"):text.rstrip().rindex(")")])
+        self.assertEqual([track["visible"] for track in data["tracks"]], [False, True, True, True])
+
+    def test_grouped_videos_name_their_trackers_under_the_frame(self):
+        import vot.stack.tests as harness
+
+        directory, files = self._report("grouped", group=2, groundtruth=True)
+        videos = [name for name in files if name.endswith(".mp4")]
+        self.assertEqual(videos, ["{}/{}_group{}.mp4".format(experiment, sequence, group)
+                                  for experiment in ("baseline", "unsupervised")
+                                  for sequence in ("first", "second") for group in (1, 2)])
+        width, height, frames = self._size(directory / "baseline" / "first_group1.mp4")
+        self.assertEqual((width, frames), (harness.WIDTH, 60))
+        # The legend is a strip under the frame, of even height.
+        self.assertGreater(height, harness.HEIGHT)
+        self.assertEqual(height % 2, 0)
+        self.assertNotIn("overlay-player", (directory / "report.html").read_text())
+
+    def test_names_next_to_the_boxes_leave_the_frame_as_it_is(self):
+        import vot.stack.tests as harness
+
+        directory, files = self._report("labels", legend=False)
+        self.assertEqual([name for name in files if name.endswith(".mp4")],
+                         ["baseline/first.mp4", "baseline/second.mp4", "unsupervised/first.mp4", "unsupervised/second.mp4"])
+        self.assertEqual(self._size(directory / "baseline" / "first.mp4"), (harness.WIDTH, harness.HEIGHT, 60))
+
+    def test_trackers_of_a_shared_video_have_colours_of_their_own(self):
+        """Styles go by position within a video: every video starts from the first style."""
+        import asyncio
+
+        from vot.report.video import PreviewVideos, _LabeledObjectVideo
+
+        report = PreviewVideos(groups=[["perfect"], ["misser", "worse"]], groundtruth=True)
+        experiment = self.stack_run.experiment("unsupervised")
+        sequences = experiment.transform(experiment.select(list(self.stack_run.workspace.dataset)))
+        videos = asyncio.run(report.perexperiment(experiment, self.trackers, sequences[:1]))
+        self.assertEqual([video.identifier for video in videos],
+                         ["unsupervised/first_group1", "unsupervised/first_group2"])
+        colours = []
+        for video in videos:
+            assert isinstance(video, _LabeledObjectVideo)
+            colours.append({key: video._box_label_color(key) for key in video._box_labels})
+        self.assertEqual(len(set(colours[1].values())), 3)
+        self.assertEqual(colours[0]["_groundtruth_object"], colours[1]["_groundtruth_object"])
+        self.assertEqual(colours[0]["object_perfect"], colours[1]["object_misser"])
+
+    def test_outlines_only(self):
+        """Without the fill the pixels inside a region stay those of the frame."""
+        import asyncio
+
+        import numpy as np
+
+        from vot.report import ObjectVideo
+        from vot.report.video import PreviewVideos
+
+        experiment = self.stack_run.experiment("unsupervised")
+        sequences = experiment.transform(experiment.select(list(self.stack_run.workspace.dataset)))
+        frame = sequences[0].frame(30).image()
+        # The target is at x 25 to 39 and y 12 to 22 in this frame.
+        inside = (slice(15, 19), slice(28, 36))
+        changed = {}
+        for fill in (True, False):
+            report = PreviewVideos(separate=True, fill=fill)
+            video = asyncio.run(report.perexperiment(experiment, self.trackers[:1], sequences[:1]))[0]
+            assert isinstance(video, ObjectVideo)
+            # The frame with its regions only, no title or counter.
+            drawn = ObjectVideo.render(video, 30)
+            changed[fill] = bool(np.any(drawn[inside] != frame[inside]))
+        self.assertEqual(changed, {True: True, False: False})
+
+    def test_standalone_export_leaves_interactive_previews_out(self):
+        _, files = self._report("standalone", format="plots", interactive=True)
+        self.assertEqual([name for name in files if name.endswith((".avi", ".gif", ".mp4"))], [])
+
+
+class TestFFmpegWriter(unittest.TestCase):
+    """The ffmpeg-based writer."""
+
+    def setUp(self) -> None:
+        from vot.report.video import VideoWriterFFmpeg
+        if VideoWriterFFmpeg.program() is None:
+            self.skipTest("the ffmpeg program is not installed")
+
+    @staticmethod
+    def _write(path: str, crf: int | None, width: int = 63, height: int = 47, frames: int = 12) -> None:
+        import numpy as np
+
+        from vot.report.video import VideoWriterFFmpeg
+
+        random = np.random.RandomState(1)
+        writer = VideoWriterFFmpeg(path, fps=25, crf=crf)
+        try:
+            for _ in range(frames):
+                writer(random.randint(0, 255, (height, width, 3), dtype=np.uint8))
+        finally:
+            writer.close()
+
+    def test_writes_every_frame_with_even_sides(self):
+        import os
+        import tempfile
+
+        import cv2
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "video.mp4")
+            self._write(path, None)
+            capture = cv2.VideoCapture(path)
+            try:
+                # 63 x 47 is padded to even sides; the frame count is unchanged.
+                self.assertEqual(int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)), 64)
+                self.assertEqual(int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT)), 48)
+                self.assertEqual(int(capture.get(cv2.CAP_PROP_FRAME_COUNT)), 12)
+                self.assertAlmostEqual(capture.get(cv2.CAP_PROP_FPS), 25.0, places=3)
+            finally:
+                capture.release()
+
+    def test_a_higher_rate_factor_gives_a_smaller_file(self):
+        import os
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            sizes = {}
+            for crf in (18, 40):
+                path = os.path.join(directory, "video{}.mp4".format(crf))
+                self._write(path, crf)
+                sizes[crf] = os.path.getsize(path)
+            self.assertLess(sizes[40], sizes[18])
+
+    def test_a_failure_of_the_program_is_reported(self):
+        import os
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(RuntimeError):
+                self._write(os.path.join(directory, "missing", "video.mp4"), None)
+
+
+class TestFailureRateReports(_ThreeTrackerWorkspace):
+    """The failure rate heatmaps in whole reports."""
+
+    SETTINGS = dict(minimum=1, attempts=1, size_bins=[20, 40, 80], joint_size_bins=[40])
+
+    def test_html_report_holds_the_heatmaps_of_the_supervised_experiment(self):
+        import json
+
+        directory, files = self._document("rates_html", "html", "failure_rate_heatmap", **self.SETTINGS)
+        identifiers = ("failure_rate_size_baseline", "failure_rate_motion_baseline", "failure_rate_size_motion_baseline")
+        # The page plus a spec file per live heatmap.
+        self.assertEqual(files, sorted(["report.html"] + [identifier + ".vl.json" for identifier in identifiers]))
+        text = (directory / "report.html").read_text()
+        for identifier in identifiers:
+            # Once live, once as the static figure.
+            self.assertEqual(text.count('data-identifier="%s"' % identifier), 2)
+            self.assertIn("vegaEmbed('#vega_%s'" % identifier, text)
+            spec = json.loads((directory / (identifier + ".vl.json")).read_text())
+            self.assertTrue(spec["data"]["values"])
+        # No categories: all three trackers in one band.
+        spec = json.loads((directory / "failure_rate_size_baseline.vl.json").read_text())
+        self.assertEqual(sorted({cell["Tracker"] for cell in spec["data"]["values"]}), ["misser", "perfect", "worse"])
+        # The unsupervised experiment has no failures to attribute.
+        self.assertNotIn("failure_rate_size_unsupervised", text)
+
+    def test_plots_are_written_as_files(self):
+        _, files = self._document("rates_plots", "plots", "failure_rate_heatmap", **self.SETTINGS)
+        for identifier in ("failure_rate_size_baseline", "failure_rate_motion_baseline", "failure_rate_size_motion_baseline"):
+            self.assertIn("baseline_%s.pdf" % identifier, files)
+            self.assertIn("baseline_%s.png" % identifier, files)
+
+    def test_alias_resolves_to_the_report(self):
+        from vot.report import ReportConfiguration
+        from vot.report.heatmap import FailureRateHeatmap
+
+        configuration = ReportConfiguration(index=[dict(type="failure_rate_heatmap", minimum=7)])
+        self.assertIsInstance(configuration.index[0], FailureRateHeatmap)
+        self.assertEqual(configuration.index[0].minimum, 7)
+
+    def test_totals_agree_with_the_failure_counts(self):
+        from vot.analysis.failures import CrashCount, FailureCount, FailureStates
+
+        experiment = self.stack_run.experiment("baseline")
+        sequences = experiment.select(list(self.stack_run.workspace.dataset))
+        failures = {}
+        for tracker in self.trackers:
+            total = 0.0
+            for sequence in sequences:
+                states = FailureStates().subcompute(experiment, tracker, sequence, [])
+                counted = FailureCount().subcompute(experiment, tracker, sequence, [])[0]
+                crashed = CrashCount().subcompute(experiment, tracker, sequence, [])[0]
+                self.assertEqual(states[8][0], counted)
+                self.assertEqual(states[8][2], crashed)
+                # Every failure with the target in view has a size, and every tracked frame too.
+                self.assertEqual(sum(states[1]), states[8][0] - states[8][1])
+                self.assertEqual(sum(states[0]), states[8][4])
+                total += states[8][0]
+            failures[tracker.identifier] = total
+        self.assertEqual(failures["perfect"], 0)
+        self.assertGreater(failures["misser"], 0)
+        self.assertGreater(failures["worse"], failures["misser"])

@@ -220,6 +220,8 @@ class Video(Element):
         self._frames = frames
         self._fps = fps
         self._manager = StyleManager.default()
+        # H.264 constant rate factor for the ffmpeg writer; None leaves it to the writer.
+        self.crf: int | None = None
 
     def __call__(self, frame: int, key: typing.Any, data: typing.Any) -> None:
         """Draws the data on the frame."""
@@ -239,15 +241,17 @@ class Video(Element):
         import shutil
         import os
         import importlib
-        from .video import VideoWriterGif, VideoWriterScikitH264, VideoWriterOpenCV
+        from .video import VideoWriterFFmpeg, VideoWriterGif, VideoWriterScikitH264, VideoWriterOpenCV
         from . import video as _video
 
-        # Ordered preference: try the higher-quality H.264 backend first, fall
-        # back to OpenCV (mp4v) when scikit-video / ffmpeg is missing **or**
-        # when scikit-video raises at runtime (e.g. unmaintained 1.1.x breaks
-        # against numpy >= 2.0 where ``ndarray.tostring`` was removed).
-        supported_mappings = {
+        # Ordered preference: try the higher-quality H.264 backends first (ffmpeg program,
+        # then scikit-video), fall back to OpenCV (mp4v) when they are missing **or**
+        # raise at runtime (e.g. unmaintained scikit-video 1.1.x breaks against
+        # numpy >= 2.0 where ``ndarray.tostring`` was removed). A backend without a
+        # module is an external program.
+        supported_mappings: dict[str, list[tuple[type, str | None]]] = {
             "mp4": [
+                (VideoWriterFFmpeg, None),
                 (VideoWriterScikitH264, "skvideo.io"),
                 (VideoWriterOpenCV, "cv2"),
             ],
@@ -265,9 +269,14 @@ class Video(Element):
         candidates: list[type] = []
         missing: list[str] = []
         for candidate, module in supported_mappings[fmt]:
-            # A backend that already failed at runtime in this process is not retried;
-            # re-probing it (e.g. broken scikit-video) wastes an ffmpeg spawn per video.
+            # Skip backends that already failed in this process.
             if candidate in _video._RUNTIME_BROKEN_WRITERS:
+                continue
+            if module is None:
+                if VideoWriterFFmpeg.program() is None:
+                    missing.append("the ffmpeg program")
+                    continue
+                candidates.append(candidate)
                 continue
             try:
                 importlib.import_module(module)
@@ -294,11 +303,13 @@ class Video(Element):
         try:
             failed_before_success: list[type] = []
             for attempt, writer_cls in enumerate(candidates):
-                # Each attempt writes into a clean file. Remove a partial file
-                # left behind by an earlier attempt before trying the next backend.
+                # Remove a partial file left by an earlier attempt.
                 if os.path.exists(tempname):
                     os.remove(tempname)
-                writer = writer_cls(tempname, self._fps)
+                if writer_cls is VideoWriterFFmpeg:
+                    writer = VideoWriterFFmpeg(tempname, self._fps, crf=self.crf)
+                else:
+                    writer = writer_cls(tempname, self._fps)
                 try:
                     try:
                         for i in range(0, len(self._frames)):
@@ -314,8 +325,7 @@ class Video(Element):
                     )
                     continue
                 last_error = None
-                # A backend that failed only to be replaced by a working fallback is
-                # reliably broken in this environment; skip it for the remaining videos.
+                # A backend replaced by a working fallback is broken here; skip it from now on.
                 _video._RUNTIME_BROKEN_WRITERS.update(failed_before_success)
                 break
 
@@ -347,11 +357,8 @@ class Video(Element):
 class VegaSpec(object):
     """A report item carrying a Vega-Lite specification (a plain ``dict``).
 
-    The HTML backend embeds it live via vega-embed and also writes the raw
-    ``<identifier>.vl.json`` next to the report so the spec can be reused or
-    tweaked by hand. Backends that cannot render Vega-Lite (e.g. LaTeX) ignore
-    it; pair it with an equivalent :class:`Plot` so those backends still show
-    the figure.
+    The HTML backend embeds it live and writes ``<identifier>.vl.json`` next to the
+    report. Other backends ignore it; pair it with an equivalent :class:`Plot` for them.
     """
 
     def __init__(self, identifier: str, spec: dict, kind: str | None = None) -> None:
@@ -378,12 +385,11 @@ class VegaSpec(object):
         return self._spec
 
 class Coverage:
-    """Non-visual marker recording which sequences a report drew for an experiment.
+    """Marker recording which sequences a report drew for an experiment.
 
-    A report item that narrows beyond the experiment's own selection (e.g. a heatmap
-    restricted to a name pattern) emits this so the document header can list exactly what
-    was rendered instead of the whole dataset. :func:`generate_document` harvests and
-    removes these before the report is written.
+    Emitted by report items that narrow the selection of the experiment (e.g. by a name
+    pattern), so the document header lists what was rendered. Removed by
+    :func:`generate_document` before the report is written.
     """
 
     def __init__(self, experiment: str, sequences: list[str]) -> None:
@@ -431,6 +437,19 @@ class ObjectVideo(Video):
     def __init__(self, identifier: str, frames: FrameList, fps: int = 10, traits: Traits = None) -> None:
         super().__init__(identifier, frames, fps=fps, traits=traits)
         self._regions = {}
+        # Styles pinned with :meth:`style`; other keys get the next free one.
+        self._styles: dict[typing.Any, "PlotStyle"] = {}
+        # None keeps the fill of the region style.
+        self._fill: bool | None = None
+
+    def style(self, key: typing.Any, number: int) -> None:
+        """Pins the style with the given number to ``key``, instead of the next free one."""
+        self._styles[key] = typing.cast(StyleFactory, self._manager.plots)(number)
+
+    def _style(self, key: typing.Any) -> "PlotStyle":
+        """Returns the style for ``key``."""
+        style = self._styles.get(key)
+        return style if style is not None else self._manager.plot_style(key)
 
     def draw(self, frame: int, key: typing.Any, data: typing.Any) -> None:
         """Draws the data on the frame."""
@@ -463,9 +482,11 @@ class ObjectVideo(Video):
             if regions[frame] is None:
                 continue
 
-            style = self._manager.plot_style(key)
+            region_style = dict(self._style(key).region_style())
+            if self._fill is not None:
+                region_style["fill"] = self._fill
 
-            handle.style(**style.region_style())
+            handle.style(**region_style)
             regions[frame].draw(handle)
 
         return handle.array
@@ -795,20 +816,17 @@ class Report(Attributee):
         commit the analyses. This is the entry point for callers that hold the raw
         dataset (a :class:`Report` that overrides :meth:`generate`, e.g. the table).
 
-        :class:`SeparableReport` must NOT route through here: it has already
-        selected+transformed in :meth:`SeparableReport.generate` before calling
-        ``perexperiment``, so it commits via :meth:`_commit` to transform only once.
+        :class:`SeparableReport` commits via :meth:`_commit` instead: its sequences are
+        already selected and transformed.
         """
         sequences = experiment.transform(experiment.select(sequences))
         return await self._commit(analyses, experiment, trackers, sequences)
 
     async def _commit(self, analyses: list["Analysis"], experiment: "Experiment", trackers: list["Tracker"], sequences: list["Sequence"]) -> typing.Iterable[typing.Any]:
-        """Commit analyses on sequences that are ALREADY selected and transformed.
+        """Commit analyses on sequences that are already selected and transformed.
 
-        Kept separate from :meth:`process` so the :class:`SeparableReport` path never
-        transforms a second time: a transformer that splits or resizes sequences would
-        otherwise be applied twice here, producing sequences that were never evaluated
-        (→ ``MissingResultsException``) and plot ranges misaligned with the result grid.
+        Separate from :meth:`process` so that :class:`SeparableReport` never applies the
+        transformers twice.
         """
         if not isinstance(analyses, collections.abc.Iterable):
             analyses = [analyses]
@@ -827,11 +845,7 @@ class Report(Attributee):
 
     async def _single_result(self, analysis: "Analysis", experiment: "Experiment", trackers: list["Tracker"], sequences: list["Sequence"]) -> typing.Any:
         """Run a single analysis and return its sole result, or ``None`` when there was
-        nothing to compute (no futures).
-
-        Commits via :meth:`_commit` (no transform): the only callers are
-        :meth:`SeparableReport.perexperiment` implementations, whose ``sequences`` were
-        already selected+transformed once in :meth:`SeparableReport.generate`.
+        nothing to compute. Expects selected and transformed sequences (see :meth:`_commit`).
         """
         analysis_result = await self._commit([analysis], experiment, trackers, sequences)
         if isinstance(analysis_result, dict):
@@ -970,15 +984,13 @@ def generate_document(workspace: "Workspace", trackers: list[Tracker], format: s
         if len(sequences) == 0:
             logger.warning("No sequences selected")
 
-        # Fail before anything is computed if a tracker lacks results, naming what is missing.
+        # Fail early, naming what is missing.
         from vot.analysis import require_results
         require_results([(experiment, experiment.transform(experiment.select(sequences)))
                          for experiment in experiments], trackers)
 
-        # ``asyncio.get_event_loop()`` no longer auto-creates a loop in Python 3.12+
-        # and emits the "There is no current event loop in thread 'MainThread'"
-        # warning. Create one explicitly here, install it for the duration of
-        # the report generation, and tear it down in the ``finally`` block.
+        # ``asyncio.get_event_loop()`` no longer creates a loop (Python 3.12+): make one
+        # for the report and close it in the ``finally`` block.
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
 
@@ -994,9 +1006,7 @@ def generate_document(workspace: "Workspace", trackers: list[Tracker], format: s
                 for tracker in trackers:
                     report.style.plot_style(tracker)
 
-                # Schedule ``generate`` coroutines on the explicitly-created loop.
-                # ``ensure_future`` / ``create_task`` both bind to the running loop;
-                # we use ``create_task`` on ``loop`` so the binding is explicit.
+                # Schedule on the loop created above.
                 futures = [
                     loop.create_task(r.generate(experiments, trackers, sequences))
                     for r in index
@@ -1050,11 +1060,12 @@ def generate_document(workspace: "Workspace", trackers: list[Tracker], format: s
                         with storage.write(key + "_" + item.identifier + '.png', binary=True) as out:
                             item.save(out, "PNG")
                     if isinstance(item, Video):
-                        # The HTML document embeds every video itself (as mp4); writing a
-                        # standalone .avi here too would render and encode each video a
-                        # second time for no consumer. Only emit standalone videos for
-                        # formats that do not embed them.
+                        # The HTML document embeds its videos; standalone files are only for the
+                        # other formats.
                         if format == "html":
+                            continue
+                        # Overlay previews have no regions drawn in: useless as standalone files.
+                        if item.has_trait("overlay"):
                             continue
                         logger.debug("Saving video %s", item.identifier)
                         with storage.write(key + "_" + item.identifier + '.avi', binary=True) as out:
@@ -1062,10 +1073,8 @@ def generate_document(workspace: "Workspace", trackers: list[Tracker], format: s
                         with storage.write(key + "_" + item.identifier + '.gif', binary=True) as out:
                             item.save(out, "gif")
 
-        # Header sequence listing: report exactly what each experiment contributed, grouped
-        # per experiment, rather than dumping the whole dataset. A report item that narrows
-        # beyond the experiment's own selection (e.g. a name-filtered heatmap) emits a
-        # Coverage marker naming the sequences it actually drew; harvest and strip them here.
+        # Sequence listing in the header: what each experiment contributed. Coverage markers
+        # (from items that narrow the selection) are collected and removed here.
         coverage: dict[str, list[str]] = {}
         for section in reports.values():
             kept = []
@@ -1077,8 +1086,8 @@ def generate_document(workspace: "Workspace", trackers: list[Tracker], format: s
                     kept.append(item)
             section[:] = kept
 
-        # A non-separable report (e.g. the overview table) covers every selected experiment
-        # over its full selection, so when one is present the header is not narrowed.
+        # A non-separable report (e.g. the overview table) covers the full selection:
+        # no narrowing then.
         has_global_report = any(not isinstance(r, SeparableReport) for r in index)
 
         def covered_names(experiment: "Experiment") -> list[str] | None:

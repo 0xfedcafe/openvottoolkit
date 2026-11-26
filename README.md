@@ -9,6 +9,31 @@ If you are looking for the old Matlab version, you can find an archived reposito
 
 Usage largely follows the upstream toolkit; consult its [documentation](http://vot-toolkit.readthedocs.io/), noting that it describes the official project and may not reflect this fork's changes. Please report issues with this fork on its own issue tracker rather than the VOT initiative's channels.
 
+Interactive reports
+-------------------
+
+![An HTML report of this fork: a player that draws the tracker regions over a sequence, then failure rate heatmaps with tooltips](docs/media/report-demo.gif)
+
+The HTML report has two elements the official toolkit does not have:
+
+**Interactive previews.** Every sequence gets a player that draws the regions of the groundtruth and of the trackers over one plain video, in the page. Trackers are switched on and off for all previews at once, pointing at one picks it out, and an enlarged inset follows targets that are a few pixels wide. Under the picture each tracker has a line with its overlap over time and a tick at every failure and crash; dragging along the lines moves through the video.
+
+**Failure rate heatmaps.** For supervised experiments, failures per 1000 evaluated frames by the size of the target, by its motion, and by both together, with a row per tracker. Pointing at a cell shows the counts behind it.
+
+Both are switched on in the report configuration of the workspace (`config.yaml`):
+
+```yaml
+report:
+  index:
+    - type: table
+    - type: preview_videos
+      interactive: true
+      groundtruth: true
+    - type: failure_rate_heatmap
+```
+
+The parameters of both are described in the [report tutorial](docs/tutorials/report.rst).
+
 Differences from the official toolkit
 -------------------------------------
 
@@ -33,6 +58,8 @@ A tracker that never crashes has `R = F`, which is the robustness of the officia
 **Speed is pooled.** Frames per second are the number of timed frames divided by their total time, with every (re)initialization frame excluded, rather than the mean of per-frame rates. Repetitions and sequences are pooled the same way, so the reported frame rate is always `1000 / frame time`.
 
 **Missing results stop an analysis before it starts.** If a tracker has no results for a sequence of a selected experiment, `vot analysis` and `vot report` stop at once and list what is missing by experiment and tracker. The official toolkit computes everything else first and then ends without output. Evaluate the missing sequences, or select the experiments, sequences and trackers that have results.
+
+**The re-detection experiment runs.** In the official toolkit the re-detection experiment of the long-term stacks stops with "Local cache is required for redetection transformer", and the sequence it generates would end after the `initialization` frames, before the target is moved. This fork hands the experiment the workspace cache and shows the moved target for the rest of `length` frames, as the stacks specify.
 
 **Result files with crashes are not portable.** Crash frames are stored with a special code the official toolkit does not know, so it would ignore them when analysing such results. Results without crashes are interchangeable.
 
