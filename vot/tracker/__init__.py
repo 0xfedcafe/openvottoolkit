@@ -9,11 +9,12 @@ import configparser
 import copy
 from types import TracebackType
 from numbers import Real
-from typing import Iterable, Callable, Any, Self, TYPE_CHECKING
+from typing import Iterable, Callable, Any, TYPE_CHECKING
 from collections import OrderedDict
 from abc import abstractmethod, ABC
 
 import yaml
+from typing_extensions import Self
 
 from vot import ToolkitException
 from vot.dataset import Frame
@@ -35,9 +36,7 @@ class TrackerException(ToolkitException):
         super().__init__(*args)
         self._tracker_log: str | None = tracker_log
         self._tracker: "Tracker" = tracker
-        #: Output produced before the error, set when it is raised from a full run
-        #: (:meth:`OnlineTrackerRuntime.run`): the statuses and times of the frames that
-        #: were answered. An experiment may keep them and record the rest as lost.
+        #: Statuses and times of the frames answered before the error, if raised from a full run.
         self.partial: "RunResult | None" = None
 
     @property
@@ -673,10 +672,8 @@ class RunResult(tuple):
 
 RunQueries = list[ObjectQuery]
 
-# ``FrameObjects`` represents the *value* shape of objects passed to / returned
-# from a tracker runtime: either a list (multi-object) or a single ObjectStatus
-# (single-object). ``FrameObjects | None`` is the appropriate type for
-# parameters that may also be omitted (``new=None``).
+# Objects passed to or returned from a tracker runtime: a list (multi-object) or a
+# single ObjectStatus (single-object).
 FrameObjects = list[ObjectStatus] | ObjectStatus
 
 
@@ -699,10 +696,6 @@ class TrackerRuntime(ABC):
         """
         Runs the tracker on the specified frames and queries.
         Returns a dictionary containing the objects for each query.
-
-        ``frames`` is any iterable of :class:`vot.dataset.Frame` — a plain
-        ``list[Frame]`` or a :class:`vot.dataset.Sequence`-like iterable
-        both work.
 
         Args:
             frames: The frames to run the tracker on.
@@ -831,8 +824,7 @@ class OnlineTrackerRuntime(TrackerRuntime):
 
             try:
                 if i == 0:
-                    # ``frame`` IS the 0th element of ``frames`` here — no need to index back
-                    # into ``frames``, which keeps the parameter type as ``Iterable[Frame]``.
+                    # ``frame`` is ``frames[0]`` here.
                     status, time = self.initialize(frame, new)
                 else:
                     status, time = self.update(frame, new)
@@ -843,10 +835,8 @@ class OnlineTrackerRuntime(TrackerRuntime):
 
             times.append(time)
 
-            # ``initialize``/``update`` may return either a list of ObjectStatus
-            # (one per query) or — for single-object trackers — a bare ObjectStatus.
-            # Normalize to a list: a bare ObjectStatus is a 2-tuple, so the per-query
-            # indexing below would otherwise silently yield its region field.
+            # A single-object tracker may return a bare ObjectStatus instead of a list;
+            # normalize, as indexing a bare status would yield its fields.
             if isinstance(status, ObjectStatus):
                 status = [status]
 
@@ -939,17 +929,13 @@ class RealtimeTrackerRuntime(OnlineTrackerRuntime):
 
         :returns: tuple[FrameObjects, float] -- The updated objects and the time it took to update the tracker."""
 
-        # Pyright can't tell that ``len(...)`` is safe after the ``None`` check
-        # because ``FrameObjects`` includes a bare ``ObjectStatus`` (a namedtuple
-        # for which ``len`` is the field count). Guard with isinstance instead.
+        # isinstance, not ``len``: a bare ``ObjectStatus`` is a namedtuple.
         assert new is None or (isinstance(new, list) and len(new) == 0), \
             "Adding new objects is not supported in realtime tracker runtime"
 
         if self._time > self._interval:
             self._time = self._time - self._interval
-            # During the cached-status window we replay the last successful
-            # status — ``self._status`` is set only when one was captured, so
-            # narrow before returning.
+            # Replaying the last status; narrow for the type checker.
             assert self._status is not None, "Realtime cached status was not set yet"
             return self._status, 0
         self._status = None

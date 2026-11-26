@@ -34,9 +34,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("vot")
 
-# Type aliases for clarity. ``HashKey`` is the cache/promise dictionary key
-# returned by :func:`hashkey`. ``TrackersArg``/``SequencesArg`` represent the
-# polymorphic input shape that ``AnalysisProcessor.commit`` accepts.
+# Type aliases: the cache key of :func:`hashkey` and the argument shapes ``commit`` accepts.
 HashKey = tuple[Any, ...]
 TrackersArg = Tracker | list[Tracker]
 SequencesArg = Sequence | list[Sequence]
@@ -149,6 +147,10 @@ class DebugExecutor(Executor):
 
         promise: Future[Any] = Future()
         with self._lock:
+            if not self._alive:
+                # Executor already stopped: cancel, or the caller waits on a task that never runs.
+                promise.cancel()
+                return promise
             self._queue.put(DebugExecutor.Task(fn, args, kwargs, promise))
             self._semaphor.notify()
             logger.debug("Adding task %s to queue", fn)
@@ -214,10 +216,6 @@ class DebugExecutor(Executor):
     def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
         """Shuts down the executor. If wait is True, the method blocks until all tasks
         are completed.
-
-        The ``cancel_futures`` keyword argument exists for signature compatibility
-        with :class:`concurrent.futures.Executor` — it is treated identically to
-        the always-on ``_clear`` behaviour of this executor.
 
         :param wait: Wait for all tasks to complete. Defaults to True.
         :param cancel_futures: Ignored — the queue is always cleared on shutdown.
@@ -326,7 +324,9 @@ class ExecutorWrapper(object):
         """Internally handles completion of executor future, copies result to proxy."""
 
         if future.cancelled():
-            proxy.cancel()
+            # A running proxy cannot be cancelled; fail it so nobody waits on it forever.
+            if not proxy.cancel():
+                proxy.set_exception(RuntimeError("Analysis task cancelled"))
             return
         exception = future.exception()
         if exception is not None:
@@ -611,12 +611,13 @@ class AnalysisProcessor(object):
                     tracker: int | None,
                     sequence: int | None,
                     *dependencies: Grid,
-                ) -> list[Grid]:
-                    """Selects the dependencies for a part of a separable analysis."""
-                    return [
+                ) -> list[list[Grid]]:
+                    """Selects the dependencies for a part of a separable analysis
+                    (wrapped in a list: one task argument)."""
+                    return [[
                         analysis.select(meta, data, tracker, sequence)
                         for meta, data in zip(analysis.dependencies(), dependencies)
-                    ]
+                    ]]
 
                 promise = AnalysisFuture(key)
                 promise.add_done_callback(self._promise_cancelled)
@@ -668,11 +669,8 @@ class AnalysisProcessor(object):
 
     @staticmethod
     def _adopt_cached(future: Future[Any], cached: bool) -> _CachedFuture:
-        """Attach the ``cached`` flag to ``future`` (which is the proxy returned by
-        :class:`ExecutorWrapper.submit`). The proxy is a plain :class:`Future`; we
-        treat it as a :class:`_CachedFuture` since that subclass differs only in
-        carrying a typed attribute that consumers read via ``getattr``.
-        """
+        """Attach the ``cached`` flag to ``future``, the proxy returned by
+        :class:`ExecutorWrapper.submit`."""
         setattr(future, "cached", cached)
         return future  # type: ignore[return-value]
 
@@ -702,9 +700,7 @@ class AnalysisProcessor(object):
         :param future: The future that completed.
         """
 
-        # Every future we register against this callback is one we stored in
-        # ``self._pending`` as a ``_CachedFuture``; the parameter type is widened
-        # to ``Future`` because that's the contract of ``add_done_callback``.
+        # Always a ``_CachedFuture``; typed as ``Future`` for ``add_done_callback``.
         cached_future: _CachedFuture = future  # type: ignore[assignment]
 
         with self._lock:
@@ -752,8 +748,7 @@ class AnalysisProcessor(object):
         if not future.cancelled():
             return False
 
-        # ``future`` is always one of our ``AnalysisFuture`` proxies because this
-        # callback is only registered against them. The cast keeps pyright happy.
+        # Always one of our ``AnalysisFuture`` proxies.
         analysis_future: AnalysisFuture = future  # type: ignore[assignment]
         key = analysis_future.key
 
@@ -969,9 +964,7 @@ def process_stack_analyses(
     assert experiments is None or isinstance(experiments, list)
     assert sequences is None or isinstance(sequences, list)
 
-    # Rebind to fresh, well-typed names — the previous code reused ``experiments`` /
-    # ``sequences`` for both their string-filter input and their resolved list output,
-    # which confused the type checker (and made the code harder to read).
+    # Fresh names for the resolved lists; the arguments hold the string filters.
     selected_experiments: list[Experiment] = list(workspace.stack) if experiments is None \
         else [e for e in workspace.stack if e.identifier in experiments]
     selected_sequences: list[Sequence] = list(workspace.dataset) if sequences is None \

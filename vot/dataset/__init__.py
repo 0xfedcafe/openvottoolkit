@@ -3,10 +3,8 @@
 It also provides a set of utility functions for downloading and extracting datasets.
 """
 
-# Defer annotation evaluation (PEP 563). Several classes here define methods that shadow
-# builtins (e.g. Dataset.list), so an eagerly-evaluated annotation like ``-> list[str]`` on a
-# later method would resolve ``list`` to the method and raise "'function' object is not
-# subscriptable" on Python < 3.14 (3.14 defers annotations by default via PEP 649).
+# Deferred annotations: methods here shadow builtins (e.g. Dataset.list), which breaks
+# annotations like ``-> list[str]`` on Python < 3.14.
 from __future__ import annotations
 
 import os
@@ -218,9 +216,8 @@ class Frame(object):
 class SequenceIterator(object):
     """Sequence iterator provides an iterator interface for a :class:`Sequence`.
 
-    The iterator constructs :class:`Frame` objects on demand, and ``Frame`` requires
-    a :class:`Sequence` (rather than just a :class:`FrameList`) for its rich
-    metadata accessors (``object``, ``groundtruth``, ``tags``, ``values``, etc.).
+    Frames are constructed on demand and need the :class:`Sequence` for their metadata
+    accessors.
     """
 
     def __init__(self, sequence: "Sequence") -> None:
@@ -429,9 +426,8 @@ class PatternFileListChannel(Channel):
             self._depth = im.shape[2]
         elif check_files:
             raise DatasetException("Failed to read image file {}".format(self.filename(0)))
-        # Otherwise the frame count was given and the frames are not on the disk: results
-        # can be analysed without the images, with the frame size taken from the sequence
-        # metadata. The size of the channel itself stays unknown.
+        # Frames are not on disk: only their count is known (enough to analyse results);
+        # the channel size stays unknown.
 
     def __len__(self) -> int:
         """Returns the number of frames in the sequence.
@@ -503,13 +499,11 @@ class PatternFileListChannel(Channel):
         return os.path.join(self.base, self._files[index])
 
 class FrameList(object):
-    """Abstract base for sequence-like containers — defines the structural
-    ``__len__`` / ``frame`` / ``__getitem__`` contract.
+    """Abstract base for sequence-like containers: ``__len__`` / ``frame`` /
+    ``__getitem__``.
 
-    Iteration is provided by :class:`Sequence`, not here: the iterator constructs
-    :class:`Frame` objects which require :class:`Sequence`-level access (channels,
-    objects, groundtruth, ...). Plain ``FrameList`` instances would yield Frames
-    whose accessors would fail at runtime.
+    Iteration is provided by :class:`Sequence`, since :class:`Frame` objects need
+    sequence-level access (channels, objects, groundtruth).
     """
 
     def __len__(self) -> int:
@@ -976,7 +970,7 @@ class BasedSequence(Sequence):
     @property
     def width(self) -> int:
         """Returns the sequence width."""
-        self.__preload()  # ``width``/``height`` are populated into the metadata by the loader.
+        self.__preload()  # loads width and height into the metadata
         width = self._metadata.get("width")
         if width is None:
             raise DatasetException("Sequence '{}' has no width metadata".format(self.name))
@@ -985,7 +979,7 @@ class BasedSequence(Sequence):
     @property
     def height(self) -> int:
         """Returns the sequence height."""
-        self.__preload()  # ``width``/``height`` are populated into the metadata by the loader.
+        self.__preload()  # loads width and height into the metadata
         height = self._metadata.get("height")
         if height is None:
             raise DatasetException("Sequence '{}' has no height metadata".format(self.name))
@@ -1086,6 +1080,9 @@ class InMemorySequence(Sequence):
 
         :returns: Channel object
         :rtype: Channel"""
+        if channel is None:
+            # The default channel is the first one.
+            return next(iter(self._channels.values()), None)
         return self._channels.get(channel, None)
 
 

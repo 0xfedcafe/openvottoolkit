@@ -1,11 +1,5 @@
-"""Unit tests for the experiment module.
-
-Covers the multi-object helper, the sequence transformers (including the per-channel
-image bug in :class:`Redetection`) and the :class:`UnsupervisedExperiment` run loop:
-per-frame property preservation and the deterministic early-stop behaviour (the reason a
-deterministic tracker is stored with three runs while a stochastic one keeps all
-``repetitions``).
-"""
+"""Unit tests for the experiment module: the multi-object helper, the sequence
+transformers and the :class:`UnsupervisedExperiment` run loop."""
 
 import shutil
 import tempfile
@@ -132,6 +126,38 @@ class TestTransformers(_ExperimentTempCase):
         # Distinct channels => distinct pixels. The bug made these identical.
         self.assertFalse(np.array_equal(color, ir))
         self.assertGreater(int(color[..., 0].mean()), int(ir[..., 0].mean()))  # red vs blue
+
+    def test_redetection_lasts_for_its_length_and_moves_the_target(self):
+        """The generated sequence shows the original view for ``initialization`` frames and
+        the moved target for the rest of ``length`` (regression: it used to end after
+        ``initialization`` frames)."""
+        from vot.experiment.transformer import Redetection
+        from vot.region.shapes import Rectangle
+        from vot.workspace.storage import LocalStorage
+
+        source = self._make_rgb_multichannel()
+        cache = LocalStorage(str(self.tmp / "cache"))
+        transformer = Redetection(cache=cache, length=30, initialization=4, scaling=2)
+
+        result = transformer(source)[0]
+        self.assertEqual(len(result), 30)
+        self.assertEqual(result.size, (2 * source.size[0], 2 * source.size[1]))
+
+        start, moved = result.groundtruth(0), result.groundtruth(4)
+        assert isinstance(start, Rectangle) and isinstance(moved, Rectangle)
+        for index in range(4):
+            self.assertEqual(str(result.groundtruth(index)), str(start))
+        for index in range(4, 30):
+            self.assertEqual(str(result.groundtruth(index)), str(moved))
+        self.assertGreater(moved.x, start.x)
+        self.assertGreater(moved.y, start.y)
+        first, later = result.frame(0).image("color"), result.frame(29).image("color")
+        assert first is not None and later is not None
+        self.assertFalse(np.array_equal(first, later))
+
+        # A second call reads the stored sequence and gives the same result.
+        again = transformer(source)[0]
+        self.assertEqual((len(again), again.size), (30, result.size))
 
     def test_single_object_splits_multi_object_sequence(self):
         from vot.experiment.transformer import SingleObject

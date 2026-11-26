@@ -102,9 +102,7 @@ class Redetection(Transformer):
 
             initial_images: dict = dict()
             redetect_images: dict = dict()
-            # ``template`` is needed *after* the loop to compute the moved offset
-            # for the base groundtruth. Initialise to ``None`` and assert non-None
-            # after the loop so the type checker sees a definite ``Image`` value.
+            # Needed after the loop to compute the offset of the moved target.
             template: Image.Image | None = None
             for channel in channels_list:
                 frame = sequence.frame(0)
@@ -150,8 +148,10 @@ class Redetection(Transformer):
         if source is None:
             raise RuntimeError("Failed to read generated sequence from cache.")
 
+        # Frame 0 is the original view, frame 1 the one with the target moved.
         initialization = typing.cast(int, self.initialization)
-        mapping = [0] * initialization + [1] * (len(source) - initialization)
+        length = typing.cast(int, self.length)
+        mapping = [0] * initialization + [1] * max(length - initialization, 0)
         return [FrameMapSequence(source, mapping)]
 
 class IgnoreObjects(Transformer):

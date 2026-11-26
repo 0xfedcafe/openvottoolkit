@@ -1,9 +1,4 @@
-"""Unit tests for the dataset layout, preparation, statistics and common modules.
-
-These cover the consolidation of the former ``vot.utilities.sequences`` module into the
-``vot.dataset`` package: the on-disk layout primitives, the ``list.txt`` index, the
-generalized (mask-agnostic, multi-channel) sequence transforms and sequence I/O.
-"""
+"""Unit tests for the dataset layout, preparation, statistics and common modules."""
 
 import logging
 import os
@@ -19,12 +14,7 @@ import cv2
 
 
 def setUpModule() -> None:
-    """Silences expected library log noise so the test output stays readable.
-
-    Several tests deliberately exercise error/warning paths (a missing image, a missing
-    sequence directory, an annotation-less import); the resulting ``vot`` logger and OpenCV
-    messages are expected and would otherwise clutter the test report.
-    """
+    """Silences the log noise of tests that exercise error and warning paths."""
     logging.getLogger("vot").setLevel(logging.CRITICAL)
     try:
         cv2.setLogLevel(0)  # type: ignore[attr-defined]  # OpenCV LOG_LEVEL_SILENT, absent from cv2 stub
@@ -248,8 +238,7 @@ class TestCommonReadWrite(_TempCase):
         self.assertEqual(list(sequence.channels()), ["color"])
 
     def test_read_sequence_without_frames(self) -> None:
-        # Results are analysed on machines that hold the annotations but not the images:
-        # the declared length and frame size are then enough to load the sequence.
+        # Results can be analysed without the images: declared length and frame size are enough.
         seq_dir = _make_sequence(self.tmp / "seq", length=6, width=16, height=12)
         shutil.rmtree(seq_dir / "color")
         sequence = common.read_sequence(seq_dir)
@@ -268,6 +257,34 @@ class TestCommonReadWrite(_TempCase):
         assert sequence is not None
         with self.assertRaises(Exception):
             len(sequence)
+
+    def test_in_memory_sequence_reports_its_frame_size(self) -> None:
+        # Regression: the size was 0 x 0 without a default channel.
+        from vot.dataset import InMemorySequence
+
+        sequence = InMemorySequence("memory", ["color", "depth"])
+        image = np.zeros((12, 16, 3), dtype=np.uint8)
+        sequence.append({"color": image, "depth": image}, Rectangle(1, 1, 4, 4))
+        self.assertEqual(sequence.size, (16, 12))
+        self.assertEqual((sequence.width, sequence.height), (16, 12))
+        self.assertEqual(sequence.metadata(), {"width": 16, "height": 12})
+
+    def test_write_sequence_stores_the_size_of_an_in_memory_sequence(self) -> None:
+        # Regression: the sequence stored by the re-detection experiment had width=0, height=0.
+        from vot.dataset import InMemorySequence
+
+        sequence = InMemorySequence("memory", ["color"])
+        for index in range(3):
+            image = np.full((12, 16, 3), 40 * index, dtype=np.uint8)
+            sequence.append({"color": image}, Rectangle(index, 1, 4, 4))
+        common.write_sequence(self.tmp / "written", sequence)
+
+        metadata = read_metadata(self.tmp / "written")
+        self.assertEqual((metadata["width"], metadata["height"], metadata["length"]), (16, 12, 3))
+        loaded = common.read_sequence(self.tmp / "written")
+        assert loaded is not None
+        self.assertEqual(loaded.size, (16, 12))
+        self.assertEqual(len(loaded), 3)
 
     def test_read_sequence_missing_metadata(self) -> None:
         self.assertIsNone(common.read_sequence(self.tmp))
@@ -527,12 +544,8 @@ class TestTransforms(_TempCase):
 
 
 class TestListRegistration(_TempCase):
-    """Top-level sequence-producing helpers append their outputs to ``list.txt``.
-
-    The two building blocks ``take_slice`` and ``subsample_sequence`` are reused
-    internally by higher-level helpers with temp-dir paths, so they intentionally
-    stay side-effect-free; the higher-level helpers register on their behalf.
-    """
+    """Top-level sequence-producing helpers append their outputs to ``list.txt``;
+    the building blocks ``take_slice`` and ``subsample_sequence`` do not."""
 
     def test_reverse_sequence_registers_output(self) -> None:
         _make_sequence(self.tmp / "src", length=4)
@@ -554,8 +567,8 @@ class TestListRegistration(_TempCase):
 
     def test_create_speedup_sequence_registers_output(self) -> None:
         _make_sequence(self.tmp / "src", length=12)
-        # speedup_factor != 1 exercises the take_slice -> subsample_sequence path
-        # with an internal ``.tmp_*`` directory that must NOT be registered.
+        # speedup_factor != 1 goes through an internal ``.tmp_*`` directory, which must
+        # not be registered.
         prep.create_speedup_sequence(self.tmp / "src", speedup_factor=3,
                                      output_dir=self.tmp / "fast")
         entries = SequenceList(self.tmp).read()
@@ -594,12 +607,8 @@ class TestListRegistration(_TempCase):
 
 
 class TestConcatenate(_TempCase):
-    """Appending one sequence after another via ``_concatenate_sequence``.
-
-    Appended frames must follow the *target* channel's own directory and filename mask, not
-    the canonical ``<channel>/%08d.jpg``; otherwise a custom-mask sequence (e.g. ``%05dv.jpg``)
-    gains frames the loader cannot find.
-    """
+    """Appending one sequence after another via ``_concatenate_sequence``: appended
+    frames must follow the directory and filename mask of the target channel."""
 
     def test_concatenate_end_to_end(self) -> None:
         _make_sequence(self.tmp / "src", length=5)
@@ -747,11 +756,7 @@ class TestImporters(_TempCase):
         self.assertEqual(list(sequence.channels()), ["color"])
 
     def test_yolo_to_vot_frames_under_color_channel(self) -> None:
-        """Regression: frames must be nested under ``color/`` to match the metadata.
-
-        A prior version wrote frames flat in the destination root while the metadata
-        declared ``channels.color=color/%08d.jpg``, so the loader looked for
-        ``color/00000001.jpg`` and failed to find any frame."""
+        """Regression: frames must be nested under ``color/`` to match the metadata."""
         self._make_yolo_source(self.tmp / "yolo", count=3)
         prep.yolo_to_vot(self.tmp / "yolo", self.tmp / "out")
         self.assertTrue((self.tmp / "out" / "color" / frame_filename(1)).is_file())

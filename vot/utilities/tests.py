@@ -26,9 +26,7 @@ class TestParentWatchdog(unittest.TestCase):
         os.close(pid_fd)
         os.unlink(pid_path)
 
-        # The grandchild arms the watchdog with a tight poll interval, records
-        # its PID, and busy-waits forever. Without the watchdog it would never
-        # exit when its parent is killed.
+        # The grandchild arms the watchdog, records its PID and busy-waits forever.
         grandchild_code = textwrap.dedent(f"""
             import os, sys, time
             sys.path.insert(0, {toolkit_root!r})
@@ -39,8 +37,7 @@ class TestParentWatchdog(unittest.TestCase):
             while True:
                 time.sleep(0.1)
         """)
-        # The immediate parent just spawns the grandchild and then sleeps long
-        # enough for the test to SIGKILL it.
+        # The parent spawns the grandchild and sleeps until the test kills it.
         parent_code = textwrap.dedent(f"""
             import subprocess, sys, time
             subprocess.Popen([sys.executable, "-c", {grandchild_code!r}])
@@ -148,7 +145,7 @@ class TestColor(unittest.TestCase):
 
     def test_resolve_unknown_name_is_black(self) -> None:
         from vot.utilities.draw import Color
-        # Previously the fallback was a 4-tuple (0, 0, 0, 1); now it is a proper Color.
+        # The fallback is a proper Color, not a 4-tuple.
         self.assertEqual(Color.resolve("nosuchcolor"), Color(0.0, 0.0, 0.0))
 
     def test_resolve_rgb_and_rgba_tuples(self) -> None:
@@ -191,3 +188,53 @@ class TestImportClass(unittest.TestCase):
         from vot.utilities import import_class
         with self.assertRaises(ImportError):
             import_class("OrderedDict")
+
+
+class TestRequirements(unittest.TestCase):
+    """The packages the toolkit imports are the packages it asks to be installed."""
+
+    # Import name to distribution name, where the two differ.
+    DISTRIBUTIONS = {
+        "PIL": "pillow",
+        "class_registry": "phx-class-registry",
+        "cv2": "opencv-python",
+        "trax": "vot-trax",
+        "yaml": "pyyaml",
+    }
+
+    def test_module_level_imports_are_declared(self) -> None:
+        """Every third-party module imported on loading the toolkit is listed in
+        ``requirements.txt``."""
+        import ast
+        import re
+        from pathlib import Path
+
+        import vot
+
+        root = Path(vot.__file__).parent
+        requirements = root.parent / "requirements.txt"
+        if not requirements.is_file():
+            self.skipTest("requirements.txt is only part of a source checkout")
+        declared = set()
+        for line in requirements.read_text().splitlines():
+            name = re.split(r"[<>=!~;\[ ]", line.strip(), maxsplit=1)[0]
+            if name:
+                declared.add(name.lower().replace("_", "-"))
+
+        missing: dict[str, str] = {}
+        for path in sorted(root.rglob("*.py")):
+            for node in ast.parse(path.read_text(encoding="utf-8")).body:
+                if isinstance(node, ast.Import):
+                    modules = [alias.name for alias in node.names]
+                elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                    modules = [node.module]
+                else:
+                    continue
+                for module in modules:
+                    top = module.split(".")[0]
+                    if top == "vot" or top in sys.stdlib_module_names:
+                        continue
+                    distribution = self.DISTRIBUTIONS.get(top, top).lower().replace("_", "-")
+                    if distribution not in declared:
+                        missing.setdefault(distribution, str(path.relative_to(root.parent)))
+        self.assertEqual(missing, {}, "imported but not in requirements.txt")

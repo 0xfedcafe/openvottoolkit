@@ -12,7 +12,7 @@ from vot.experiment import Experiment
 from vot.tracker import (Tracker, Trajectory, ObjectQuery, ObjectStatus, OnlineTrackerRuntime,
                          RunResult, TrackerException, TrackerRuntime)
 from vot.dataset import Sequence
-from vot.region import Special, SpecialCode, calculate_overlap
+from vot.region import Special, SpecialCode, calculate_overlap, is_special
 from vot.dataset.proxy import FrameMapSequence
 
 logger = logging.getLogger("vot")
@@ -22,32 +22,23 @@ class MultiRunExperiment(Experiment):
 
     Multi-run experiments run a tracker ``repetitions`` times on the same sequence.
 
-    .. important::
-        **Why a tracker may end up with fewer stored runs than ``repetitions``.**
-        When ``early_stop`` is enabled (the default), the experiment stops repeating a
-        sequence as soon as the tracker proves *deterministic*: once
-        :data:`_EARLY_STOP_RUNS` (3) repetitions are stored and they are all identical,
-        the remaining repetitions are skipped because they would only reproduce the same
-        trajectory. So a deterministic tracker is stored with **3** runs while a
-        stochastic one (or any tracker whose runs differ) is stored with the full
-        ``repetitions`` (e.g. 10). This is expected and not a missing-results bug — the
-        scan/analysis code treats an early-stopped sequence as complete. Set
-        ``early_stop=False`` to always store all ``repetitions`` runs.
+    With ``early_stop`` (the default) a sequence is not repeated further once
+    :data:`_EARLY_STOP_RUNS` stored repetitions are identical, so a deterministic tracker
+    is stored with 3 runs and a stochastic one with all ``repetitions``. An early-stopped
+    sequence counts as complete.
     """
 
     repetitions = Integer(val_min=1, default=1)
     early_stop = Boolean(default=True)
 
-    #: Number of stored identical repetitions that prove a tracker is deterministic; once
-    #: this many runs agree there is no point running the remaining repetitions.
+    #: Identical stored repetitions after which a tracker is taken to be deterministic.
     _EARLY_STOP_RUNS = 3
 
     def _can_stop(self, tracker: Tracker, sequence: Sequence) -> bool:
         """Check whether the experiment can be stopped early.
 
-        Early stopping kicks in once a tracker proves deterministic: at least
-        :data:`_EARLY_STOP_RUNS` repetitions are already stored for every object and they
-        all agree, so the remaining repetitions would only reproduce the same trajectory.
+        True once at least :data:`_EARLY_STOP_RUNS` repetitions are stored for every object
+        and they all agree.
 
         :param tracker: The tracker to be checked.
         :param sequence: The sequence to be checked.
@@ -164,14 +155,10 @@ class UnsupervisedExperiment(MultiRunExperiment):
     This experiment is used to run a tracker multiple times on the same sequence without
     any supervision.
 
-    When ``recover`` is enabled a tracker error (a crash or a runtime timeout) ends the
-    run instead of discarding it: the frames answered before the error are kept, the
-    frame of the error is recorded with ``SpecialCode.CRASH`` and the frames after it
-    have no output. There is no reinitialization in a one-pass experiment, so the
-    tracker is lost for the rest of the sequence and the accuracy analyses score those
-    frames with zero overlap. The run is stored like any other result; evaluate with
-    ``force`` to repeat it once the tracker is fixed. With ``recover`` disabled the error
-    is raised and the sequence has no result.
+    With ``recover`` a tracker error (crash or timeout) ends the run instead of discarding
+    it: the frames before the error are kept, its frame is recorded as
+    ``SpecialCode.CRASH`` and the rest of the sequence has no output, which the accuracy
+    analyses score as zero overlap. Without ``recover`` the error is raised.
     """
 
     multiobject = Boolean(default=False)
@@ -311,10 +298,8 @@ class UnsupervisedExperiment(MultiRunExperiment):
                                     (float(q) / (self.repetitions * len(trajectories))))
                         
                 for o, trajectory in trajectories.items():
-                    # Update only the time property with the trajectory's accumulated
-                    # total. ``Trajectory.set`` merges properties per key, so the
-                    # tracker-reported per-frame properties (e.g. confidence) set during
-                    # the run above are preserved.
+                    # Only the time property is updated; ``Trajectory.set`` merges per key, so the
+                    # others stay.
                     for frame in range(len(sequence)):
                         trajectory.set(frame, trajectory.region(frame), {"time": times[frame]})
 
@@ -329,18 +314,16 @@ class SupervisedExperiment(MultiRunExperiment):
     works on single-target sequences. In all other cases the execution will fail with an
     error.
 
-    When ``recover`` is enabled a tracker error (a crash or a runtime timeout) is handled
-    rather than aborting the whole evaluation: the runtime is restarted with a fresh
-    process and the experiment reinitializes after the usual ``skip_initialize`` burn-in
-    period. The crash frame is recorded with ``SpecialCode.CRASH`` so that downstream
-    analysis can tell process failures apart from legitimate tracking failures
-    (``SpecialCode.FAILURE``) — both terminate a tracking run, but only crashes feed the
-    ``Crashes`` measure and process-reliability accounting.
+    Initialization (and reinitialization) skips frames without a groundtruth region;
+    those stay unknown in the trajectory.
 
-    ``recover_limit`` bounds how many such errors may happen back-to-back (without a
-    single frame handled in between) before the sequence is given up on, which keeps a
-    fundamentally broken tracker from crawling a whole sequence one timeout at a time;
-    ``0`` disables the bound.
+    With ``recover`` a tracker error (crash or timeout) does not abort the evaluation: the
+    runtime is restarted and the experiment reinitializes after the usual
+    ``skip_initialize`` frames. The frame is recorded as ``SpecialCode.CRASH``, to keep
+    process failures apart from tracking failures (``SpecialCode.FAILURE``).
+
+    ``recover_limit`` bounds the number of consecutive errors (no frame handled in
+    between) before the sequence is given up on; ``0`` disables the bound.
     """
 
     skip_initialize = Integer(val_min=1, default=1)
@@ -396,9 +379,8 @@ class SupervisedExperiment(MultiRunExperiment):
                             frame = frame + 1
                     return frame
 
-                # Counts tracker errors (crashes/timeouts) that happened back-to-back
-                # without a single frame handled in between; reset on any successful
-                # runtime call. Used to bound recovery via ``recover_limit``.
+                # Consecutive tracker errors with no frame handled in between; bounded by
+                # ``recover_limit``.
                 consecutive_errors = 0
 
                 def recover_from_error(frame: int, te: TrackerException, phase: str) -> int:
@@ -425,6 +407,11 @@ class SupervisedExperiment(MultiRunExperiment):
                 frame = 0
                 while frame < len(sequence):
 
+                    # Nothing to initialize on while the target is not annotated (e.g. out of view).
+                    if is_special(sequence.groundtruth(frame)) or sequence.groundtruth(frame) is None:
+                        frame = frame + 1
+                        continue
+
                     try:
                         _, elapsed = runtime.initialize(sequence.frame(frame), self._get_initialization(sequence, frame))
                     except TrackerException as te:
@@ -439,9 +426,7 @@ class SupervisedExperiment(MultiRunExperiment):
                     while frame < len(sequence):
 
                         try:
-                            # ``runtime.update`` returns the same shape it was called with:
-                            # a single ``ObjectStatus`` here (no ``new`` argument supplied,
-                            # so the wrapper takes the legacy single-object path).
+                            # No ``new`` argument, so ``update`` returns a single ``ObjectStatus``.
                             update_result, elapsed = runtime.update(sequence.frame(frame))
                         except TrackerException as te:
                             frame = recover_from_error(frame, te, "tracking")
@@ -466,11 +451,7 @@ class SupervisedExperiment(MultiRunExperiment):
 
 
 def _ensure_single_status(status: object) -> ObjectStatus:
-    """Narrows the polymorphic ``ObjectStatus | list[ObjectStatus]`` return shape
-    of single-target runtime calls to a single :class:`ObjectStatus`. The
-    underlying wrappers (trax/python) unwrap length-1 lists at runtime; this
-    helper exists to make the narrowing visible to the type checker.
-    """
+    """Narrows ``ObjectStatus | list[ObjectStatus]`` to a single :class:`ObjectStatus`."""
     if isinstance(status, list):
         if len(status) != 1:
             raise RuntimeError(

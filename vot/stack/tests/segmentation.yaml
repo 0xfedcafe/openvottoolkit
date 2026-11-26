@@ -19,7 +19,7 @@ experiments:
         low: 100
         high: 300
   redetection:
-    type: multistart
+    type: unsupervised
     transformers:
       - type: redetection
         length: 200
