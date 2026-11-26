@@ -70,17 +70,15 @@ class Region(ABC):
         raise NotImplementedError
 
 class SpecialCode(IntEnum):
-    """Semantic code carried by a :class:`Special` region.
+    """Code of a :class:`Special` region: why a frame holds no shape.
 
-    A ``Special`` region marks a frame that holds no shape; the code records why.
-    The integer value is also the on-disk encoding -- trajectory files store a
-    special region as this bare number -- so members must keep their values stable.
+    The values are also the on-disk encoding and must stay stable.
     """
 
-    UNKNOWN = 0        #: Object state is unknown for this frame (e.g. padded groundtruth).
+    UNKNOWN = 0        #: state unknown (e.g. padded groundtruth)
     INITIALIZATION = 1 #: Frame where the tracker is (re)initialized.
-    FAILURE = 2        #: Tracker self-reported lost target (low overlap); reinitialized afterwards under supervision.
-    CRASH = 3          #: Tracker process failed (exception/timeout); no output produced for this frame.
+    FAILURE = 2        #: tracking failure (low overlap); reinitialized afterwards
+    CRASH = 3          #: tracker process failed (exception or timeout)
 
 class Special(Region):
     """Special region: a frame with no shape, tagged with a :class:`SpecialCode`.

@@ -138,10 +138,8 @@ class Workspace(Attributee):
     Each workspace performs given experiments on a provided dataset.
     """
 
-    # These are class-level ``Attribute`` descriptors that the ``Attributee``
-    # metaclass strips and replaces with coerced instance values. The
-    # ``TYPE_CHECKING`` branch exposes those coerced runtime types to type
-    # checkers; the ``else`` branch is what actually executes at import time.
+    # ``Attributee`` replaces these class-level descriptors with coerced instance values;
+    # the ``TYPE_CHECKING`` branch tells type checkers their runtime types.
     if TYPE_CHECKING:
         registry: Registry
         stack: Stack
@@ -258,9 +256,7 @@ class Workspace(Attributee):
 
         self._dataset = load_dataset(dataset_directory)
 
-        # Register storage with all experiments in the stack. The stack is built before
-        # the workspace storage is known, so the transformers of each experiment get
-        # their cache here as well; the re-detection experiment cannot run without it.
+        # Storage is known only now: hand it to the experiments and their transformers.
         transformer_cache = None
         if isinstance(self._storage, FilesystemStorage):
             transformer_cache = self._storage.substorage("cache").substorage("transformer")

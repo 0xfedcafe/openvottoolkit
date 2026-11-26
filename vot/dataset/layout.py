@@ -1,16 +1,10 @@
-"""Low-level VOT sequence directory layout.
+"""Low-level VOT sequence directory layout: the ``sequence`` metadata file, the
+``groundtruth.txt`` annotations and the ``list.txt`` index.
 
-This module is the single source of truth for the on-disk VOT sequence format: the
-``sequence`` metadata file, the ``groundtruth.txt`` annotations and the ``list.txt``
-directory index. Higher-level modules (:mod:`vot.dataset.common`,
-:mod:`vot.dataset.preparation`, :mod:`vot.dataset.statistics`) build on these primitives.
-
-The actual per-channel frame filename pattern is declared in each sequence's metadata
-(``channels.<name>``, e.g. ``color/%05dv.jpg``); :data:`DEFAULT_FRAME_MASK` is only the
-pattern the toolkit *writes* for sequences it creates, not a universal constant.
-
-This module deliberately depends only on :mod:`vot.utilities` and ``cv2`` -- never on
-``vot.dataset`` itself -- so it can be imported without triggering circular imports.
+The frame filename pattern of a channel is declared in the sequence metadata
+(``channels.<name>``); :data:`DEFAULT_FRAME_MASK` is only what the toolkit writes for
+sequences it creates. Depends only on :mod:`vot.utilities` and ``cv2``, never on
+``vot.dataset``, to avoid circular imports.
 """
 
 import logging
@@ -21,8 +15,7 @@ from vot.utilities import read_properties, write_properties
 
 logger = logging.getLogger("vot")
 
-#: Printf-style frame filename mask the toolkit writes for sequences it creates. Existing
-#: sequences may use any mask; the real pattern is read from the ``channels.*`` metadata.
+#: Frame filename mask for sequences the toolkit creates; existing ones declare their own.
 DEFAULT_FRAME_MASK = "%08d.jpg"
 #: Name of the per-sequence metadata file.
 METADATA_FILE = "sequence"
@@ -64,10 +57,8 @@ def list_image_files(directory: str | Path) -> list[Path]:
 def detect_frame_pattern(directory: str | Path) -> str | None:
     """Infers a printf-style frame filename pattern from the images in a directory.
 
-    Legacy sequences carry no metadata declaring their frame mask, so it is recovered
-    from the files on disk: the directory is scanned for an image file whose name is a
-    (possibly zero-padded) frame index plus an extension, and the printf mask it follows
-    is returned (e.g. ``%08d.png``).
+    Used for legacy sequences without a declared mask: looks for an image named by a
+    (possibly zero-padded) frame index and returns its mask, e.g. ``%08d.png``.
 
     :param directory: The directory to scan.
 
@@ -196,9 +187,7 @@ class SequenceList:
     def append(self, name: str) -> bool:
         """Appends a sequence name as a new line, creating the file if needed.
 
-        A trailing newline is added after a pre-existing last entry that lacks one, so two
-        names never end up on the same line. The entry is not added again if it is already
-        present.
+        A missing trailing newline is added first; a name already listed is not added again.
 
         :param name: Sequence name to append.
 

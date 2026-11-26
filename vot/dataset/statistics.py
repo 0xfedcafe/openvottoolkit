@@ -1,10 +1,6 @@
-"""Sequence statistics for VOT-format sequences on disk.
-
-Numpy-backed analyses of a sequence's groundtruth: per-frame movement statistics and
-fixed-length window search by object size. These operate directly on a sequence directory
-(the ``groundtruth.txt`` annotations and the ``sequence`` metadata file) via the
-:mod:`vot.dataset.layout` primitives.
-"""
+"""Sequence statistics for VOT-format sequences on disk: per-frame movement statistics
+and a search for fixed-length windows by object size, computed from ``groundtruth.txt``
+and the ``sequence`` metadata file."""
 
 import logging
 from dataclasses import dataclass
@@ -24,9 +20,8 @@ logger = logging.getLogger("vot")
 def _read_rectangles(sequence_dir: str | Path) -> list[Rectangle]:
     """Reads ``groundtruth.txt`` from a sequence directory as a list of :class:`Rectangle` instances.
 
-    Regions that are not natively rectangles are converted via :meth:`Rectangle.convert`. Unconvertible
-    regions (e.g. ``Special(SpecialCode.UNKNOWN)``) are represented by an empty rectangle so the index alignment with
-    the frame sequence is preserved.
+    Other regions are converted via :meth:`Rectangle.convert`; unconvertible ones (e.g.
+    unknown) become empty rectangles, so indices stay aligned with the frames.
 
     :param sequence_dir: The sequence root directory.
     :type sequence_dir: str | Path

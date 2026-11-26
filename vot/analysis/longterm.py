@@ -306,7 +306,7 @@ class PrecisionRecallCurve(SequenceAggregator):
         if curve is None or divisor == 0:
             return [], thresholds
 
-        # Emit points as (recall, precision) to match the curve's ("Recall", "Precision") axis labels.
+        # Points are (recall, precision), matching the axis labels.
         curve = [(re / divisor, pr / divisor) for pr, re in curve]
 
         return curve, thresholds

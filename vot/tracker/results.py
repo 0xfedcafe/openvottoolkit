@@ -167,9 +167,7 @@ class Trajectory(object):
         :param length: Trajectory length
         :type length: int
         """
-        # ``Special`` is a subclass of ``Region`` — type the list with the
-        # general element type so subsequent assignments of other ``Region``
-        # subclasses (``Rectangle`` etc.) are accepted.
+        # Typed as ``Region``: other subclasses are assigned later.
         self._regions: list[Region] = [Special(SpecialCode.UNKNOWN)] * length
         self._properties: dict = dict()
 
@@ -213,10 +211,8 @@ class Trajectory(object):
         """Returns the ascending frame indices of every INITIALIZATION, FAILURE and
         CRASH marker as ``(init, failure, crash)``.
 
-        Both FAILURE and CRASH terminate a tracking run for EAO purposes; only FAILURE
-        is a tracking failure (low-overlap loss) while CRASH is a tracker process
-        failure. For the robustness / crash counts use :meth:`failures` / :meth:`crashes`,
-        which apply run-pairing semantics rather than reporting raw markers.
+        Both FAILURE and CRASH end a tracking run. For the robustness and crash counts use
+        :meth:`failures` / :meth:`crashes`, which pair markers with runs.
 
         :returns: ``(init_idxs, failure_idxs, crash_idxs)``."""
         init_idxs: list[int] = []

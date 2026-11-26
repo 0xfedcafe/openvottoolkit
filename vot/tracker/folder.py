@@ -156,9 +156,7 @@ class TrackerFolderRuntime(TrackerRuntime):
         # Materialize the iterable so we can index and ``len()`` it below.
         frames_list = list(frames)
 
-        # Generate unique query ids for each query object. The folder runtime
-        # internally addresses queries by string id (per-object files); the public
-        # interface accepts a ``RunQueries`` list, so we project to a dict here.
+        # The folder runtime addresses queries by string id (per-object files).
         query_keys = [f"obj{i}" for i in range(len(queries))]
         queries_by_id: dict[str, ObjectQuery] = {key: query for query, key in zip(queries, query_keys)}
 

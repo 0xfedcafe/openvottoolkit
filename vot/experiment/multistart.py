@@ -84,12 +84,9 @@ class MultiStartExperiment(Experiment):
     def gather(self, tracker: Tracker, sequence: Sequence, objects: list[str] | None = None, pad: bool = False) -> list[Trajectory | None]:
         """Gather anchor trajectories, remapped to absolute sequence coordinates.
 
-        Each anchor run is stored over an anchor-relative proxy sequence (see :meth:`execute`),
-        so its frame 0 is the anchor frame and it spans only part of the sequence. This method
-        reads those per-anchor trajectories and maps every frame back to its position in the
-        original ``sequence``, so consumers (speed analysis, preview videos) can treat the
-        result like a regular full-length :class:`Trajectory`, the same way they treat the
-        output of :meth:`MultiRunExperiment.gather`.
+        Anchor runs are stored relative to their anchor frame and cover part of the sequence;
+        here every frame is mapped back to its position in ``sequence``, so the result can be
+        used like the output of :meth:`MultiRunExperiment.gather`.
 
         :param tracker: The tracker whose results are gathered.
         :param sequence: The sequence to gather for.
@@ -162,17 +159,8 @@ class MultiStartExperiment(Experiment):
                 else:
                     proxy = FrameMapSequence(sequence, list(range(i, len(sequence))))
 
-                # The proxy is already aligned so that its frame 0 is the anchor frame;
-                # the query offset must be expressed in proxy coordinates (0), not in
-                # the original sequence coordinates (``i``). Otherwise
-                # ``OnlineTrackerRuntime.run`` filters the queries with ``offset == 0``
-                # and passes an empty list to ``initialize``, which raises the
-                # "multiple objects" exception for single-target trackers.
-                #
-                # ``ObjectQuery.state`` must be the Region itself, not the whole
-                # ``ObjectStatus`` (see ``multirun.MultiRunExperiment`` for the same
-                # convention) — otherwise the trax runtime gets a nested ObjectStatus
-                # inside ``new`` and the trax protocol fails on the wrong type.
+                # Frame 0 of the proxy is the anchor, so the query offset is 0 (not ``i``), and
+                # ``ObjectQuery.state`` is the region itself, as in ``MultiRunExperiment``.
                 init = self._get_initialization(proxy, 0)
                 queries = [ObjectQuery(init.region, init.properties, 0)]
                 status = runtime.run(proxy, queries)

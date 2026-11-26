@@ -257,12 +257,7 @@ class ObjectFilterSequence(ProxySequence):
         self._trim = trim
 
     def objects(self, index: int | None = None) -> list[str]:
-        """Returns the list of visible object ids — only ``self._id`` is exposed.
-
-        The base contract is ``list[str]``; the previous implementation here
-        returned ``{self._id: objects[id]}`` (using the builtin ``id`` as a list
-        index), which is both a Liskov violation and a runtime ``TypeError``.
-        """
+        """Returns the list of visible object ids: only ``self._id``."""
         del index  # ``self._id`` is visible across all frames.
         return [self._id]
 

@@ -436,10 +436,7 @@ class Mask(Shape):
         if isinstance(region, Mask):
             return region.copy()
         elif isinstance(region, Rectangle):
-            # The rectangle is rasterized at its absolute coordinates (raster origin
-            # (0, 0)), so the resulting mask is already in image coordinates and its
-            # offset must be (0, 0). The previous (int(x), int(y)) offset double-shifted
-            # the mask, leaving zero overlap with the source rectangle.
+            # Rasterized at absolute coordinates, so the mask offset is (0, 0).
             return Mask(region.rasterize((0, 0, int(region.x + region.width), int(region.y + region.height))), (0, 0), optimize=False)
         elif isinstance(region, Polygon):
             bounds = region.bounds()
@@ -499,9 +496,7 @@ class Mask(Shape):
     def move(self, dx: float = 0.0, dy: float = 0.0) -> "Mask":
         """Move the mask by a given offset.
 
-        Mask offsets are integer pixel coordinates, but the base ``Shape.move``
-        signature accepts floats — incoming values are rounded to the nearest
-        integer here to preserve mask pixel alignment.
+        Offsets are rounded to whole pixels.
 
         :param dx: Horizontal offset.
         :param dy: Vertical offset.

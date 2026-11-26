@@ -61,12 +61,7 @@ class TestStacks(unittest.TestCase):
             Workspace.load(testdir)
 
     def test_transformers_receive_workspace_cache(self) -> None:
-        """The re-detection transformer stores its generated sequences in the workspace.
-
-        The stack is built before the workspace storage is known, so the workspace has to
-        hand the cache to the transformers afterwards; without it the re-detection
-        experiment of the long-term stacks stops with "Local cache is required".
-        """
+        """The re-detection transformer gets its cache from the workspace storage."""
         from vot.workspace.storage import FilesystemStorage
 
         with tempfile.TemporaryDirectory() as testdir:
@@ -148,12 +143,8 @@ class TestStacks(unittest.TestCase):
 
 
 class TestLocalStorageListing(unittest.TestCase):
-    """Tests for ``LocalStorage.folders`` / ``LocalStorage.documents``.
-
-    These distinguish two cases that both yield an empty list but for different reasons: a
-    storage root that does not exist on disk, and one that exists but holds nothing of the
-    requested kind. ``folders`` lists only subdirectories, ``documents`` only files.
-    """
+    """Tests for ``LocalStorage.folders`` / ``LocalStorage.documents``: a missing root
+    and an empty one both give an empty list."""
 
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()

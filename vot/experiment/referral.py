@@ -36,8 +36,7 @@ class ReferralExperiment(Experiment):
         return f"{sequence.name}_{md5(prompt.encode()).hexdigest()[:8]}"
 
     def _extract_prompt(self, sequence: Sequence) -> list[str]:
-        # ``sequence.metadata`` returns ``object`` per the abstract contract;
-        # narrow to ``str`` here so ``.split`` is type-safe.
+        # The metadata accessor is typed as ``object``.
         prompts = sequence.metadata(self.prompt_name, "")
         if not isinstance(prompts, str) or not prompts:
             raise ValueError(f"Sequence {sequence.name} does not contain any prompts.")
@@ -85,7 +84,7 @@ class ReferralExperiment(Experiment):
         :param pad: When ``True`` insert ``None`` placeholders for missing trajectories.
 
         :returns: List of trajectories (with ``None`` placeholders when ``pad`` is True)."""
-        del objects  # referral is single-object; the param exists for API parity only.
+        del objects  # single-object; kept for API parity
         trajectories: list[Trajectory | None] = []
 
         self._ensure_single_object(sequence)

@@ -30,8 +30,7 @@ class TestStacks(unittest.TestCase):
         sequence = generate_dummy(10)
 
         with tracker.runtime(log=False) as runtime:
-            # The dummy trax tracker uses the online protocol — narrow so the
-            # type checker accepts ``initialize`` / ``update`` access.
+            # The dummy trax tracker is an online runtime.
             assert isinstance(runtime, OnlineTrackerRuntime)
             gt = sequence.groundtruth(0)
             assert gt is not None
@@ -77,9 +76,7 @@ def run_tracker_test(runtime: TrackerRuntime, visualize: bool = False, sequence:
 
     try:
 
-        # Coerce the optional ``sequence`` parameter (a path or None) into a
-        # concrete ``Sequence`` and use a separate variable so the type checker
-        # can keep the parameter type clean.
+        # ``sequence`` may be a path or None; resolve it to a ``Sequence``.
         seq: Sequence
         if sequence is None:
             logger.info("Generating dummy sequence")
@@ -103,9 +100,7 @@ def run_tracker_test(runtime: TrackerRuntime, visualize: bool = False, sequence:
 
             figure = plt.figure()
             canvas = figure.canvas
-            # ``set_window_title`` only exists on some matplotlib backends; the
-            # ``getattr`` guard keeps the call duck-typed and silences the
-            # attribute-access diagnostic.
+            # ``set_window_title`` only exists on some matplotlib backends.
             set_title = getattr(canvas, "set_window_title", None)
             if callable(set_title):
                 set_title('VOT Test')
@@ -208,12 +203,9 @@ def run_tracker_test(runtime: TrackerRuntime, visualize: bool = False, sequence:
 
 
 class TestTrackerAdapters(unittest.TestCase):
-    """Tests for the Matlab and Octave tracker adapters.
-
-    These exercise the command and script generation only — they require no
-    Matlab or Octave installation, since the runtime constructor is replaced
-    by :class:`_RecordingRuntime`, which just captures its arguments.
-    """
+    """Tests for the Matlab and Octave tracker adapters: command and script generation
+    only, no Matlab or Octave needed (the runtime is replaced by
+    :class:`_RecordingRuntime`)."""
 
     class _RecordingRuntime(TrackerRuntime):
         """A no-op tracker runtime that records the arguments used to build it.

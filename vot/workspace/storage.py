@@ -130,12 +130,8 @@ class Storage(ABC):
 
 
 class FilesystemStorage(Storage):
-    """Storage that can expose local filesystem directories.
-
-    The base Storage contract only deals with documents and folders. Some parts of
-    the toolkit need an actual local directory path for APIs that do not speak the
-    Storage abstraction, so that capability is modeled separately.
-    """
+    """Storage that can expose local filesystem directories, for APIs that need a real
+    path instead of the Storage abstraction."""
 
     @abstractmethod
     def substorage(self, name: str) -> "FilesystemStorage":

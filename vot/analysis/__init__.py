@@ -46,13 +46,9 @@ class MissingResultsException(ToolkitException):
 def require_results(selection: Iterable[tuple[Experiment, TSequence[Sequence]]], trackers: TSequence[Tracker]) -> None:
     """Checks that every tracker has results for every sequence before anything is analysed.
 
-    An analysis that meets a tracker without results for a sequence fails, and the
-    failure surfaces only when that task is reached, after the rest was computed and
-    with nothing written. This check runs first and names everything that is missing.
-
-    A tracker/sequence pair counts as missing when it has no result files at all. A pair
-    with fewer repetitions than the experiment asks for is analysed on what is there.
-    Experiments without a compatible analysis are not checked.
+    Otherwise the failure surfaces only when the task is reached, after everything else
+    was computed. Only pairs with no result files at all count as missing; experiments
+    without a compatible analysis are not checked.
 
     :param selection: The experiments to analyse, each with its (transformed) sequences.
     :param trackers: The trackers to analyse.
@@ -366,8 +362,7 @@ class Analysis(Attributee):
         """Returns the dependencies of the analysis.
 
         This is used to determine the order of execution of the analysis.
-        Subclasses may return either a list or a tuple — both are iterated
-        and indexed by the processor.
+        May be a list or a tuple.
         """
         return ()
 
@@ -375,10 +370,8 @@ class Analysis(Attributee):
     def identifier(self) -> str:
         """Returns a unique identifier of the analysis.
 
-        This is used to determine if the analysis has been already computed. The
-        toolkit version is part of it: cached results carry no record of the code that
-        produced them, so a release that changes what an analysis computes must not be
-        served values cached by an earlier one.
+        This is used to determine if the analysis has been already computed. Includes the
+        toolkit version, so results cached by an older release are not reused.
         """
 
         if self._identifier_cache is not None:
@@ -443,15 +436,9 @@ class SeparableAnalysis(Analysis, Generic[_T_Tracker, _T_Sequence]):
     """Analysis that is separable with respect to trackers and/or sequences, each part
     can be processed in parallel as a separate job.
 
-    The class is parameterised by the **per-part** tracker and sequence types:
-
-    - ``Axes.BOTH``      → ``SeparableAnalysis[Tracker, Sequence]`` (default).
-    - ``Axes.TRACKERS``  → ``SeparableAnalysis[Tracker, list[Sequence]]``.
-    - ``Axes.SEQUENCES`` → ``SeparableAnalysis[list[Tracker], Sequence]``.
-
-    Concrete subclasses bind the type parameters via the helper bases
-    :class:`TrackerSeparableAnalysis` and :class:`SequenceSeparableAnalysis`,
-    which lets ``subcompute`` carry exact types instead of ``Any``.
+    Parameterised by the per-part tracker and sequence types (a single item or a list,
+    depending on ``axes``); see :class:`TrackerSeparableAnalysis` and
+    :class:`SequenceSeparableAnalysis`.
     """
 
     SeparablePart = namedtuple("SeparablePart", ["trackers", "sequences", "tid", "sid"])
@@ -592,9 +579,7 @@ class SeparableAnalysis(Analysis, Generic[_T_Tracker, _T_Sequence]):
         :returns: Results in a data grid object
         :rtype: Grid"""
 
-        # Runtime narrowing: `self.axes` selects which type the per-part subcompute
-        # actually receives. The casts inform the type checker of that binding;
-        # they are runtime no-ops.
+        # The casts only tell the type checker which shape ``axes`` selects.
         if self.axes == Axes.BOTH and len(trackers) == 1 and len(sequences) == 1:
             both = cast("SeparableAnalysis[Tracker, Sequence]", self)
             return Grid.scalar(both.subcompute(experiment, trackers[0], sequences[0], dependencies))

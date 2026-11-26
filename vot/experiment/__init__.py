@@ -164,8 +164,7 @@ class Experiment(Attributee):
             region = sequence.groundtruth(index)
             assert region is not None, "Missing groundtruth for sequence initialization"
             return ObjectStatus(region, {})
-        # ``oid`` is non-None here because either the experiment is multi-object
-        # (every object identified explicitly) or the caller passed an explicit id.
+        # ``oid`` is never None here (multi-object, or passed explicitly).
         assert oid is not None
         region = sequence.frame(index).object(oid)
         assert region is not None, "Missing groundtruth for object {}".format(oid)
@@ -292,12 +291,8 @@ class Experiment(Attributee):
     def select(self, sequences: "list[Sequence]") -> "list[Sequence]":
         """Restrict a dataset to this experiment's configured ``sequences``.
 
-        Each configured entry is matched against sequence names as a shell-style glob, so
-        a bare name matches exactly and ``prefix*`` matches a family. An empty configuration
-        (the default) selects the whole dataset, i.e. every experiment runs on all sequences.
-
-        Applied before :meth:`transform`, at the boundary where the workspace dataset is
-        handed to an experiment, so an experiment never touches sequences it lacks results for.
+        Entries are shell-style globs matched against sequence names; an empty configuration
+        (the default) selects everything. Applied before :meth:`transform`.
 
         :param sequences: Candidate sequences, typically the whole workspace dataset.
 
@@ -335,11 +330,8 @@ def run_experiment(
         """A helper class that wraps a progress bar and updates it based on the number
         of finished sequences.
 
-        Internally the bar is sized at ``total * _RESOLUTION`` integer ticks so the
-        fractional per-sequence callbacks (``progress`` in [0, 1]) can advance the
-        bar without dropping sub-sequence updates to zero. ``Progress.absolute``
-        only accepts ``int`` — the resolution multiplier is how we keep its
-        contract while still getting smooth visual progress.
+        The bar has ``total * _RESOLUTION`` integer ticks, so fractional per-sequence
+        progress still moves it (``Progress.absolute`` only accepts ``int``).
         """
 
         _RESOLUTION: int = 1000

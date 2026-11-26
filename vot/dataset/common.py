@@ -1,9 +1,7 @@
 """Reading and writing sequences in the VOT-compatible directory format.
 
-This module loads :class:`Sequence` objects from disk and writes them back. The on-disk
-layout primitives (the ``sequence`` metadata file, ``list.txt`` index, frame mask) live in
-:mod:`vot.dataset.layout`; this module builds the :class:`Sequence`/:class:`Channel`
-objects on top of them.
+The on-disk layout primitives live in :mod:`vot.dataset.layout`; this module builds
+:class:`Sequence` and :class:`Channel` objects on top of them.
 """
 
 import os
@@ -42,11 +40,9 @@ def _load_channel(source: str | Path, length: int | None = None) -> PatternFileL
 def _discover_channels(root: Path) -> dict[str, str]:
     """Discovers the frame channels of a sequence that has no channel metadata.
 
-    Each standard channel name (``color``, ``depth``, ``ir``) is registered when a
-    subdirectory of that name holds numbered image files. When none of those
-    subdirectories exist the frames are taken to lie directly in the sequence root and
-    registered as the ``color`` channel. Frame patterns (mask and extension) are detected
-    from the files on disk rather than assumed.
+    A standard channel (``color``, ``depth``, ``ir``) is registered if a subdirectory of
+    that name holds numbered images; if there is none, frames in the sequence root are
+    taken as ``color``. Frame patterns are detected from the files.
 
     :param root: The sequence root directory.
 
@@ -78,9 +74,7 @@ def _read_data(metadata: dict) -> SequenceData:
     channels: dict = {}
     tags: dict = {}
     values: dict = {}
-    # ``length`` is optional in the sequence metadata: ``read_sequence_legacy``
-    # leaves it ``None`` on purpose and older sequence files may omit it. When
-    # absent it is inferred below from the channel file count.
+    # ``length`` is optional in the metadata; if absent it is inferred from the files below.
     length = metadata.get("length", None)
 
     root_value = metadata.get("root")
@@ -180,16 +174,13 @@ def read_sequence_legacy(path: str | Path) -> Sequence | None:
     if not (path / GROUNDTRUTH_FILE).is_file():
         return None
 
-    # The legacy reader leaves ``length`` to be inferred by ``_read_data`` from the
-    # channel file count.
+    # ``length`` is inferred by ``_read_data`` from the files.
     metadata: dict = dict(fps=30, format="default")
     metadata["channel.default"] = "color"
     metadata["root"] = str(path)
     metadata["length"] = None
 
-    # Legacy sequences carry no channel metadata: discover the channel directories
-    # (color/depth/ir) and frame masks from disk, falling back to frames stored
-    # directly in the sequence root.
+    # Legacy sequences have no channel metadata: discover the channels on disk.
     for name, pattern in _discover_channels(path).items():
         metadata["channels.%s" % name] = pattern
 
@@ -309,9 +300,8 @@ def download_dataset_meta(url: str, path: str) -> None:
                 else:
                     data["channels." + cname] = cname + os.sep
 
-            # Only register the sequence as available once every channel has been
-            # downloaded; a partial sequence must not get a valid 'sequence' file,
-            # otherwise it is treated as complete and never re-downloaded.
+            # Write the 'sequence' file only once every channel is downloaded, or a
+            # partial sequence would look complete.
             if not failure:
                 write_metadata(sequence_directory, data)
 
@@ -355,11 +345,9 @@ def _source_channel_layout(source_channel: Channel | None, channel_name: str,
                            root: str | None) -> tuple[str, str]:
     """Returns the ``(relative_directory, filename_pattern)`` of a source channel on disk.
 
-    Used by :func:`write_sequence` to reproduce a channel's exact layout (subdirectory and printf
-    filename mask, e.g. ``color/%05dv.jpg``) instead of normalizing it to ``<channel>/%08d.jpg``.
-    Falls back to the channel name and the default mask when the channel is not file-backed or its
-    base lies outside the sequence root. Proxy channels report their wrapped channel's layout via
-    :attr:`Channel.disk_layout`.
+    Lets :func:`write_sequence` reproduce the layout of a channel (e.g. ``color/%05dv.jpg``).
+    Falls back to the channel name and the default mask if the channel is not file-backed
+    or lies outside the sequence root.
 
     :param source_channel: The source channel object.
     :param channel_name: The channel name (used as the fallback subdirectory).
@@ -396,8 +384,7 @@ def write_sequence(directory: str | Path, sequence: Sequence, preserve_layout: b
 
     channels = sequence.channels()
 
-    # Preserve passthrough metadata (name, uid, custom fields); the structural fields
-    # below (channels, length, ...) are recomputed for the written sequence.
+    # Keep passthrough metadata (name, uid, custom fields); structural fields are set below.
     metadata: dict = {}
     source_metadata = sequence.metadata()
     if isinstance(source_metadata, Mapping):
@@ -441,10 +428,7 @@ def write_sequence(directory: str | Path, sequence: Sequence, preserve_layout: b
         with open(directory / f"{value}.value", "w", encoding="utf-8") as fp:
             fp.write(data)
 
-    # Write groundtruth. ``Frame.groundtruth()`` / ``Frame.object(oid)`` may return
-    # ``None`` when the object is not visible in that frame; the on-disk trajectory
-    # format encodes "unknown" via ``Special(SpecialCode.UNKNOWN)``, matching how
-    # loaders pad missing groundtruth on read.
+    # Groundtruth; an object that is not visible in a frame is written as UNKNOWN.
     unknown_region = Special(SpecialCode.UNKNOWN)
     if len(sequence.objects()) == 1:
         groundtruth_data = [f.groundtruth() or unknown_region for f in sequence]

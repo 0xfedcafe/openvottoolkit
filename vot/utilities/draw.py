@@ -43,9 +43,8 @@ _PALETTE = {
 class Color:
     """An RGBA colour with components in the ``[0, 1]`` range.
 
-    Replaces the loose ``tuple[float, ...]`` colour representation: it makes the number of
-    components and their range explicit, and converts to the forms the various backends
-    expect (Matplotlib RGBA tuples, 8-bit Pillow/OpenCV tuples).
+    Converts to the forms the backends expect (Matplotlib RGBA tuples, 8-bit Pillow/OpenCV
+    tuples).
     """
 
     r: float

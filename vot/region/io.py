@@ -126,9 +126,8 @@ def encode_mask(mask: npt.NDArray) -> tuple[tuple[int, int, int, int], list[int]
 
     :returns: ``((tl_x, tl_y, region_w, region_h), rle)`` describing the minimal
         bounding box of the foreground and its RLE encoding."""
-    # handle the case when the mask is empty: ``mask_bounds`` returns (0, 0, 0, 0)
-    # for an all-zero mask (it never returns None), which is indistinguishable from a
-    # single foreground pixel at the origin, so test the pixels directly.
+    # ``mask_bounds`` returns (0, 0, 0, 0) for an empty mask, the same as for a single
+    # pixel at the origin, so test the pixels.
     if not mask.any():
         return (0, 0, 0, 0), [0]
 
@@ -172,10 +171,8 @@ def parse_region(string: str, separator: str = ",") -> "Region":
     # input is not a mask - check if special, rectangle or polygon
     tokens = [float(t) for t in string.split(separator)]
 
-    # A region line with non-finite values (NaN/Inf) is the trajectory-format
-    # sentinel for "object absent in this frame". Published annotations also hold
-    # lines that are only partly non-finite (VOT-LT2019, sequence freesbiedog:
-    # "736.65,nan,nan,nan"), and the original toolkit reads those as absent too.
+    # Non-finite values (NaN/Inf) mean "object absent in this frame", also when only
+    # part of the line is non-finite (VOT-LT2019: "736.65,nan,nan,nan").
     if any(not math.isfinite(t) for t in tokens):
         return Special(SpecialCode.UNKNOWN)
 
@@ -188,8 +185,7 @@ def parse_region(string: str, separator: str = ",") -> "Region":
     if len(tokens) % 2 == 0 and len(tokens) > 4:
         return Polygon([(x_, y_) for x_, y_ in zip(tokens[::2], tokens[1::2])])
 
-    # ``parse_region`` is declared to return a ``Region`` — any unparseable input is
-    # a caller error and must raise rather than silently return ``None``.
+    # Unparseable input is a caller error.
     raise RegionException(
         "Cannot parse region from {} token(s): {!r}".format(len(tokens), string)
     )
@@ -288,8 +284,7 @@ def _looks_binary(fp: Any) -> bool:
         return True
     if isinstance(fp, io.TextIOBase):
         return False
-    # Some handles (e.g. ``gzip.GzipFile``) don't inherit from ``io`` base classes;
-    # fall back to inspecting the ``mode`` attribute when present.
+    # Some handles (e.g. ``gzip.GzipFile``) are not ``io`` classes; look at ``mode``.
     mode = getattr(fp, "mode", "")
     return "b" in mode if isinstance(mode, str) else False
 
@@ -307,9 +302,7 @@ def read_trajectory(fp: str | IO[Any], separator: str = ",") -> list["Region"]:
     if isinstance(fp, str):
         try:
             import struct
-            # Read-only ('rb'): the file is only peeked at to sniff the binary header,
-            # so opening it read-write ('r+b') would needlessly fail on read-only files
-            # and silently mis-parse a binary trajectory as text.
+            # Read-only: the file is only peeked at for the binary header.
             with open(fp, "rb") as tfp:
                 v, = struct.unpack("<h", tfp.read(struct.calcsize("<h")))
                 binary = v == 1

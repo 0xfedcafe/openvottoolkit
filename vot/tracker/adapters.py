@@ -172,9 +172,7 @@ class MatlabAdapter():
         else:
             matlab_flags = ['-nodesktop', '-nosplash']
 
-        # The script is a double-quoted Python literal so the single quotes inside
-        # reach Matlab verbatim; a single-quoted literal would silently concatenate
-        # the ``''...''`` fragments and strip the quotes.
+        # Double-quoted Python literal, so the single quotes reach Matlab verbatim.
         matlab_script = "try; diary('runtime.log'); {}{}; catch ex; disp(getReport(ex)); end; quit;".format(pathimport, command)
 
         command = '{} {} -r "{}"'.format(matlab_executable, " ".join(matlab_flags), matlab_script)
@@ -240,9 +238,7 @@ class OctaveAdapter():
 
         octave_flags: list[str] = ['--no-gui', '--no-window-system']
 
-        # Double-quoted Python literal: see the note in MatlabAdapter — a single-quoted
-        # literal would concatenate the ``''...''`` fragments and turn ``disp('filename')``
-        # into ``disp(filename)``, which references an undefined variable in the catch.
+        # Double-quoted literal, see MatlabAdapter.
         octave_script = "try; diary('runtime.log'); {}{}; catch ex; disp(ex.message); for i = 1:size(ex.stack) disp('filename'); disp(ex.stack(i).file); disp('line'); disp(ex.stack(i).line); endfor; end; quit;".format(pathimport, command)
 
         command = '{} {} --eval "{}"'.format(octave_executable, " ".join(octave_flags), octave_script)

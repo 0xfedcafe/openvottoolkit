@@ -33,8 +33,7 @@ class MultiObjectHelper(object):
         self._sequence = sequence
         ids = list(sequence.objects())
         starts: list[int] = [_objectstart(sequence, oid) for oid in ids]
-        # ``self._ids`` holds ``(first_visible_frame, object_id)`` pairs sorted
-        # by frame so ``new``/``objects`` can do a single linear pass.
+        # ``(first_visible_frame, object_id)`` pairs sorted by frame.
         self._ids: list[tuple[int, str]] = sorted(zip(starts, ids), key=lambda x: x[0])
 
     def new(self, position: int) -> list[str]:

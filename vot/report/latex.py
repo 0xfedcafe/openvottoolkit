@@ -22,12 +22,7 @@ class Chunk(Container):
     """A container that does not add a newline after the content."""
 
     def dumps(self) -> str:  # type: ignore[override]
-        """Returns the LaTeX representation of the container.
-
-        The base ``LatexObject.dumps`` signature is more permissive (returns
-        ``str | None``); ``Chunk`` always materialises its content so the
-        override narrows to ``str``.
-        """
+        """Returns the LaTeX representation of the container."""
         return self.dumps_content()
 
 def strip_comments(src: str, wrapper: bool = True) -> str:
@@ -99,9 +94,7 @@ def generate_latex_document(
     doc.preamble.append(Package('pgf'))
     doc.preamble.append(Package('xcolor'))
     doc.preamble.append(Package('fullpage'))
-    # Place figures inline ([H]) rather than floating: reports emit many figures
-    # with little surrounding text, which overflows LaTeX's ~18-float queue
-    # ("Too many unprocessed floats"). The float package provides [H].
+    # Inline figures ([H], float package): too many floats overflow LaTeX's queue.
     doc.preamble.append(Package('float'))
 
     doc.preamble.append(NoEscape(read_resource("commands.tex")))

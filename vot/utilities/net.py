@@ -106,13 +106,8 @@ def download_json(url: str) -> dict:
 
 
 class _DownloadSink:
-    """Write destination for :func:`download`.
-
-    Encapsulates the two output kinds so the download loop never has to branch on the
-    output type: a path is buffered through a temporary file (so an interrupted download
-    never corrupts the destination, and is only copied over on success), while an already
-    open binary handle is written to directly.
-    """
+    """Write destination for :func:`download`: a path (written through a temporary file
+    and copied over on success) or an open binary handle."""
 
     def __init__(self, output: str | typing.IO[bytes]) -> None:
         """Open the underlying write handle for the given path or file handle."""
@@ -172,10 +167,7 @@ def download(url: str, output: str | typing.IO[bytes], callback: typing.Callable
 
         is_gdrive = is_google_drive_url(url)
 
-        # HTTP statuses that indicate a transient condition (rate limiting or a
-        # temporary server-side error) and are therefore worth retrying. A bulk
-        # dataset download fires many requests in quick succession, so the server
-        # commonly throttles with 429/503 even though the file exists.
+        # Transient statuses (rate limiting, temporary server errors) worth retrying.
         transient_statuses = {429, 500, 502, 503, 504}
         status_attempts = 0
 
@@ -202,8 +194,7 @@ def download(url: str, output: str | typing.IO[bytes], callback: typing.Callable
             if not is_gdrive:
                 break
 
-            # Need to redirect with confirmation. ``get_url_from_gdrive_confirmation``
-            # returns a URL or raises ``NetworkException`` if none could be found.
+            # Redirect with confirmation (raises ``NetworkException`` if no URL is found).
             url = get_url_from_gdrive_confirmation(res.text)
 
         total_str = res.headers.get('Content-Length')

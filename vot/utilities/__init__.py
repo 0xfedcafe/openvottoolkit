@@ -482,20 +482,9 @@ class ColoredFormatter(Formatter):
 def arm_parent_watchdog(poll_seconds: float = 2.0) -> None:
     """Arm a daemon-thread watchdog that terminates this worker when its parent dies.
 
-    Captures the current parent PID and polls ``os.getppid()`` every
-    ``poll_seconds``. When the PID changes — i.e. the parent died and the OS
-    reparented the worker to init/launchd — the worker calls ``os._exit(0)``
-    instead of waiting on a now-broken pipe.
-
-    Why: :class:`concurrent.futures.ProcessPoolExecutor` workers are not
-    daemons, so when the parent is SIGKILL'd or its controlling terminal is
-    closed, the workers keep running a CPU-bound chunk (overlap rasterization,
-    EAO subcompute, etc.) until they try to send the result back. That can
-    take many minutes per chunk and produces orphaned 100%-CPU workers
-    visible in ``htop`` long after the user thinks ``vot`` is done.
-
-    Safe to call multiple times; each call starts an additional daemon thread
-    but they share the same exit condition.
+    Polls ``os.getppid()`` every ``poll_seconds`` and calls ``os._exit(0)`` once it changes.
+    Pool workers are not daemons and would otherwise keep computing after the parent is
+    killed. Safe to call several times.
     """
     import threading
 

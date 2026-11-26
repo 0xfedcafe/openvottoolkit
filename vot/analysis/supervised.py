@@ -61,11 +61,8 @@ def compute_accuracy(trajectory: list[Region], sequence: Sequence, burnin: int =
 def compute_eao_curve(overlaps: list[list[float]], weights: list[float], success: list[bool], min_length: int = 0) -> npt.NDArray:
     """Computes EAO curve from a list of overlaps, weights and success flags.
 
-    The curve extends to at least ``min_length`` columns: failed runs are zero-padded
-    to any length by definition (their masked running mean becomes ``sum/N_s``), so a
-    curve no longer ends at the longest observed run. Without this, averaging a score
-    interval that outlives every run silently drops the small tail values and inflates
-    the score of frequently-failing trackers.
+    The curve has at least ``min_length`` columns: failed runs are zero-padded to any
+    length by definition, so it does not end at the longest observed run.
 
     :param overlaps: Per-run overlap sequences.
     :type overlaps: list[list[float]]
@@ -321,20 +318,13 @@ class EAOCurve(TrackerSeparableAnalysis):
 
                 overlaps = calculate_overlaps(trajectory.regions(), groundtruth, one_sequence.size if self.bounded else None)
                 init_idxs, fail_idxs, crash_idxs = trajectory.markers()
-                # Both FAILURE and CRASH terminate a tracking run for EAO
-                # purposes: FAILURE is a tracker-reported loss of target,
-                # CRASH is a tracker process failure — either way the run
-                # ended before the tracker produced more output. An orphan
-                # marker (no preceding open init) becomes a length-1 failed
-                # run so the incident contributes to the curve exactly the
-                # way an ``INIT@F + FAILURE@F+1`` pair would.
+                # FAILURE and CRASH both end a run. An orphan marker (no open init before it)
+                # becomes a failed run of length 1.
                 terminator_idxs = sorted(fail_idxs + crash_idxs)
 
                 if not init_idxs and not terminator_idxs:
-                    # No marker at all (the tracker was never run on this trajectory):
-                    # a single failed run, so it still contributes to the curve. A
-                    # trajectory that only ever crashed is handled below like any
-                    # other, one failed run per interruption.
+                    # No marker at all (the tracker was never run): a single failed run, so the
+                    # trajectory still contributes to the curve.
                     overlaps_all.append(overlaps)
                     success_all.append(False)
                     weights_all.append(1.0)
@@ -342,8 +332,7 @@ class EAOCurve(TrackerSeparableAnalysis):
 
                 term_pos = 0
                 for start in init_idxs:
-                    # Orphan terminators before this init each become a length-1
-                    # failed run capturing the incident.
+                    # Orphan terminators before this init: one failed run of length 1 each.
                     while term_pos < len(terminator_idxs) and terminator_idxs[term_pos] < start:
                         t = terminator_idxs[term_pos]
                         overlaps_all.append(overlaps[t:t + 1])
@@ -361,8 +350,7 @@ class EAOCurve(TrackerSeparableAnalysis):
                         success_all.append(True)
                         weights_all.append(1.0)
 
-                # Trailing orphan terminators after the last init also contribute
-                # one length-1 failed run each.
+                # Same for orphan terminators after the last init.
                 while term_pos < len(terminator_idxs):
                     t = terminator_idxs[term_pos]
                     overlaps_all.append(overlaps[t:t + 1])
@@ -370,9 +358,7 @@ class EAOCurve(TrackerSeparableAnalysis):
                     weights_all.append(1.0)
                     term_pos += 1
 
-        # Extend the curve to the longest sequence so every tracker's curve spans the
-        # same domain: a score interval is then averaged over the same columns for
-        # every tracker, instead of ending at each tracker's longest run.
+        # Extend to the longest sequence, so every tracker is averaged over the same columns.
         min_length = max(len(s) for s in sequence)
         return compute_eao_curve(overlaps_all, weights_all, success_all, min_length),
 

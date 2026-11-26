@@ -216,8 +216,7 @@ class StackAnalysesPlots(SeparableReport):
 
         analyses = experiment.compatible_analyses()
 
-        # ``sequences`` are already selected+transformed by SeparableReport.generate;
-        # commit without re-transforming (see Report._commit).
+        # Already selected and transformed: commit without transforming again.
         results = {a: r for a, r in zip(analyses, await self._commit(analyses, experiment, trackers, sequences))}
 
         # Plot in reverse order, with best trackers on top
@@ -271,9 +270,8 @@ class StackAnalysesTable(Report):
 class SequenceSpeedPlots(SeparableReport):
     """Produces a per-sequence per-frame FPS plot for every MultiRun experiment.
 
-    Mirrors :class:`SequenceOverlapPlots`: the report instantiates
-    :class:`vot.analysis.speed.SequenceSpeed` itself so the plots show up even when the underlying
-    analysis is not declared in the stack."""
+    Runs :class:`vot.analysis.speed.SequenceSpeed` itself, so the plots appear even if the
+    stack does not declare the analysis."""
 
     skip_initial = String(default="5", description="Number of leading frames excluded from the FPS curve (init/warmup).")
 
@@ -314,12 +312,10 @@ class SequenceSpeedPlots(SeparableReport):
 
 class SequenceFailureCurvePlots(SeparableReport):
     """Produces per-sequence cumulative robustness / failure / crash curves for every
-    supervised experiment.
+    supervised experiment: three plots per sequence, one line per tracker.
 
-    Mirrors :class:`SequenceSpeedPlots`: the report instantiates
-    :class:`vot.analysis.failures.SequenceFailureCurve` itself so the plots show up even
-    when the underlying analysis is not declared in the stack. Each sequence yields three
-    plots (robustness, failures, crashes), one line per tracker, with the frame index on x."""
+    Runs :class:`vot.analysis.failures.SequenceFailureCurve` itself, like
+    :class:`SequenceSpeedPlots`."""
 
     async def perexperiment(self, experiment: "Experiment", trackers: list["Tracker"], sequences: list["Sequence"]) -> list[ReportPlot]:
 

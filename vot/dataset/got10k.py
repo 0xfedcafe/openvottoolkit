@@ -99,16 +99,14 @@ def read_sequence(path: str) -> Sequence | None:
     if not (os.path.isfile(os.path.join(path, 'groundtruth.txt')) and os.path.isfile(os.path.join(path, 'meta_info.ini'))):
         return None
 
-    # Heterogeneous metadata values (ints, strings, raw config sections) — typed
-    # as ``dict[str, Any]`` so pyright doesn't pick a narrow value type from the
-    # first ``dict(...)`` literal and then reject later assignments.
+    # Mixed value types, hence ``dict[str, Any]``.
     metadata: dict[str, Any] = dict(fps=30, format="default")
 
     if os.path.isfile(os.path.join(path, 'meta_info.ini')):
         config = configparser.ConfigParser()
         config.read(os.path.join(path, 'meta_info.ini'))
         metadata.update(config["METAINFO"])
-        # ``anno_fps`` is stored as e.g. ``"30fps"`` — strip the trailing unit and parse.
+        # ``anno_fps`` is e.g. ``"30fps"``.
         metadata["fps"] = int(str(metadata["anno_fps"])[:-3])
 
     metadata["root"] = path

@@ -145,9 +145,7 @@ class ReferralSequenceAccuracy(SeparableAnalysis):
         all_overlaps: list[float] = []
 
         for trajectory in trajectories:
-            # ``ReferralExperiment.gather`` may yield ``None`` placeholders for
-            # prompts whose trajectories were never written (e.g. ``pad=True``);
-            # skip them so the rest of the loop works on a concrete ``Trajectory``.
+            # Skip ``None`` placeholders of prompts without stored trajectories.
             if trajectory is None:
                 continue
             pred_regions = trajectory.regions()

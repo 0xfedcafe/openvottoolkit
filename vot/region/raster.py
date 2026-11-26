@@ -239,9 +239,7 @@ def _region_bounds(a: npt.NDArray, t: int, o: tuple[int, int] | None = None) -> 
     if t == _TYPE_POLYGON:
         return _bounds_polygon(a)
     if t == _TYPE_MASK:
-        # When the caller picks the mask code path, the offset must be supplied;
-        # fall back to (0, 0) defensively to satisfy the non-Optional signature
-        # of ``_bounds_mask``.
+        # The mask code path needs an offset; default to (0, 0).
         return _bounds_mask(a, (0, 0) if o is None else o)
     return (0, 0, 0, 0)
 
@@ -359,8 +357,7 @@ def calculate_overlap(
     """Calculate the overlap between two regions. The function first rasterizes both
     regions to 2-D binary masks and calculates overlap between them.
 
-    Accepts any :class:`Region` subclass (or ``None``); non-shape inputs are treated
-    as empty regions, matching the runtime behaviour.
+    Non-shape inputs (special regions, ``None``) are treated as empty.
 
     :param reg1: first region
     :param reg2: second region

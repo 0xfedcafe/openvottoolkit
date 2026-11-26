@@ -26,15 +26,10 @@ from vot.utilities.data import Grid
 def extend_crashes(trajectory: Iterable[Region]) -> list[Region]:
     """Marks every frame that a crashed tracker left unanswered.
 
-    An experiment records the frame at which the tracker process failed with
-    ``SpecialCode.CRASH`` and has no output for the frames that follow, up to the next
-    initialization. In a one-pass experiment there is no next initialization, so the
-    tracker owed an answer for every remaining frame. This returns the regions with the
-    crash marker repeated over that span, which tells such frames apart from frames where
-    a running tracker reported an unknown state.
-
-    The span is found on the complete trajectory, so call this before any frames are
-    filtered out.
+    A crash leaves no output up to the next initialization, or to the end of the sequence
+    in a one-pass experiment. The crash marker is repeated over that span, which tells
+    these frames apart from ones where a running tracker reported an unknown state.
+    Call this on the complete trajectory, before any frames are filtered out.
 
     :param trajectory: Regions of a tracker trajectory, one per frame.
 
@@ -55,11 +50,9 @@ def extend_crashes(trajectory: Iterable[Region]) -> list[Region]:
 def scored_regions(experiment: Experiment, trajectory: Iterable[Region]) -> tuple[list[Region], bool]:
     """Prepares a trajectory for overlap scoring under the rules of its experiment.
 
-    A one-pass (unsupervised) experiment asks the tracker for an answer on every frame,
-    so the frames lost to a crash are part of its score and count as zero overlap. A
-    supervised experiment reinitializes the tracker after a crash; the crash is counted
-    by the robustness measures and its frame is left out of the accuracy, like the frame
-    of a failure.
+    In a one-pass (unsupervised) experiment the frames lost to a crash count as zero
+    overlap. A supervised experiment reinitializes after a crash, so its frame is left
+    out of the accuracy, like the frame of a failure.
 
     :param experiment: The experiment that produced the trajectory.
     :param trajectory: Regions of a tracker trajectory, one per frame.
@@ -96,10 +89,8 @@ def gather_overlaps(trajectory: list[Region], groundtruth: list[Region], burnin:
     :param ignore_masks: List of regions to ignore. Defaults to None.
     :type ignore_masks: list[Region], optional
     :param score_crashes: Count a frame marked with ``SpecialCode.CRASH`` as zero overlap
-        instead of leaving it out. Used for one-pass experiments, where a crashed tracker
-        has no output for the rest of the sequence (see :func:`extend_crashes`). The
-        frame is still left out when the groundtruth is unknown there or it falls into
-        the burn-in period. Defaults to False.
+        instead of leaving it out (one-pass experiments, see :func:`extend_crashes`).
+        Defaults to False.
     :type score_crashes: bool, optional
 
     :returns: Overlaps for the considered frames and the indices of those frames.

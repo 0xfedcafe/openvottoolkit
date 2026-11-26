@@ -1,15 +1,10 @@
 """Sequence preparation: creating and transforming VOT-format sequences on disk.
 
-Library functions for importing external footage as VOT sequences and for transforming
-existing sequences (slicing, subsampling, reversing, speed-up variants). These operate on
-sequence *directories* and are exposed as the ``vot sequences <subcommand>`` CLI.
-
-The frame transforms (:func:`take_slice`, :func:`subsample_sequence`, :func:`reverse_sequence`,
-:func:`delayed_init_variants`) build on the dataset object layer: a sequence is loaded with
-:func:`vot.dataset.load_sequence`, frame-remapped with :class:`vot.dataset.proxy.FrameMapSequence`
-and written back with :func:`vot.dataset.common.write_sequence`. This makes them honour the real
-per-channel frame pattern declared in each sequence's metadata and handle multi-channel,
-multi-object sequences, tags and values transparently.
+Imports external footage as sequences and transforms existing ones (slicing,
+subsampling, reversing, speed-up variants); exposed as ``vot sequences <subcommand>``.
+The transforms load a sequence, remap its frames with
+:class:`vot.dataset.proxy.FrameMapSequence` and write it back, so channels, objects,
+tags and values are all handled.
 """
 
 import logging
@@ -46,9 +41,7 @@ def _rewrite_sequence(source: Sequence, dest_dir: str | Path, frame_map: Iterabl
                       preserve_layout: bool = False) -> Path:
     """Writes a frame-remapped copy of a loaded sequence to a new directory.
 
-    The remapped sequence is produced with :class:`FrameMapSequence` and written with
-    :func:`write_sequence`, so all channels, objects, tags and values follow the remapping and
-    the real per-channel frame pattern is honoured.
+    All channels, objects, tags and values follow the remapping.
 
     :param source: The loaded source sequence.
     :param dest_dir: Destination directory for the rewritten sequence.
@@ -71,11 +64,8 @@ def extract_frames(video_path: str | Path, output_dir: str | Path, fps: float | 
                    start_frame: int = 1, quality: int = 2, channel: str = "color") -> int:
     """Extracts frames from a video file into a directory using ffmpeg.
 
-    Requires ``ffmpeg`` on PATH. Frames are written with the default frame mask starting from
-    ``start_frame``. When ``channel`` is set the frames are nested under a ``<channel>/``
-    subdirectory (e.g. ``color/%08d.jpg``), matching the layout produced by
-    :func:`vot.dataset.common.write_sequence`; pass an empty ``channel`` to write them flat in
-    ``output_dir``.
+    Requires ``ffmpeg`` on PATH. Frames are numbered from ``start_frame`` with the default
+    mask, under a ``<channel>/`` subdirectory unless ``channel`` is empty.
 
     :param video_path: Path to the input video.
     :param output_dir: Directory to write extracted frames to; created if missing.
@@ -112,10 +102,9 @@ def write_sequence_metadata(sequence_dir: str | Path, fps: int | float = 30,
                             channel: str = "color") -> bool:
     """Writes a VOT-format ``sequence`` metadata file in a sequence directory.
 
-    Missing ``width``/``height``/``length`` are inferred from on-disk frames or ``groundtruth.txt``
-    when present. Frames are expected under a ``<channel>/`` subdirectory (the layout written by
-    :func:`extract_frames` / :func:`vot.dataset.common.write_sequence`); pass an empty ``channel``
-    for a flat single-folder sequence.
+    Missing ``width``/``height``/``length`` are inferred from the frames or from
+    ``groundtruth.txt``. Frames are expected under ``<channel>/``; an empty ``channel``
+    means a flat sequence.
 
     :param sequence_dir: The sequence root directory.
     :param fps: Frame rate. Defaults to 30.
@@ -176,11 +165,9 @@ def import_video(video_path: str | Path, output_base: str | Path, name: str | No
                  fps: float | None = None, quality: int = 2, channel: str = "color") -> Path:
     """Imports a video file as a new VOT sequence directory.
 
-    A directory ``<output_base>/<name>`` is created (``name`` defaults to the video file name
-    without its extension), every video frame is extracted into it and a ``sequence`` metadata
-    file is written. The sequence name is also appended to ``<output_base>/list.txt`` so the
-    workspace picks it up. A ``groundtruth.txt`` is intentionally NOT created: the sequence
-    cannot be evaluated until per-frame annotations are added by hand.
+    Creates ``<output_base>/<name>``, extracts every frame, writes the ``sequence`` file and
+    appends the name to ``<output_base>/list.txt``. No ``groundtruth.txt`` is created:
+    annotations have to be added before the sequence can be evaluated.
 
     :param video_path: Path to the input video file.
     :param output_base: Directory in which the sequence folder is created; created if missing.
@@ -211,8 +198,7 @@ def import_video(video_path: str | Path, output_base: str | Path, name: str | No
     if count == 0:
         raise RuntimeError("No frames were extracted from {}".format(video_path))
 
-    # ``fps`` may be ``None`` (keep source rate, which ffmpeg does not report back here);
-    # fall back to 30 for the metadata file, matching ``write_sequence_metadata``'s default.
+    # ``fps`` may be None (source rate, unknown here); the metadata then says 30.
     write_sequence_metadata(sequence_dir, fps=fps if fps else 30, force=True, channel=channel)
 
     SequenceList(output_base).append(sequence_name)
@@ -299,9 +285,8 @@ class SequenceInfo:
 def _infer_sequence_length(seq_dir: Path, metadata: dict) -> int | None:
     """Infers a sequence's frame count from its on-disk contents.
 
-    Used by :func:`collect_sequence_info` for sequences whose metadata file omits the ``length``
-    field (common for externally imported datasets). The ``groundtruth.txt`` line count is used
-    when available; otherwise the image files of each declared channel directory are counted.
+    Uses the line count of ``groundtruth.txt`` if present, otherwise the image count of
+    the declared channels.
 
     :param seq_dir: The sequence root directory.
     :param metadata: Parsed sequence metadata, used to locate the channel image directories.
@@ -331,10 +316,8 @@ def _infer_sequence_length(seq_dir: Path, metadata: dict) -> int | None:
 def collect_sequence_info(sequences_dir: str | Path) -> list[SequenceInfo]:
     """Collects per-sequence summary information for every sequence in a directory.
 
-    The sequence names come from :func:`discover_sequences`; for each one the ``sequence``
-    metadata file is read to determine the available channels and frame count. When the metadata
-    does not declare a ``length``, the frame count is inferred from disk via
-    :func:`_infer_sequence_length` and reported separately as ``inferred_length``.
+    Channels and frame count come from the ``sequence`` file; a missing ``length`` is
+    inferred from disk and reported as ``inferred_length``.
 
     :param sequences_dir: Directory containing the sequences and (optionally) ``list.txt``.
 
@@ -395,10 +378,8 @@ def _yolo_line_to_xywh(yolo_line: str, image_width: int, image_height: int) -> t
 def yolo_to_vot(source_dir: str | Path, dest_dir: str | Path, fps: int = 30) -> int:
     """Converts a directory of YOLO-format frames and labels into a VOT sequence.
 
-    The source directory must contain ``.png`` images and matching ``.txt`` YOLO label files. The
-    destination receives the frames under a ``color/`` channel subdirectory, a ``groundtruth.txt``
-    and a ``sequence`` metadata file, matching the canonical layout produced by
-    :func:`write_sequence` / :func:`extract_frames` / :func:`import_video`.
+    The source must hold ``.png`` images with matching ``.txt`` YOLO labels. The result
+    has the frames under ``color/``, a ``groundtruth.txt`` and a ``sequence`` file.
 
     :param source_dir: Source directory with ``.png`` + ``.txt`` pairs.
     :param dest_dir: Destination directory for the VOT sequence; created if missing.
@@ -411,9 +392,7 @@ def yolo_to_vot(source_dir: str | Path, dest_dir: str | Path, fps: int = 30) -> 
 
     source_dir = Path(source_dir)
     dest_dir = Path(dest_dir)
-    # Frames are nested under a "color/" channel subdirectory so the on-disk layout matches the
-    # metadata written below (channels.color=color/%08d.jpg). Writing them flat in dest_dir would
-    # leave the loader looking for dest_dir/color/00000001.jpg and failing to find the frames.
+    # Frames go under color/ to match the metadata written below.
     channel = "color"
     frame_dir = dest_dir / channel
     frame_dir.mkdir(parents=True, exist_ok=True)
@@ -788,10 +767,8 @@ def create_baseline_slice(source_dir: str | Path, output_dir: str | Path,
                           concatenate_path: str | Path | None = None) -> Path:
     """Creates a 1x baseline slice (no subsampling), optionally concatenating another sequence after it.
 
-    Concatenation appends the frames and groundtruth of ``concatenate_path`` after the slice and
-    updates the ``length`` field in the metadata file. The new sequence name is also appended to
-    ``<output_dir>/../list.txt`` so a workspace whose ``sequences/`` directory holds the slice
-    picks it up automatically (same convention as :func:`import_video`).
+    With ``concatenate_path`` its frames and groundtruth are appended after the slice.
+    The new sequence is also added to ``<output_dir>/../list.txt``.
 
     :param source_dir: Source VOT sequence directory.
     :param output_dir: Destination directory; recreated if it already exists.
@@ -836,9 +813,7 @@ def _concatenate_sequence(target_dir: Path, appendee_dir: Path) -> None:
         if appendee_channel is None:
             logger.warning("Channel '%s' missing in %s; frames skipped", channel, appendee_dir)
             continue
-        # Append using the target channel's own directory and filename mask so a custom
-        # layout (e.g. flat frames, or "%03d.jpeg") is preserved rather than overwritten
-        # with the canonical "<channel>/%08d.jpg".
+        # Use the directory and mask of the target channel, so a custom layout is kept.
         target_channel = target.channel(channel)
         layout = target_channel.disk_layout if target_channel is not None else None
         if layout is None:
@@ -854,9 +829,8 @@ def _concatenate_sequence(target_dir: Path, appendee_dir: Path) -> None:
     appendee_gt = appendee_dir / GROUNDTRUTH_FILE
     target_gt = target_dir / GROUNDTRUTH_FILE
     appended_count = len(appendee)
-    # Keep groundtruth aligned with the now-longer frame count: one region per appended
-    # frame, padded with the UNKNOWN special code (not a zero rectangle, which would be
-    # scored as a real region) when the appendee carries no groundtruth of its own.
+    # One region per appended frame; UNKNOWN (not a zero rectangle, which would be
+    # scored) if the appended sequence has no groundtruth.
     if target_gt.exists():
         if appendee_gt.exists():
             gt_lines = [line for line in appendee_gt.read_text().splitlines() if line.strip()]

@@ -60,13 +60,10 @@ def _worker_main(command: str, task_queue: Any, result_queue: Any,
                  arguments: dict[str, Any] | None, initialize_method: str, update_method: str,
                  paths: list[str] | None = None, envvars: dict[str, str] | None = None) -> None:
     try:
-        # Self-cleanup: if the parent dies (Ctrl+C, killed terminal, SIGKILL), exit
-        # instead of running the tracker indefinitely on an orphaned pipe.
+        # Exit if the parent dies, instead of running on an orphaned pipe.
         from vot.utilities import arm_parent_watchdog
         arm_parent_watchdog()
-        # The worker runs in a spawned process, which does not inherit ``sys.path``
-        # edits or environment changes from the parent. Apply the tracker source
-        # paths and configured environment variables before importing the tracker.
+        # A spawned process does not inherit ``sys.path`` or environment edits: apply them first.
         for path in paths or []:
             if path and path not in sys.path:
                 sys.path.insert(0, path)
@@ -167,13 +164,10 @@ class PythonRuntime(OnlineTrackerRuntime):
         self._initialize_method = kwargs.get("initialize_method", "init")
         self._update_method = kwargs.get("update_method", "update")
         self._convert = kwargs.get("convert", None)
-        # ``paths`` from the tracker config (registry key ``paths``). The worker is a
-        # spawned process and does not inherit the parent's ``sys.path``, so these
-        # tracker source directories must be forwarded to it explicitly.
+        # Tracker source directories; forwarded to the worker, which has its own ``sys.path``.
         self._paths = kwargs.get("paths", linkpaths)
 
-        # Surface configuration keys this runtime does not understand instead of
-        # silently dropping them (a misspelled option would otherwise just vanish).
+        # Report unknown configuration keys instead of silently dropping them.
         _recognized = {"initialize_method", "update_method", "convert", "paths", "multiobject"}
         unknown = sorted(set(kwargs) - _recognized)
         if unknown:
@@ -182,9 +176,7 @@ class PythonRuntime(OnlineTrackerRuntime):
                 tracker.identifier, ", ".join(unknown)
             )
 
-        # ``multiprocessing.Queue``/``multiprocessing.Process`` annotations in
-        # the stdlib stubs are version-dependent; the simplest portable choice is
-        # ``Any | None`` here — the runtime types are still ``mp.Queue`` etc.
+        # ``Any``: the stdlib stubs for Queue/Process differ between versions.
         self._task_queue: Any | None = None
         self._result_queue: Any | None = None
         self._process: Any | None = None
@@ -296,10 +288,8 @@ class PythonRuntime(OnlineTrackerRuntime):
 
     @staticmethod
     def _mirror_output_shape(input_is_list: bool, status: FrameObjects) -> FrameObjects:
-        """Match the result shape to the input: a query-based caller passes a list and
-        indexes the result per query, while a legacy per-frame caller passes a single
-        ObjectStatus and expects one back. ``_send_task`` returns a bare ObjectStatus for
-        single-object trackers, so wrap/unwrap to mirror the input."""
+        """Match the result shape to the input: a list for a query-based caller, a single
+        ObjectStatus for a per-frame caller."""
         if input_is_list and not isinstance(status, list):
             return [status]
         if not input_is_list and isinstance(status, list):
@@ -308,9 +298,7 @@ class PythonRuntime(OnlineTrackerRuntime):
 
     def initialize(self, frame: Frame, new: FrameObjects | None = None, properties: dict | None = None) -> tuple[FrameObjects, float]:
         self._ensure_started()
-        # ``new`` is either a single ObjectStatus (legacy per-frame caller) or a
-        # list[ObjectStatus] (query-based caller). Return shape mirrors input shape so
-        # both call styles work without a dedicated wrapper.
+        # The return shape mirrors the shape of ``new``.
         input_is_list = isinstance(new, list)
         if not self.multiobject:
             if new is None:

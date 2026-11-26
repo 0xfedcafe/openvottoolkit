@@ -404,10 +404,8 @@ def do_pack(config: argparse.Namespace) -> None:
 def print_sequence_list(sequences_dir: str, infos: list) -> None:
     """Pretty-prints a sequence listing with channels, frame count and groundtruth status.
 
-    Frame counts not declared in the sequence metadata are shown inferred from disk, prefixed
-    with ``~`` and explained by a footnote.
-
-    Output is colourised only when writing to a terminal so piped output stays plain text.
+    Frame counts inferred from disk are prefixed with ``~``. Colours are used only on a
+    terminal.
 
     :param sequences_dir: Directory the sequences were listed from (shown in the header).
     :param infos: List of :class:`vot.dataset.preparation.SequenceInfo` entries.
@@ -523,8 +521,7 @@ def do_sequences(config: argparse.Namespace) -> None:
                                         output_base=config.output_base)
 
     elif action == "slice":
-        # ``take_slice`` is a building block reused by speedup/size-slices/baseline with temp
-        # dirs, so it does not auto-register; register the user-facing destination here.
+        # ``take_slice`` does not register its output; do it for the user-facing destination.
         output_path = seq_utils.take_slice(config.source, config.begin_frame, config.end_frame, config.output_dir)
         SequenceList(output_path.parent).append(output_path.name)
 

@@ -1,16 +1,10 @@
 """Helpers for trackers integrated through the native ``python`` runtime protocol.
 
-A ``python``-protocol tracker (see :mod:`vot.tracker.python`) runs in an isolated
-worker process and exchanges data with the toolkit over a queue, so it only ever
-sees plain serializable values: regions arrive *encoded* (tuples / dicts) and
-frames arrive as image file paths. These helpers convert between that wire form
-and the toolkit's :class:`~vot.region.Region` objects, normalise the per-frame
-object argument and load frame images -- so every tracker wrapper does not have
-to re-implement the same protocol glue.
-
-:func:`encode_region`, :func:`decode_region` and :func:`convert_region` also back
-:class:`vot.tracker.python.PythonRuntime` itself, so a tracker and the runtime
-are guaranteed to agree on the encoding.
+Such a tracker (see :mod:`vot.tracker.python`) runs in a worker process and only sees
+plain serializable values: encoded regions (tuples / dicts) and image file paths.
+These helpers convert between that form and :class:`~vot.region.Region` objects,
+normalise the per-frame object argument and load frame images. The runtime uses the
+same functions, so both sides agree on the encoding.
 """
 
 from __future__ import annotations
@@ -38,8 +32,7 @@ EncodedRegion = dict | tuple | list
 def encode_region(region: Region) -> EncodedRegion:
     """Encode a :class:`~vot.region.Region` into its plain serializable wire form."""
     if isinstance(region, Mask):
-        # Masks carry both a bitmap and an offset; serialize both so the region
-        # survives the trip to the worker process intact.
+        # A mask needs both its bitmap and its offset.
         return {"mask": region.mask.tolist(), "offset": list(region.offset)}
     if isinstance(region, Rectangle):
         return (region.x, region.y, region.width, region.height)
@@ -135,16 +128,11 @@ def encode_rectangle(box: tuple) -> tuple:
 
 
 def normalize_new(new: Any) -> list:
-    """Normalise the runtime's per-frame ``new`` argument into a list of pairs.
-
-    Across the call styles (single-/multi-object, init/update) ``new`` arrives as
-    ``None``, a single ``(encoded_region, properties)`` pair, or a list of such
-    pairs. This collapses all of them to a list of ``(encoded_region, properties)``.
-    """
+    """Normalise the per-frame ``new`` argument (``None``, one ``(encoded_region,
+    properties)`` pair or a list of pairs) into a list of pairs."""
     if new is None:
         return []
-    # A single (encoded_region, properties) pair: ``properties`` is a dict, which
-    # distinguishes it from a list of pairs.
+    # A single pair: its second element is a dict.
     if isinstance(new, tuple) and len(new) == 2 and isinstance(new[1], dict):
         return [new]
     if isinstance(new, list):

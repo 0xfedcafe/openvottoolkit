@@ -130,10 +130,6 @@ def convert_region(region: Region) -> TraxRegion:
 def convert_traxregion(region: TraxRegion) -> Region:
     """Converts a Trax region to a toolkit region.
 
-    Uses ``isinstance`` (rather than ``region.type ==``) so pyright can narrow to
-    the concrete subclass (``TraxRectangle`` / ``TraxPolygon`` / ``TraxMask``) and
-    type-check the attribute access that follows.
-
     :param region: The Trax region to be converted.
 
     :returns: A toolkit region."""
@@ -267,9 +263,7 @@ class TrackerProcess(object):
             if socket:
                 self._client = Client(stream=self._socket.fileno(), timeout=30, log=log)
             else:
-                # ``spawn_process`` sets ``stdin``/``stdout`` to ``subprocess.PIPE``, so
-                # they are guaranteed non-None at runtime; narrow for the type checker,
-                # which sees them as ``IO[bytes] | None`` in the stubs.
+                # stdin/stdout are pipes here (see ``spawn_process``); narrow for the type checker.
                 assert self._process.stdin is not None and self._process.stdout is not None
                 self._client = Client(
                     stream=(self._process.stdin.fileno(), self._process.stdout.fileno()), log=log
@@ -358,9 +352,7 @@ class TrackerProcess(object):
         if not self.alive:
             raise TraxException("Tracker not alive")
 
-        # ``alive`` returning ``True`` guarantees both ``_process`` and ``_client``
-        # are set (the constructor either assigns both or raises). Narrow here so
-        # the type checker doesn't flag every attribute access below.
+        # ``alive`` implies that ``_process`` and ``_client`` are set.
         assert self._client is not None
 
         tlist = convert_frame(frame, self._client.channels)
@@ -539,9 +531,7 @@ class TraxTrackerRuntime(OnlineTrackerRuntime):
             linkpaths = []
         if isinstance(linkpaths, str):
             linkpaths = linkpaths.split(os.pathsep)
-        # ``paths`` is the registry key for the same notion as ``linkpaths``. The
-        # trax* adapter protocols consume it themselves, but the plain ``trax``
-        # protocol constructs this runtime directly, so accept and merge it here.
+        # ``paths`` is the registry key for ``linkpaths``; the plain ``trax`` protocol gets it here.
         if paths:
             if isinstance(paths, str):
                 paths = paths.split(os.pathsep)
@@ -646,12 +636,9 @@ class TraxTrackerRuntime(OnlineTrackerRuntime):
         """Initializes the tracker. This method is used to initialize the tracker. It
         starts the tracker process if it is not running yet.
 
-        ``new`` accepts either a single ``ObjectStatus`` (legacy per-frame caller, e.g.
-        ``SupervisedExperiment``) or a ``list[ObjectStatus]`` (query-based caller via
-        ``OnlineTrackerRuntime.run``). The return shape mirrors the input shape so
-        legacy callers get back a single ``ObjectStatus`` and query-based callers get
-        the list — restoring the asymmetric behaviour previously provided by the
-        ``SingleObjectTrackerRuntime`` wrapper.
+        ``new`` is a single ``ObjectStatus`` (per-frame callers such as
+        ``SupervisedExperiment``) or a ``list[ObjectStatus]`` (``OnlineTrackerRuntime.run``);
+        the result has the same shape.
 
         :param frame: The initial frame.
         :param new: The initial objects — either a single ``ObjectStatus`` or a list thereof.
@@ -691,10 +678,8 @@ class TraxTrackerRuntime(OnlineTrackerRuntime):
         """Updates the tracker. This method is used to update the tracker state with a
         new frame.
 
-        ``new`` accepts either a single ``ObjectStatus`` (legacy callers) or a
-        ``list[ObjectStatus]`` (query-based callers). The return shape mirrors the
-        input shape: legacy callers get a single ``ObjectStatus``, query-based
-        callers get the list.
+        ``new`` is a single ``ObjectStatus`` or a ``list[ObjectStatus]``; the result has the
+        same shape.
 
         :param frame: The current frame.
         :param new: The current objects — either a single ``ObjectStatus``, a list, or ``None``.
@@ -726,8 +711,7 @@ class TraxTrackerRuntime(OnlineTrackerRuntime):
 
         This method is used to stop the tracker. It stops the tracker process.
         """
-        # ``__del__`` may run on a half-constructed object when ``__init__`` raised
-        # before ``self._process`` was assigned, so guard with ``getattr``.
+        # ``__del__`` may run on a half-constructed object.
         process = getattr(self, "_process", None)
         if process is not None:
             process.terminate()
