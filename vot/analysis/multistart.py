@@ -177,11 +177,9 @@ class AverageAccuracyRobustness(SequenceAggregator):
         """
         return isinstance(experiment, MultiStartExperiment)
 
-    def aggregate(self, tracker: Tracker, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
+    def aggregate(self, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
         """Aggregate the results of the analysis.
 
-        :param tracker: Tracker.
-        :type tracker: Tracker
         :param sequences: List of sequences.
         :type sequences: list[Sequence]
         :param results: Grid of results.
@@ -427,12 +425,10 @@ class EAOCurve(SequenceAggregator):
         """Return the dependencies of the analysis."""
         return (self.curves,)
 
-    def aggregate(self, tracker: Tracker, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
+    def aggregate(self, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
         """Aggregate the results of the analysis for multiple sequences. The sequences
         must contain at least one anchor.
 
-        :param tracker: Tracker.
-        :type tracker: Tracker
         :param sequences: List of sequences.
         :type sequences: list[Sequence]
         :param results: Grid of results.

@@ -234,11 +234,9 @@ class AverageSpeed(SequenceAggregator):
         """Mirrors :meth:`SequenceSpeed.compatible`."""
         return isinstance(experiment, _SPEED_EXPERIMENTS)
 
-    def aggregate(self, tracker: Tracker, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
+    def aggregate(self, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
         """Aggregates per-sequence speed measurements into a single tracker-level pair.
 
-        :param tracker: Tracker whose results are being aggregated.
-        :type tracker: Tracker
         :param sequences: List of sequences in the aggregation.
         :type sequences: list[Sequence]
         :param results: A grid row holding one :class:`SequenceSpeed` tuple per sequence.

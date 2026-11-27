@@ -96,12 +96,10 @@ class CumulativeFailureCount(SequenceAggregator):
         """Describe the analysis."""
         return Measure("Failures", "F", 0, None, Sorting.ASCENDING),
 
-    def aggregate(self, tracker: Tracker, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
+    def aggregate(self, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
         """Aggregate the analysis for a list of sequences. The aggregation is done by
         summing the number of failures for each sequence.
 
-        :param tracker: The tracker the results belong to.
-        :type tracker: Tracker
         :param sequences: The list of sequences to aggregate.
         :type sequences: list[Sequence]
         :param results: The results of the analysis for each sequence.
@@ -180,7 +178,7 @@ class CumulativeCrashCount(SequenceAggregator):
         """Describe the analysis."""
         return Measure("Crashes", "C", 0, None, Sorting.ASCENDING),
 
-    def aggregate(self, tracker: Tracker, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
+    def aggregate(self, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
         """Sum the per-sequence crash counts.
 
         :returns: ``(total_crashes,)``."""

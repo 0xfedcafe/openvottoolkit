@@ -189,7 +189,7 @@ class ReferralAverageAccuracy(SequenceAggregator):
     def describe(self) -> tuple[Result | None, ...]:
         return Measure(self.title, "", 0, 1, Sorting.DESCENDING),
 
-    def aggregate(self, tracker: Tracker, sequences: list[Sequence],
+    def aggregate(self, sequences: list[Sequence],
                   results: Grid) -> tuple[Any, ...]:
         accuracy = 0.0
         weight = 0.0

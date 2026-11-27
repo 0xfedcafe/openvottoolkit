@@ -171,11 +171,9 @@ class AveragePointAccuracy(SequenceAggregator):
         """Only compatible with unsupervised experiments."""
         return isinstance(experiment, UnsupervisedExperiment)
 
-    def aggregate(self, tracker: Tracker, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
+    def aggregate(self, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
         """Aggregate per-sequence results into dataset-level scores.
 
-        :param tracker: The tracker.
-        :type tracker: Tracker
         :param sequences: All sequences.
         :type sequences: list[Sequence]
         :param results: Per-sequence results from PointAccuracy.

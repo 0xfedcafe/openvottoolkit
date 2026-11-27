@@ -173,11 +173,9 @@ class _Thresholds(SequenceAggregator):
         """Dependencies of the analysis."""
         return (_ConfidenceScores(),)
 
-    def aggregate(self, tracker: Tracker, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
+    def aggregate(self, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
         """Computes the thresholds for a tracker for given sequences.
 
-        :param tracker: Tracker to compute the thresholds for.
-        :type tracker: Tracker
         :param sequences: Sequences to compute the thresholds for.
         :type sequences: list[Sequence]
         :param results: Results of the dependencies.
@@ -277,11 +275,9 @@ class PrecisionRecallCurve(SequenceAggregator):
         """Dependencies of the analysis."""
         return (self.curves,)
 
-    def aggregate(self, tracker: Tracker, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
+    def aggregate(self, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
         """Computes the average precision/recall curve for a tracker.
 
-        :param tracker: Tracker to compute the average precision/recall curve for.
-        :type tracker: Tracker
         :param sequences: Sequences to compute the average precision/recall curve for.
         :type sequences: list[Sequence]
         :param results: Results of the dependencies.
@@ -726,12 +722,10 @@ class AverageQualityAuxiliary(SequenceAggregator):
         """
         return isinstance(experiment, MultiRunExperiment)
 
-    def aggregate(self, tracker: Tracker, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
+    def aggregate(self, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
         """Aggregates the non-reported error, drift-rate error and absence-detection
         quality.
 
-        :param tracker: Tracker.
-        :type tracker: Tracker
         :param sequences: Sequences.
         :type sequences: list[Sequence]
         :param results: Results.

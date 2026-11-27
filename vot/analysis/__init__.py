@@ -490,19 +490,6 @@ class SeparableAnalysis(Analysis, Generic[_T_Tracker, _T_Sequence]):
         :returns: Tuple of results of the analysis."""
         raise NotImplementedError()
 
-    def __init__(self, **kwargs: Any) -> None:
-        """Initializes the analysis.
-
-        :raises ValueError: If a dependency has results along an axis that the analysis
-            is not separated along: a part could not be given its share of them.
-        """
-        super().__init__(**kwargs)
-
-        for dependency in self.dependencies():
-            if dependency.axes not in self.axes:
-                raise ValueError("{} is separated along {} and cannot depend on {}, whose results are along {}".format(
-                    type(self).__name__, self.axes.name, type(dependency).__name__, dependency.axes.name))
-
     @property
     def independent(self) -> Axes:
         """A part sees only its own trackers and sequences, and of its dependencies only
@@ -557,43 +544,52 @@ class SeparableAnalysis(Analysis, Generic[_T_Tracker, _T_Sequence]):
 
     @staticmethod
     def select(meta: Analysis, data: Grid, tracker: int | None, sequence: int | None) -> Grid:
-        """Select appropriate subpart of dependency results for the part, used
-        internally by sequential and parallel processor. This method handles propagation
-        across "singleton" dimension.
-
-        The idea is that a certain part of the analysis will only require the part of the result corresponding
-        to the tracker and/or sequence that it is processing.
+        """Selects the share of a dependency's results that a part needs. Along every
+        axis of the dependency this is the tracker or the sequence of the part, if it
+        has a single one, and all of them otherwise.
 
         :param meta: Description of the dependency analysis
         :type meta: Analysis
         :param data: Returned data of the dependency
         :type data: Grid
-        :param tracker: Index of the tracker required by the part or None
+        :param tracker: Index of the tracker of the part, or None if it covers all
         :type tracker: int | None
-        :param sequence: Index of the sequence required by the part or None
+        :param sequence: Index of the sequence of the part, or None if it covers all
         :type sequence: int | None
 
         :returns: Subsection of the result, still in Grid format.
         :rtype: Grid"""
-        if meta.axes == Axes.BOTH:
-            assert tracker is not None and sequence is not None
-            return data.cell(tracker, sequence)
-        if meta.axes == Axes.TRACKERS:
-            assert tracker is not None
-            return data.row(tracker)
-        if meta.axes == Axes.SEQUENCES:
-            assert sequence is not None
-            return data.column(sequence)
+        row = tracker if Axes.TRACKERS in meta.axes else None
+        column = sequence if Axes.SEQUENCES in meta.axes else None
+
+        if row is not None and column is not None:
+            return data.cell(row, column)
+        if row is not None:
+            return data.row(row)
+        if column is not None:
+            return data.column(column)
         return data
 
-    def _subcompute_part(self, experiment: Experiment, part: SeparablePart, dependencies: list[Grid]) -> tuple[Any, ...]:
-        """Computes a part: a separated axis hands over its single item, the other one
-        the whole list."""
+    def select_all(self, part: SeparablePart, dependencies: list[Grid]) -> list[Grid]:
+        """The share of every dependency that a part needs, see :meth:`select`."""
+        return [SeparableAnalysis.select(meta, data, part.tid, part.sid)
+                for meta, data in zip(self.dependencies(), dependencies)]
+
+    def compute_part(self, experiment: Experiment, part: SeparablePart, dependencies: list[Grid]) -> Grid:
+        """Computes a part from its share of the dependencies. A separated axis hands
+        over its single item, the other one the whole list.
+
+        :param experiment: Experiment from which to take results
+        :param part: The part to compute, one of :meth:`separate`.
+        :param dependencies: Results of the dependencies, as selected by :meth:`select_all`.
+
+        :returns: The result of the part in a single cell."""
         tracker = part.trackers[0] if part.tid is not None else part.trackers
         sequence = part.sequences[0] if part.sid is not None else part.sequences
 
         # The casts only tell the type checker which shape ``axes`` selects.
-        return self.subcompute(experiment, cast(_T_Tracker, tracker), cast(_T_Sequence, sequence), dependencies)
+        result = self.subcompute(experiment, cast(_T_Tracker, tracker), cast(_T_Sequence, sequence), dependencies)
+        return Grid.scalar(result)
 
     def compute(self, experiment: Experiment, trackers: list[Tracker], sequences: list[Sequence], dependencies: list[Grid]) -> Grid:
         """The blocking non-parallel version of computation that can be called directly.
@@ -611,12 +607,8 @@ class SeparableAnalysis(Analysis, Generic[_T_Tracker, _T_Sequence]):
 
         :returns: Results in a data grid object
         :rtype: Grid"""
-        results = []
-
-        for part in self.separate(trackers, sequences):
-            selected = [SeparableAnalysis.select(meta, data, part.tid, part.sid)
-                        for meta, data in zip(self.dependencies(), dependencies)]
-            results.append(Grid.scalar(self._subcompute_part(experiment, part, selected)))
+        results = [self.compute_part(experiment, part, self.select_all(part, dependencies))
+                   for part in self.separate(trackers, sequences)]
 
         return self.join(trackers, sequences, results)
 
@@ -627,71 +619,6 @@ class SeparableAnalysis(Analysis, Generic[_T_Tracker, _T_Sequence]):
         This is used to determine how the analysis is split into parts.
         """
         return Axes.BOTH
-
-class SequenceAggregator(Analysis): # pylint: disable=W0223
-    """Base class for sequence aggregators.
-
-    Sequence aggregators take the results of a tracker and aggregate them over
-    sequences.
-    """
-
-    def __init__(self, **kwargs: Any) -> None:
-        """Base constructor."""
-        super().__init__(**kwargs)
-        # We only support one dependency in aggregator ...
-        assert len(self.dependencies()) == 1
-        # ... it should produce a grid of results that can be averaged over sequences
-        assert self.dependencies()[0].axes == Axes.BOTH
-
-    @abstractmethod
-    def aggregate(self, tracker: Tracker, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
-        """Aggregate the results of the analysis over sequences for a single tracker.
-
-        :param tracker: Tracker to aggregate the results for.
-        :type tracker: Tracker
-        :param sequences: List of sequences to aggregate the results for.
-        :type sequences: list[Sequence]
-        :param results: Results of the analysis for the tracker and sequences.
-        :type results: Grid
-        """
-        raise NotImplementedError()
-
-    @staticmethod
-    def _sum_column(results: Grid, column: int) -> float:
-        """Sum the ``column``-th element of every per-sequence result tuple."""
-        return sum(a[column] for a in results)
-
-    def compute(self, experiment: Experiment, trackers: list[Tracker], sequences: list[Sequence], dependencies: list[Grid]) -> Grid:
-        """Compute the analysis for a list of trackers and sequences.
-
-        :param experiment: Experiment to compute the analysis for.
-        :type experiment: Experiment
-        :param trackers: List of trackers to compute the analysis for.
-        :type trackers: list[Tracker]
-        :param sequences: List of sequences to compute the analysis for.
-        :type sequences: list[Sequence]
-        :param dependencies: List of dependencies, should be one grid with results of the dependency analysis.
-        :type dependencies: list[Grid]
-
-        :returns: Grid with the results of the analysis.
-        :rtype: Grid"""
-        results = dependencies[0]
-        transformed_results = Grid(len(trackers), 1)
-
-        for i, tracker in enumerate(trackers):
-            transformed_results[i, 0] = self.aggregate(tracker, sequences, results.row(i))
-
-        return transformed_results
-
-    @property
-    def axes(self) -> Axes:
-        """The analysis is separable in trackers."""
-        return Axes.TRACKERS
-
-    @property
-    def independent(self) -> Axes:
-        """Every tracker is aggregated on its own, over all sequences."""
-        return Axes.TRACKERS & self.dependencies()[0].independent
 
 class TrackerSeparableAnalysis(SeparableAnalysis[Tracker, list[Sequence]]):
     """Per-tracker analysis: each part receives one tracker and the full
@@ -720,6 +647,45 @@ class SequenceSeparableAnalysis(SeparableAnalysis[list[Tracker], Sequence]):
     def axes(self) -> Axes:
         """The analysis is separable in sequences."""
         return Axes.SEQUENCES
+
+class SequenceAggregator(TrackerSeparableAnalysis):
+    """Base class for sequence aggregators.
+
+    Sequence aggregators take the results of an analysis for a tracker and aggregate
+    them over sequences.
+    """
+
+    def __init__(self, **kwargs: Any) -> None:
+        """Base constructor.
+
+        :raises ValueError: Unless there is exactly one dependency, with a result per
+            tracker and sequence."""
+        super().__init__(**kwargs)
+
+        dependencies = self.dependencies()
+        if len(dependencies) != 1 or dependencies[0].axes != Axes.BOTH:
+            raise ValueError("{} aggregates one analysis with a result per tracker and sequence".format(
+                type(self).__name__))
+
+    @abstractmethod
+    def aggregate(self, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
+        """Aggregate the results of the analysis over sequences for a single tracker.
+
+        :param sequences: List of sequences to aggregate the results for.
+        :type sequences: list[Sequence]
+        :param results: Results of the analysis for the tracker, one per sequence.
+        :type results: Grid
+        """
+        raise NotImplementedError()
+
+    @staticmethod
+    def _sum_column(results: Grid, column: int) -> float:
+        """Sum the ``column``-th element of every per-sequence result tuple."""
+        return sum(a[column] for a in results)
+
+    def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: list[Sequence], dependencies: list[Grid]) -> tuple[Any, ...]:
+        """Aggregates the results of a tracker, its row of the dependency."""
+        return self.aggregate(sequence, dependencies[0])
 
 analysis_registry = Registry("analysis")
 

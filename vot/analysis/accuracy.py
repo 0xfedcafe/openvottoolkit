@@ -319,11 +319,9 @@ class AverageAccuracy(SequenceAggregator):
         """Describe the analysis."""
         return Measure(self.title, "", 0, 1, Sorting.DESCENDING),
 
-    def aggregate(self, tracker: Tracker, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
+    def aggregate(self, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
         """Aggregate the results of the analysis.
 
-        :param tracker: Tracker (unused — accuracy is averaged across sequences only).
-        :type tracker: Tracker
         :param sequences: List of sequences.
         :type sequences: list[Sequence]
         :param results: Grid of results.
@@ -487,11 +485,9 @@ class AverageSuccessPlot(SequenceAggregator):
         """Describe the analysis."""
         return Curve("Plot", 2, "S", minimal=(0, 0), maximal=(1, 1), labels=("Threshold", "Success"), trait="success"),
 
-    def aggregate(self, tracker: Tracker, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
+    def aggregate(self, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
         """Aggregate the results of the analysis.
 
-        :param tracker: Tracker (unused — success plot averages across sequences only).
-        :type tracker: Tracker
         :param sequences: List of sequences.
         :type sequences: list[Sequence]
         :param results: Grid of results.

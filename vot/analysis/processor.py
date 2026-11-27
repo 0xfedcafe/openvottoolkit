@@ -25,7 +25,7 @@ from vot import ToolkitException
 from vot.dataset import Sequence
 from vot.tracker import Tracker
 from vot.experiment import Experiment
-from vot.analysis import Axes, SeparableAnalysis, Analysis, require_results
+from vot.analysis import Axes, SeparableAnalysis, SeparablePart, Analysis, require_results
 from vot.utilities import arg_hash, class_fullname, Progress
 from vot.utilities.data import Grid
 
@@ -472,36 +472,28 @@ class AnalysisTask(object):
 class AnalysisPartTask(object):
     """A task that computes a part of a separable analysis."""
 
-    def __init__(
-        self,
-        analysis: SeparableAnalysis,
-        experiment: Experiment,
-        trackers: TrackersArg,
-        sequences: SequencesArg,
-    ) -> None:
+    def __init__(self, analysis: SeparableAnalysis[Any, Any], experiment: Experiment, part: SeparablePart) -> None:
         """Initializes a new instance of the AnalysisPartTask class.
 
         :param analysis: The analysis to compute.
         :param experiment: The experiment to compute the analysis for.
-        :param trackers: A single tracker or a list of trackers.
-        :param sequences: A single sequence or a list of sequences.
+        :param part: The part of the analysis to compute.
         """
         self._analysis = analysis
-        self._trackers: list[Tracker] = _as_list_trackers(trackers)
         self._experiment = experiment
-        self._sequences: list[Sequence] = _as_list_sequences(sequences)
-        self._key: HashKey = hashkey(analysis, experiment, unwrap(self._trackers), unwrap(self._sequences))
+        self._part = part
+        self._key: HashKey = hashkey(analysis, experiment, unwrap(part.trackers), unwrap(part.sequences))
 
     def __call__(self, dependencies: list[Grid] | None = None) -> Grid:
-        """Computes the analysis.
+        """Computes the part.
 
-        :param dependencies: The dependencies to use. Defaults to None.
+        :param dependencies: The share of the dependencies that the part needs. Defaults to None.
 
-        :returns: The computed analysis."""
+        :returns: The result of the part."""
         try:
             if dependencies is None:
                 dependencies = []
-            return self._analysis.compute(self._experiment, self._trackers, self._sequences, dependencies)
+            return self._analysis.compute_part(self._experiment, self._part, dependencies)
         except BaseException as e:
             raise AnalysisError(cause=e, task=self._key)
 
@@ -659,16 +651,12 @@ class AnalysisProcessor(object):
 
                 def select_dependencies(
                     analysis: SeparableAnalysis,
-                    tracker: int | None,
-                    sequence: int | None,
+                    part: SeparablePart,
                     *dependencies: Grid,
                 ) -> list[list[Grid]]:
                     """Selects the dependencies for a part of a separable analysis
                     (wrapped in a list: one task argument)."""
-                    return [[
-                        analysis.select(meta, data, tracker, sequence)
-                        for meta, data in zip(analysis.dependencies(), dependencies)
-                    ]]
+                    return [analysis.select_all(part, list(dependencies))]
 
                 promise = AnalysisFuture(key)
                 promise.add_done_callback(self._promise_cancelled)
@@ -691,9 +679,9 @@ class AnalysisProcessor(object):
                     partpromises.append(partpromise)
 
                     submitted = self._executor.submit(
-                        AnalysisPartTask(analysis, experiment, part.trackers, part.sequences),
+                        AnalysisPartTask(analysis, experiment, part),
                         *dependencies,
-                        mapping=partial(select_dependencies, analysis, part.tid, part.sid),
+                        mapping=partial(select_dependencies, analysis, part),
                     )
                     part_executor_promise = self._adopt_cached(submitted, analysis.cached)
                     self._promises[partkey] = [partpromise]

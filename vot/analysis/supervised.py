@@ -226,7 +226,7 @@ class AverageAccuracyRobustness(SequenceAggregator):
         """
         return isinstance(experiment, SupervisedExperiment)
 
-    def aggregate(self, tracker: Tracker, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
+    def aggregate(self, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
         """Aggregates the per-sequence measures as defined in the class docstring.
 
         :returns: ``(accuracy, robustness, failures, crashes, ar, length)``.
