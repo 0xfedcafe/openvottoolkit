@@ -211,8 +211,6 @@ class AverageSpeed(SequenceAggregator):
     dataset and the frame rate is its reciprocal, so the two always agree.
     """
 
-    experiment_type = _SPEED_EXPERIMENTS
-
     analysis = SequenceSpeed()
 
     @property

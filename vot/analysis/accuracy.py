@@ -3,14 +3,14 @@
 Computes average overlap between predicted and groundtruth regions.
 """
 
-from typing import Iterable, Sequence as TSequence, Any
+from typing import Iterable, Any
 
 import numpy as np
 import numpy.typing as npt
 
 from attributee import Boolean, Integer, Include, Float, String
 
-from vot.analysis import (Analysis, Measure, Result,
+from vot.analysis import (Measure, Result,
                           MissingResultsException,
                           SequenceAggregator, Sorting,
                           is_special, SeparableAnalysis,
@@ -292,8 +292,6 @@ class AverageAccuracy(SequenceAggregator):
     Computes average overlap between predicted and groundtruth regions.
     """
 
-    experiment_type = MultiRunExperiment
-
     analysis = Include(SequenceAccuracy, description="Sequence accuracy analysis.")
     weighted = Boolean(default=True, description="Weight accuracy by the number of frames.")
 
@@ -301,10 +299,6 @@ class AverageAccuracy(SequenceAggregator):
     def _title_default(self) -> str:
         """Default title of the analysis."""
         return "Accuracy"
-
-    def dependencies(self) -> TSequence[Analysis]:
-        """List of dependencies."""
-        return (self.analysis,)
 
     def describe(self) -> tuple[Result | None, ...]:
         """Describe the analysis."""
@@ -448,23 +442,13 @@ class AverageSuccessPlot(SequenceAggregator):
     Computes the average success plot of the tracker.
     """
 
-    experiment_type = MultiRunExperiment
-
     resolution = Integer(default=100, val_min=2)
     analysis = Include(SuccessPlot)
-
-    def dependencies(self) -> TSequence[Analysis]:
-        """List of dependencies."""
-        return (self.analysis,)
 
     @property
     def _title_default(self) -> str:
         """Default title of the analysis."""
         return "Success plot"
-
-    def describe(self) -> tuple[Result | None, ...]:
-        """Describe the analysis."""
-        return Curve("Plot", 2, "S", minimal=(0, 0), maximal=(1, 1), labels=("Threshold", "Success"), trait="success"),
 
     def aggregate(self, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
         """Aggregate the results of the analysis.

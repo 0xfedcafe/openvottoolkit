@@ -659,8 +659,12 @@ class SequenceAggregator(TrackerSeparableAnalysis):
     """Base class for sequence aggregators.
 
     Sequence aggregators take the results of an analysis for a tracker and aggregate
-    them over sequences.
+    them over sequences. That analysis is the only dependency: by default the one a
+    subclass includes as ``analysis``. Unless a subclass says otherwise, the aggregate
+    accepts the same experiments and has the title and the description of the analysis.
     """
+
+    analysis: Any
 
     def __init__(self, **kwargs: Any) -> None:
         """Base constructor.
@@ -673,6 +677,23 @@ class SequenceAggregator(TrackerSeparableAnalysis):
         if len(dependencies) != 1 or dependencies[0].axes != Axes.BOTH:
             raise ValueError("{} aggregates one analysis with a result per tracker and sequence".format(
                 type(self).__name__))
+
+    def dependencies(self) -> TSequence[Analysis]:
+        """The aggregated analysis."""
+        return (self.analysis,)
+
+    def compatible(self, experiment: Experiment) -> bool:
+        """Checks if the aggregated analysis is compatible with the experiment."""
+        return self.dependencies()[0].compatible(experiment)
+
+    @property
+    def _title_default(self) -> str:
+        """The default title of the aggregated analysis."""
+        return self.dependencies()[0]._title_default
+
+    def describe(self) -> tuple[Result | None, ...]:
+        """The description of the aggregated analysis."""
+        return self.dependencies()[0].describe()
 
     @abstractmethod
     def aggregate(self, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:

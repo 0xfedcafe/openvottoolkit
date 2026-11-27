@@ -152,18 +152,12 @@ class _Thresholds(SequenceAggregator):
     This is internal analysis and should not be used directly.
     """
 
-    experiment_type = UnsupervisedExperiment
-
     resolution = Integer(default=100)
 
     @property
     def _title_default(self) -> str:
         """Title of the analysis."""
         return "Thresholds for tracking precision/recall"
-
-    def describe(self) -> tuple[Result | None, ...]:
-        """Describes the analysis."""
-        return (None,)
 
     def dependencies(self) -> TSequence[Analysis]:
         """Dependencies of the analysis."""
@@ -247,18 +241,12 @@ class PrecisionRecallCurves(SeparableAnalysis):
 class PrecisionRecallCurve(SequenceAggregator):
     """Computes the average precision/recall curve for a tracker."""
 
-    experiment_type = UnsupervisedExperiment
-
     curves = Include(PrecisionRecallCurves)
 
     @property
     def _title_default(self) -> str:
         """Title of the analysis."""
         return "Tracking precision/recall average curve"
-
-    def describe(self) -> tuple[Result | None, ...]:
-        """Describes the analysis."""
-        return self.curves.describe()
 
     def dependencies(self) -> TSequence[Analysis]:
         """Dependencies of the analysis."""
@@ -667,24 +655,7 @@ class AverageQualityAuxiliary(SequenceAggregator):
     """Computes the average non-reported error, drift-rate error and absence-detection
     quality."""
 
-    experiment_type = MultiRunExperiment
-
     analysis = Include(QualityAuxiliary)
-
-    @property
-    def _title_default(self) -> str:
-        """Default title of the analysis."""
-        return "Quality Auxiliary"
-
-    def dependencies(self) -> TSequence[Analysis]:
-        """Returns the dependencies of the analysis."""
-        return (self.analysis,)
-
-    def describe(self) -> tuple[Result | None, ...]:
-        """Describes the analysis."""
-        return Measure("Non-reported Error", "NRE", 0, 1, Sorting.ASCENDING), \
-            Measure("Drift-rate Error", "DRE", 0, 1, Sorting.ASCENDING), \
-            Measure("Absence-detection Quality", "ADQ", 0, 1, Sorting.DESCENDING),
 
     def aggregate(self, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
         """Aggregates the non-reported error, drift-rate error and absence-detection

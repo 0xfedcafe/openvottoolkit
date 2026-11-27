@@ -12,13 +12,13 @@ motion of the target are in :mod:`vot.analysis.failurestates`.
 """
 
 from collections.abc import Iterator
-from typing import Sequence as TSequence, Any
+from typing import Any
 
 import numpy as np
 
 from attributee import Include
 
-from vot.analysis import (Analysis, Measure, Plot, Result,
+from vot.analysis import (Measure, Plot, Result,
                           MissingResultsException,
                           SequenceAggregator, Sorting,
                           SeparableAnalysis)
@@ -95,25 +95,7 @@ class FailureCount(_MarkerCount):
         return trajectory.failures()
 
 class _MarkerTotal(SequenceAggregator):
-    """Sums a count over all sequences. Subclasses include the count as ``analysis``;
-    the total has its title and its description."""
-
-    experiment_type = SupervisedExperiment
-
-    analysis: _MarkerCount
-
-    def dependencies(self) -> TSequence[Analysis]:
-        """Return the dependencies of the analysis."""
-        return (self.analysis,)
-
-    @property
-    def _title_default(self) -> str:
-        """Default title for the analysis."""
-        return self.analysis._title_default
-
-    def describe(self) -> tuple[Result | None, ...]:
-        """Describe the analysis."""
-        return self.analysis.describe()
+    """Sums a count over all sequences. Subclasses include the count as ``analysis``."""
 
     def aggregate(self, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
         """Sum the counts of the sequences.

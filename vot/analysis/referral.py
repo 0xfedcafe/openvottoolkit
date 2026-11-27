@@ -14,14 +14,14 @@ Per-frame IoU semantics (matches the participant's evaluation pipeline):
     (with ignore mask applied if present).
 """
 
-from typing import Sequence as TSequence, Any
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
 
 from attributee import Boolean, Include, String
 
-from vot.analysis import (Analysis, Measure, Result, MissingResultsException, SequenceAggregator,
+from vot.analysis import (Measure, Result, MissingResultsException, SequenceAggregator,
                           Sorting, SeparableAnalysis, is_special)
 from vot.dataset import Sequence
 from vot.experiment import Experiment
@@ -171,8 +171,6 @@ class ReferralAverageAccuracy(SequenceAggregator):
     are excluded by ReferralSequenceAccuracy.
     """
 
-    experiment_type = ReferralExperiment
-
     analysis = Include(ReferralSequenceAccuracy)
     weighted = Boolean(default=True,
         description="Weight by sequence length (proportional to number of evaluated frames).")
@@ -180,9 +178,6 @@ class ReferralAverageAccuracy(SequenceAggregator):
     @property
     def _title_default(self) -> str:
         return "Referral accuracy"
-
-    def dependencies(self) -> TSequence[Analysis]:
-        return (self.analysis,)
 
     def describe(self) -> tuple[Result | None, ...]:
         return Measure(self.title, "", 0, 1, Sorting.DESCENDING),

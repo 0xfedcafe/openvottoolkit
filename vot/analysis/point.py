@@ -1,7 +1,7 @@
 """This module contains the implementation of point tracking performance measures."""
 
 import numpy as np
-from typing import Sequence as TSequence, Any
+from typing import Any
 
 from attributee import Include
 
@@ -9,7 +9,7 @@ from vot.tracker import Tracker
 from vot.dataset import Sequence
 from vot.experiment import Experiment
 from vot.experiment.multirun import UnsupervisedExperiment
-from vot.analysis import Analysis, SeparableAnalysis, SequenceAggregator, \
+from vot.analysis import SeparableAnalysis, SequenceAggregator, \
     MissingResultsException, Measure, Result, Sorting
 from vot.region import Point
 from vot.utilities.data import Grid
@@ -142,30 +142,12 @@ class AveragePointAccuracy(SequenceAggregator):
     """Dataset-level point tracking accuracy. Aggregates per-sequence results
     from PointAccuracy into a single weighted average over all sequences."""
 
-    experiment_type = UnsupervisedExperiment
-
     analysis = Include(PointAccuracy)
 
     @property
     def _title_default(self) -> str:
         """Returns the default title of the analysis."""
         return "Average point accuracy"
-
-    def dependencies(self) -> TSequence[Analysis]:
-        """Returns the dependency on PointAccuracy."""
-        return (self.analysis,)
-
-    def describe(self) -> tuple[Result | None, ...]:
-        """Returns descriptions of the results produced by this analysis."""
-        return (
-            Measure("Average point accuracy", "d_avg", minimal=0, maximal=1, direction=Sorting.DESCENDING),
-            Measure("Point accuracy at 1px", "d_1", minimal=0, maximal=1, direction=Sorting.DESCENDING),
-            Measure("Point accuracy at 2px", "d_2", minimal=0, maximal=1, direction=Sorting.DESCENDING),
-            Measure("Point accuracy at 4px", "d_4", minimal=0, maximal=1, direction=Sorting.DESCENDING),
-            Measure("Point accuracy at 8px", "d_8", minimal=0, maximal=1, direction=Sorting.DESCENDING),
-            Measure("Point accuracy at 16px", "d_16", minimal=0, maximal=1, direction=Sorting.DESCENDING),
-            None,
-        )
 
     def aggregate(self, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
         """Aggregate per-sequence results into dataset-level scores.

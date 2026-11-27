@@ -146,26 +146,7 @@ class AverageAccuracyRobustness(SequenceAggregator):
     """This analysis computes the average accuracy-robustness curve for the multistart
     experiment."""
 
-    experiment_type = MultiStartExperiment
-
     analysis = Include(AccuracyRobustness)
-
-    @property
-    def _title_default(self) -> str:
-        """Title of the analysis."""
-        return "AR Analysis"
-
-    def dependencies(self) -> TSequence[Analysis]:
-        """Return the dependencies of the analysis."""
-        return (self.analysis,)
-
-    def describe(self) -> tuple[Result | None, ...]:
-        """Return the description of the analysis."""
-        return Measure("Accuracy", "A", minimal=0, maximal=1, direction=Sorting.DESCENDING), \
-             Measure("Robustness", "R", minimal=0, direction=Sorting.DESCENDING), \
-             Point("AR plot", dimensions=2, abbreviation="AR",
-                minimal=(0, 0), maximal=(1, 1), labels=("Robustness", "Accuracy"), trait="ar"), \
-             None, None
 
     def aggregate(self, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
         """Aggregate the results of the analysis.
@@ -383,18 +364,7 @@ class EAOCurve(SequenceAggregator):
     It is an aggregator of the curves for individual sequences.
     """
 
-    experiment_type = MultiStartExperiment
-
     curves = Include(EAOCurves)
-
-    @property
-    def _title_default(self) -> str:
-        """Title of the analysis."""
-        return "EAO Curve"
-
-    def describe(self) -> tuple[Result | None, ...]:
-        """Return the description of the analysis."""
-        return Plot("Expected average overlap", "EAO", minimal=0, maximal=1, wrt="frames", trait="eao"),
 
     def dependencies(self) -> TSequence[Analysis]:
         """Return the dependencies of the analysis."""

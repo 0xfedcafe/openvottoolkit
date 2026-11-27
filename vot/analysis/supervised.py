@@ -193,28 +193,12 @@ class AverageAccuracyRobustness(SequenceAggregator):
     sequence length and ``S`` the sensitivity of the wrapped analysis.
     """
 
-    experiment_type = SupervisedExperiment
-
     analysis = Include(AccuracyRobustness)
 
     @property
     def _title_default(self) -> str:
         """Returns title of the analysis."""
         return "AR Analysis"
-
-    def dependencies(self) -> TSequence[Analysis]:
-        """Returns dependencies of the analysis."""
-        return (self.analysis,)
-
-    def describe(self) -> tuple[Result | None, ...]:
-        """Returns description of the analysis."""
-        return Measure("Accuracy", "A", minimal=0, maximal=1, direction=Sorting.DESCENDING), \
-             Measure("Robustness", "R", minimal=0, direction=Sorting.ASCENDING), \
-             Measure("Failures", "F", minimal=0, direction=Sorting.ASCENDING), \
-             Measure("Crashes", "C", minimal=0, direction=Sorting.ASCENDING), \
-             Point("AR plot", dimensions=2, abbreviation="AR", minimal=(0, 0), \
-                maximal=(1, 1), labels=("Robustness", "Accuracy"), trait="ar"), \
-             None
 
     def aggregate(self, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
         """Aggregates the per-sequence measures as defined in the class docstring.
