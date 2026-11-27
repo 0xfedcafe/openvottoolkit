@@ -22,6 +22,9 @@ Failure analysis
 .. automodule:: vot.analysis.failures
    :members:
 
+.. automodule:: vot.analysis.failurestates
+   :members:
+
 Long-term measures
 ------------------
 

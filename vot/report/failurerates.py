@@ -1,8 +1,8 @@
 """Failure rates by the size and the motion of the target: from the counts of
-:class:`vot.analysis.failures.FailureStates` to the charts that
+:class:`vot.analysis.failurestates.FailureStates` to the charts that
 :class:`vot.report.heatmap.FailureRateHeatmap` shows.
 
-:class:`vot.analysis.failures.StateCounts` holds the counts of a tracker, :class:`RateRules` decides which
+:class:`vot.analysis.failurestates.StateCounts` holds the counts of a tracker, :class:`RateRules` decides which
 cells have enough data, :class:`Bins` names the cells and :class:`RateCharts` builds the
 charts.
 """
@@ -13,7 +13,7 @@ from typing import Any, Callable
 
 import numpy as np
 
-from vot.analysis.failures import StateCounts
+from vot.analysis.failurestates import StateCounts
 from vot.report.heatgrid import Chart, Layout, Panel, Scale
 from vot.report.heatgrid.model import Array, Mask
 from vot.tracker import Tracker

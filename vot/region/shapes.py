@@ -1,5 +1,6 @@
 """Module for region shapes."""
 
+import math
 from copy import copy
 from abc import ABC, abstractmethod
 
@@ -514,4 +515,23 @@ class Mask(Shape):
         :returns: Bounding box of the mask as (left, top, right, bottom).
         :rtype: tuple"""
         from vot.region.raster import _bounds_mask
-        return _bounds_mask(self.mask, self.offset) 
+        return _bounds_mask(self.mask, self.offset)
+
+
+def region_extent(region: Region | None) -> tuple[float, float, float] | None:
+    """Centre and diagonal ``(x, y, diagonal)`` of the bounding box of a region,
+    or ``None`` if the region has no shape."""
+    if not isinstance(region, Shape):
+        return None
+
+    if isinstance(region, Rectangle):
+        # bounds() rounds to whole pixels: too coarse for tiny targets.
+        x, y, w, h = float(region.x), float(region.y), float(region.width), float(region.height)
+    else:
+        x1, y1, x2, y2 = region.bounds()
+        x, y, w, h = float(x1), float(y1), float(x2 - x1), float(y2 - y1)
+
+    if w <= 0 and h <= 0:
+        return None
+
+    return x + w / 2, y + h / 2, math.hypot(w, h)

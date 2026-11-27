@@ -1079,7 +1079,7 @@ class TestFailureStates(unittest.TestCase):
     def test_target_state_gives_diagonal_and_recent_largest_shift(self):
         import numpy as np
 
-        from vot.analysis.failures import TargetState
+        from vot.analysis.failurestates import TargetState
         from vot.region import Rectangle, Special, SpecialCode
 
         # 3 x 4 box (diagonal 5): jumps by its diagonal, leaves the view, comes back twice the size.
@@ -1113,7 +1113,7 @@ class TestFailureStates(unittest.TestCase):
     def _states(trajectories, groundtruth, **settings):
         from unittest.mock import MagicMock
 
-        from vot.analysis.failures import FailureStates
+        from vot.analysis.failurestates import FailureStates
         from vot.experiment.multirun import SupervisedExperiment
 
         experiment = MagicMock(spec=SupervisedExperiment)
@@ -1189,7 +1189,7 @@ class TestFailureStates(unittest.TestCase):
         self.assertEqual(mixed[8], [1.0, 0.5, 1.0, 0.5, (3 + 8) / 2])
 
     def test_counts_convert_back_from_a_result_and_add_up(self):
-        from vot.analysis.failures import StateCounts
+        from vot.analysis.failurestates import StateCounts
 
         trajectory, groundtruth = self._run()
         result = self._states([trajectory], groundtruth, size_bins=[10], motion_bins=[0.5], window=2)

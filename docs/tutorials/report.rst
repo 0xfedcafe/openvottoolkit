@@ -425,7 +425,7 @@ All report elements are specified under ``report.index`` in ``config.yaml`` usin
     can be compared.
 
   The counts behind the figures come from the analysis
-  ``vot.analysis.failures.FailureStates``; its results are cached like those of any
+  ``vot.analysis.failurestates.FailureStates``; its results are cached like those of any
   other analysis, so a second report with the same bins is quick.
 
   .. code-block:: yaml

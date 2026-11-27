@@ -282,7 +282,7 @@ class TestFailureRateHeatmap(unittest.TestCase):
         joint counts repeat the size counts."""
         import numpy as np
 
-        from vot.analysis.failures import StateCounts
+        from vot.analysis.failurestates import StateCounts
 
         tracked, failed = np.array(tracked, dtype=float), np.array(failed, dtype=float)
         started = np.array(started if started is not None else [50, 50], dtype=float)
@@ -579,7 +579,7 @@ class TestFailureRateHeatmap(unittest.TestCase):
     def test_report_sums_the_sequences_of_a_tracker(self):
         import asyncio
 
-        from vot.analysis.failures import FailureStates
+        from vot.analysis.failurestates import FailureStates
         from vot.report import Coverage, Plot
         from vot.report.heatmap import FailureRateHeatmap
 
@@ -1222,7 +1222,8 @@ class TestFailureRateReports(_ThreeTrackerWorkspace):
         self.assertEqual(configuration.index[0].minimum, 7)
 
     def test_totals_agree_with_the_failure_counts(self):
-        from vot.analysis.failures import CrashCount, FailureCount, FailureStates
+        from vot.analysis.failures import CrashCount, FailureCount
+        from vot.analysis.failurestates import FailureStates
 
         experiment = self.stack_run.experiment("baseline")
         sequences = experiment.select(list(self.stack_run.workspace.dataset))

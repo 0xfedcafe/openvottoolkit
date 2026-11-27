@@ -22,9 +22,10 @@ import numpy as np
 from attributee import String, Integer, Boolean, Float, List
 from matplotlib.figure import Figure
 
-from vot.analysis.failures import MOTION_BINS, MOTION_WINDOW, SIZE_BINS, StateCounts, region_extent
+from vot.analysis.failurestates import MOTION_BINS, MOTION_WINDOW, SIZE_BINS, StateCounts
 from vot.dataset import Sequence
 from vot.experiment import Experiment
+from vot.region.shapes import region_extent
 from vot.report import SeparableReport, Plot as ReportPlot, PlotOutput, VegaSpec, Coverage
 from vot.report.failurerates import SIZE_AXIS, Bins, Categories, RateCharts, RateRules
 from vot.report.heatgrid import Chart, Panel, Scale, figure, vega_spec
@@ -289,7 +290,7 @@ class FailureRateHeatmap(_TrackerHeatmap):
 
     Unlike :class:`FailureHeatmap` this needs no sweep sequences: every failure is
     attributed to the state of the target in the frame where it happened
-    (:class:`vot.analysis.failures.FailureStates`) and shown as failures per 1000
+    (:class:`vot.analysis.failurestates.FailureStates`) and shown as failures per 1000
     evaluated frames (tracked + failed) in that state.
 
     Up to four heatmaps per experiment, one row per tracker in category bands:
@@ -344,7 +345,7 @@ class FailureRateHeatmap(_TrackerHeatmap):
 
     async def perexperiment(self, experiment: Experiment, trackers: list[Tracker],
                             sequences: list[Sequence]) -> list:
-        from vot.analysis.failures import FailureStates
+        from vot.analysis.failurestates import FailureStates
         from vot.experiment.multirun import SupervisedExperiment
 
         assert isinstance(experiment, SupervisedExperiment)
