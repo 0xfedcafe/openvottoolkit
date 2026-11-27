@@ -5,7 +5,7 @@ import math
 from collections.abc import Iterator
 from typing import Any
 
-from attributee import Nested, String, List
+from attributee import Integer, Nested, String, List
 
 from vot.experiment import Experiment
 from vot.dataset import Sequence
@@ -270,15 +270,34 @@ class StackAnalysesTable(Report):
 class SequenceSpeedPlots(SeparableReport):
     """Produces a per-sequence per-frame FPS plot for every MultiRun experiment.
 
+    The time of a single frame is noisy, so the line is a rolling median over ``smooth``
+    frames and the raw frame rates are drawn faintly behind it. Frames at which a tracker
+    was started again (after a failure or a crash) are marked with dots.
+
     Runs :class:`vot.analysis.speed.SequenceSpeed` itself, so the plots appear even if the
     stack does not declare the analysis."""
 
     skip_initial = String(default="5", description="Number of leading frames excluded from the FPS curve (init/warmup).")
+    smooth = Integer(default=25, val_min=1, description="Frames of the rolling median that the line shows; "
+                     "1 draws the raw frame rates.")
+
+    @staticmethod
+    def _restarts(experiment: Any, tracker: "Tracker", sequence: "Sequence") -> list[int]:
+        """Frames at which the tracker was started again after its first start."""
+        frames: set[int] = set()
+
+        for trajectory in experiment.gather(tracker, sequence):
+            if trajectory is None:
+                continue
+            starts, _, _ = trajectory.markers()
+            frames.update(starts[1:])
+
+        return sorted(frames)
 
     async def perexperiment(self, experiment: "Experiment", trackers: list["Tracker"], sequences: list["Sequence"]) -> list[ReportPlot]:
 
         from vot.analysis.speed import SequenceSpeed
-        from vot.report import LinePlot
+        from vot.report.speedplot import SpeedCurve, SpeedPlot
 
         analysis = SequenceSpeed(skip_initial=int(self.skip_initial))
         results = await self._single_result(analysis, experiment, trackers, sequences)
@@ -287,19 +306,21 @@ class SequenceSpeedPlots(SeparableReport):
 
         plots = []
         for s, sequence in enumerate(sequences):
-            plot = LinePlot(
-                "fps_%s_%s" % (experiment.identifier, sequence.name),
-                "Frame", "FPS", (0, None), (0, None), "fps", kind="FPS",
-            )
+            plot = SpeedPlot("fps_%s_%s" % (experiment.identifier, sequence.name), self.smooth)
+
             for t, tracker in enumerate(trackers):
                 cell = results[t, s]
                 if cell is None:
                     continue
+
                 # Cell layout: (avg_fps, avg_time_ms, per_frame_fps, frame_count)
                 per_frame_fps = cell[2]
                 if not per_frame_fps:
                     continue
-                plot(tracker, list(per_frame_fps))
+
+                restarts = self._restarts(experiment, tracker, sequence)
+                plot(tracker, SpeedCurve.of(list(per_frame_fps), restarts))
+
             plots.append(plot)
 
         return plots

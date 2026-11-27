@@ -6,15 +6,28 @@ import shutil
 import tempfile
 import time
 import typing
+from dataclasses import dataclass
 from urllib.parse import urlparse, urljoin
 
 import requests
 
 from vot import ToolkitException, get_logger
 
+HTTP_OK = 200
+
+#: Statuses of a temporary condition (rate limiting, server trouble) worth another try.
+TRANSIENT_STATUSES = frozenset({429, 500, 502, 503, 504})
+
+DEFAULT_CHUNK_SIZE = 1024 * 32
+DEFAULT_RETRIES = 10
+
+GOOGLE_DRIVE_HOST = "https://docs.google.com"
+
+
 class NetworkException(ToolkitException):
-    """Exception raised when a network error occurs."""  
+    """Exception raised when a network error occurs."""
     pass
+
 
 def get_base_url(url: str) -> str:
     """Returns the base url of a given url.
@@ -25,7 +38,8 @@ def get_base_url(url: str) -> str:
     :returns: The base url.
     :rtype: str"""
     return url.rsplit('/', 1)[0]
-    
+
+
 def is_absolute_url(url: str) -> bool:
     """Returns True if the given url is absolute.
 
@@ -34,8 +48,8 @@ def is_absolute_url(url: str) -> bool:
 
     :returns: True if the url is absolute, False otherwise.
     :rtype: bool"""
-    
     return bool(urlparse(url).netloc)
+
 
 def join_url(url_base: str, url_path: str) -> str:
     """Joins a base url with a path.
@@ -49,7 +63,9 @@ def join_url(url_base: str, url_path: str) -> str:
     :rtype: str"""
     if is_absolute_url(url_path):
         return url_path
+
     return urljoin(url_base, url_path)
+
 
 def get_url_from_gdrive_confirmation(contents: str) -> str:
     """Returns the url of a google drive file from the confirmation page.
@@ -60,23 +76,22 @@ def get_url_from_gdrive_confirmation(contents: str) -> str:
     :returns: The url of the file.
     :rtype: str"""
     url = ''
+
     for line in contents.splitlines():
-        m = re.search(r'href="(\/uc\?export=download[^"]+)', line)
-        if m:
-            url = 'https://docs.google.com' + m.groups()[0]
-            url = url.replace('&amp;', '&')
-            return url
-        m = re.search('confirm=([^;&]+)', line)
-        if m:
-            confirm = m.groups()[0]
-            url = re.sub(r'confirm=([^;&]+)', r'confirm='+confirm, url)
-            return url
-        m = re.search(r'"downloadUrl":"([^"]+)', line)
-        if m:
-            url = m.groups()[0]
-            url = url.replace('\\u003d', '=')
-            url = url.replace('\\u0026', '&')
-            return url
+        link = re.search(r'href="(\/uc\?export=download[^"]+)', line)
+        if link:
+            url = GOOGLE_DRIVE_HOST + link.groups()[0]
+            return url.replace('&amp;', '&')
+
+        confirmation = re.search('confirm=([^;&]+)', line)
+        if confirmation:
+            return re.sub(r'confirm=([^;&]+)', r'confirm=' + confirmation.groups()[0], url)
+
+        download_url = re.search(r'"downloadUrl":"([^"]+)', line)
+        if download_url:
+            url = download_url.groups()[0]
+            return url.replace('\\u003d', '=').replace('\\u0026', '&')
+
     raise NetworkException("Unable to retrieve google drive confirmation url")
 
 
@@ -88,8 +103,8 @@ def is_google_drive_url(url: str) -> bool:
 
     :returns: True if the url is a google drive url, False otherwise.
     :rtype: bool"""
-    m = re.match(r'^https?://drive.google.com/uc\?id=.*$', url)
-    return m is not None
+    return re.match(r'^https?://drive.google.com/uc\?id=.*$', url) is not None
+
 
 def download_json(url: str) -> dict:
     """Downloads a JSON file from the given url.
@@ -103,6 +118,29 @@ def download_json(url: str) -> dict:
         return requests.get(url).json()
     except requests.exceptions.RequestException as e:
         raise NetworkException("Unable to read JSON file {}".format(e))
+
+
+@dataclass(frozen=True)
+class RetryPolicy:
+    """When a request that got a transient status is repeated, and after how long."""
+
+    attempts: int = DEFAULT_RETRIES
+    statuses: frozenset[int] = TRANSIENT_STATUSES
+    backoff_base: float = 2
+    max_delay: float = 30
+
+    def allows(self, status: int, attempt: int) -> bool:
+        """Whether a response with ``status`` is tried again after ``attempt`` retries."""
+        return status in self.statuses and attempt < self.attempts
+
+    def delay(self, response: requests.Response, attempt: int) -> float:
+        """Seconds to wait before retry number ``attempt`` (from 1): what the server asks
+        for in ``Retry-After``, otherwise an exponential back-off up to ``max_delay``."""
+        retry_after = response.headers.get("Retry-After", "")
+        if retry_after.isdigit():
+            return float(retry_after)
+
+        return min(self.backoff_base ** attempt, self.max_delay)
 
 
 class _DownloadSink:
@@ -144,7 +182,127 @@ class _DownloadSink:
                 pass
 
 
-def download(url: str, output: str | typing.IO[bytes], callback: typing.Callable | None = None, chunk_size: int = 1024*32, retry: int = 10) -> str | typing.IO[bytes]:
+class _Transfer:
+    """One download: asks for the url until a response carries the file, then copies its
+    body, resuming or starting over when the connection breaks."""
+
+    def __init__(self, session: requests.Session, url: str, callback: typing.Callable | None,
+                 chunk_size: int, retry: int) -> None:
+        self._session = session
+        self._url = url
+        self._callback = callback
+        self._chunk_size = chunk_size
+
+        self._policy = RetryPolicy(attempts=retry)
+        self._restarts = retry
+
+        self._position = 0
+        self._total = 0
+        self._progress = False
+
+    def open(self) -> requests.Response:
+        """Returns the response that carries the file. Transient statuses are waited
+        out, and the confirmation pages of Google Drive are followed."""
+        follows_confirmations = is_google_drive_url(self._url)
+        attempt = 0
+
+        while True:
+            response = self._request()
+
+            status = response.status_code
+            if status != HTTP_OK:
+                if not self._policy.allows(status, attempt):
+                    raise NetworkException("File not available (HTTP {}) for {}".format(status, self._url))
+
+                attempt += 1
+                self._wait(response, attempt)
+                continue
+
+            is_file = 'Content-Disposition' in response.headers
+            if is_file or not follows_confirmations:
+                return response
+
+            self._url = get_url_from_gdrive_confirmation(response.text)
+
+    def size(self, response: requests.Response) -> int:
+        """The size of the file in bytes, as the response declares it."""
+        declared = response.headers.get('Content-Length')
+        if declared is None:
+            raise NetworkException("Content-Length header missing for {}".format(self._url))
+
+        return int(declared)
+
+    def receive(self, response: requests.Response, sink: _DownloadSink, total: int) -> None:
+        """Copies the body of the response to the sink until all ``total`` bytes arrived."""
+        self._total = total
+        self._position = 0
+
+        while True:
+            self._progress = False
+
+            try:
+                self._copy(response, sink)
+
+                if self._position < self._total:
+                    raise requests.exceptions.RequestException("Connection closed")
+
+                sink.commit()
+                return
+
+            except requests.exceptions.RequestException as error:
+                if self._progress:
+                    response = self._resume()
+                else:
+                    response = self._restart(sink, error)
+
+    def _request(self, headers: dict[str, str] | None = None) -> requests.Response:
+        """Asks for the url; the body of the response is read later, in chunks."""
+        return self._session.get(self._url, stream=True, headers=headers, allow_redirects=True)
+
+    def _wait(self, response: requests.Response, attempt: int) -> None:
+        """Sleeps for as long as the policy says before retry number ``attempt``."""
+        delay = self._policy.delay(response, attempt)
+
+        get_logger().warning("HTTP %d for %s, retrying in %.0fs (%d/%d)",
+                             response.status_code, self._url, delay, attempt, self._policy.attempts)
+
+        response.close()
+        time.sleep(delay)
+
+    def _copy(self, response: requests.Response, sink: _DownloadSink) -> None:
+        """Writes the chunks of a response to the sink and reports the position."""
+        for chunk in response.iter_content(chunk_size=self._chunk_size):
+            sink.handle.write(chunk)
+
+            self._position += len(chunk)
+            self._progress = True
+
+            if self._callback:
+                self._callback(self._position, self._total)
+
+    def _resume(self) -> requests.Response:
+        """Asks for the rest of the file, from the position reached so far."""
+        get_logger().warning("Error when downloading file, trying to resume download")
+
+        headers = {'Range': f'bytes={self._position}-'} if self._position > 0 else None
+        return self._request(headers)
+
+    def _restart(self, sink: _DownloadSink, error: Exception) -> requests.Response:
+        """Asks for the file again from its start, as long as restarts are left."""
+        get_logger().warning("Error when downloading file, retrying")
+
+        self._restarts -= 1
+        if self._restarts < 1:
+            raise NetworkException("Unable to download file {}".format(error))
+
+        response = self._request()
+        sink.reset()
+        self._position = 0
+        return response
+
+
+def download(url: str, output: str | typing.IO[bytes], callback: typing.Callable | None = None,
+             chunk_size: int = DEFAULT_CHUNK_SIZE, retry: int = DEFAULT_RETRIES) -> str | typing.IO[bytes]:
     """Downloads a file from the given url. Supports google drive urls. callback for
     progress report, automatically resumes download if connection is closed.
 
@@ -160,87 +318,15 @@ def download(url: str, output: str | typing.IO[bytes], callback: typing.Callable
     :type retry: int
 
     :raises NetworkException: If the file is not available."""
-    
-    logger = get_logger()
+    with requests.session() as session:
+        transfer = _Transfer(session, url, callback, chunk_size, retry)
 
-    with requests.session() as sess:
-
-        is_gdrive = is_google_drive_url(url)
-
-        # Transient statuses (rate limiting, temporary server errors) worth retrying.
-        transient_statuses = {429, 500, 502, 503, 504}
-        status_attempts = 0
-
-        while True:
-            res = sess.get(url, stream=True, allow_redirects=True)
-
-            if not res.status_code == 200:
-                if res.status_code in transient_statuses and status_attempts < retry:
-                    status_attempts += 1
-                    # Honor Retry-After when the server provides it, otherwise
-                    # back off exponentially (capped at 30s).
-                    retry_after = res.headers.get("Retry-After", "")
-                    delay = float(retry_after) if retry_after.isdigit() else min(2 ** status_attempts, 30)
-                    logger.warning("HTTP %d for %s, retrying in %.0fs (%d/%d)",
-                                   res.status_code, url, delay, status_attempts, retry)
-                    res.close()
-                    time.sleep(delay)
-                    continue
-                raise NetworkException("File not available (HTTP {}) for {}".format(res.status_code, url))
-
-            if 'Content-Disposition' in res.headers:
-                # This is the file
-                break
-            if not is_gdrive:
-                break
-
-            # Redirect with confirmation (raises ``NetworkException`` if no URL is found).
-            url = get_url_from_gdrive_confirmation(res.text)
-
-        total_str = res.headers.get('Content-Length')
-        if total_str is None:
-            raise NetworkException("Content-Length header missing for {}".format(url))
-        total = int(total_str)
+        response = transfer.open()
+        total = transfer.size(response)
 
         sink = _DownloadSink(output)
-        filehandle = sink.handle
-
-        position = 0
-        progress = False
-
         try:
-            while True:
-                try:
-                    for chunk in res.iter_content(chunk_size=chunk_size):
-                        filehandle.write(chunk)
-                        position += len(chunk)
-                        progress = True
-                        if callback:
-                            callback(position, total)
-
-                    if position < total:
-                        raise requests.exceptions.RequestException("Connection closed")
-
-                    sink.commit()
-                    break
-
-                except requests.exceptions.RequestException as e:
-                    if not progress:
-                        logger.warning("Error when downloading file, retrying")
-                        retry-=1
-                        if retry < 1:
-                            raise NetworkException("Unable to download file {}".format(e))
-                        res = sess.get(url, stream=True, allow_redirects=True)
-                        sink.reset()
-                        position = 0
-                    else:
-                        logger.warning("Error when downloading file, trying to resume download")
-                        res = sess.get(url, stream=True, headers=({'Range': f'bytes={position}-'} if position > 0 else None), allow_redirects=True)
-                    progress = False
-
-            if position < total:
-                raise NetworkException("Unable to download file")
-
+            transfer.receive(response, sink, total)
         except IOError as e:
             raise NetworkException("Local I/O Error when downloading file: %s" % e)
         finally:
@@ -259,12 +345,14 @@ def download_uncompress(url: str, path: str) -> None:
 
     :raises NetworkException: If the file is not available."""
     from vot.utilities import extract_files
-    _, ext = os.path.splitext(urlparse(url).path)
-    with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as f:
-        tmp_file = f.name
+
+    _, extension = os.path.splitext(urlparse(url).path)
+    with tempfile.NamedTemporaryFile(delete=False, suffix=extension) as handle:
+        archive = handle.name
+
     try:
-        download(url, tmp_file)
-        extract_files(tmp_file, path)
+        download(url, archive)
+        extract_files(archive, path)
     finally:
-        if os.path.exists(tmp_file):
-            os.unlink(tmp_file)
+        if os.path.exists(archive):
+            os.unlink(archive)

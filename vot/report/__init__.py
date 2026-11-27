@@ -241,8 +241,8 @@ class Video(Element):
         import shutil
         import os
         import importlib
-        from .video import VideoWriterFFmpeg, VideoWriterGif, VideoWriterScikitH264, VideoWriterOpenCV
-        from . import video as _video
+        from .videowriter import VideoWriterFFmpeg, VideoWriterGif, VideoWriterScikitH264, VideoWriterOpenCV
+        from . import videowriter as _video
 
         # Ordered preference: try the higher-quality H.264 backends first (ffmpeg program,
         # then scikit-video), fall back to OpenCV (mp4v) when they are missing **or**

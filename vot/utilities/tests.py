@@ -238,3 +238,288 @@ class TestRequirements(unittest.TestCase):
                     if distribution not in declared:
                         missing.setdefault(distribution, str(path.relative_to(root.parent)))
         self.assertEqual(missing, {}, "imported but not in requirements.txt")
+
+
+class TestRetryPolicy(unittest.TestCase):
+    """:class:`vot.utilities.net.RetryPolicy` says which responses are tried again and
+    after how long."""
+
+    @staticmethod
+    def _response(status: int, retry_after: str | None = None):
+        import requests
+
+        response = requests.Response()
+        response.status_code = status
+        if retry_after is not None:
+            response.headers["Retry-After"] = retry_after
+        return response
+
+    def test_transient_statuses_are_retried(self) -> None:
+        from vot.utilities.net import RetryPolicy
+
+        policy = RetryPolicy()
+        for status in (429, 500, 502, 503, 504):
+            self.assertTrue(policy.allows(status, 0), status)
+
+    def test_other_statuses_are_not_retried(self) -> None:
+        from vot.utilities.net import RetryPolicy
+
+        policy = RetryPolicy()
+        for status in (400, 401, 403, 404, 410, 501):
+            self.assertFalse(policy.allows(status, 0), status)
+
+    def test_retries_stop_at_the_limit(self) -> None:
+        from vot.utilities.net import RetryPolicy
+
+        policy = RetryPolicy(attempts=2)
+        self.assertTrue(policy.allows(503, 1))
+        self.assertFalse(policy.allows(503, 2))
+        self.assertFalse(RetryPolicy(attempts=0).allows(503, 0))
+
+    def test_delay_is_what_the_server_asks_for(self) -> None:
+        from vot.utilities.net import RetryPolicy
+
+        self.assertEqual(RetryPolicy().delay(self._response(503, "7"), 1), 7.0)
+        # Also when it is longer than the cap of the back-off.
+        self.assertEqual(RetryPolicy().delay(self._response(429, "120"), 4), 120.0)
+
+    def test_delay_backs_off_exponentially_up_to_the_cap(self) -> None:
+        from vot.utilities.net import RetryPolicy
+
+        policy = RetryPolicy()
+        response = self._response(503)
+        delays = [policy.delay(response, attempt) for attempt in range(1, 8)]
+
+        self.assertEqual(delays, [2, 4, 8, 16, 30, 30, 30])
+        self.assertEqual(RetryPolicy(max_delay=5).delay(response, 3), 5)
+
+    def test_retry_after_that_is_not_a_number_of_seconds_is_ignored(self) -> None:
+        from vot.utilities.net import RetryPolicy
+
+        response = self._response(503, "Wed, 21 Oct 2026 07:28:00 GMT")
+        self.assertEqual(RetryPolicy().delay(response, 2), 4)
+
+
+class _ScriptedResponse:
+    """A response with a status, headers and the chunks of its body; the connection
+    breaks after ``break_after`` chunks."""
+
+    def __init__(self, status: int = 200, headers: dict | None = None, chunks: tuple = (),
+                 break_after: int | None = None) -> None:
+        self.status_code = status
+        self.headers = dict(headers or {})
+        self.text = ""
+        self._chunks = chunks
+        self._break_after = break_after
+
+    def iter_content(self, chunk_size: int | None = None):
+        import requests
+
+        for index, chunk in enumerate(self._chunks):
+            if index == self._break_after:
+                raise requests.exceptions.ConnectionError("broken")
+            yield chunk
+
+    def close(self) -> None:
+        pass
+
+
+class _ScriptedSession:
+    """Hands out scripted responses in order and keeps the headers of every request."""
+
+    def __init__(self, *responses: _ScriptedResponse) -> None:
+        self._responses = list(responses)
+        self.requests: list[dict | None] = []
+
+    def __enter__(self) -> "_ScriptedSession":
+        return self
+
+    def __exit__(self, *arguments: object) -> None:
+        pass
+
+    def get(self, url: str, stream: bool = False, headers: dict | None = None,
+            allow_redirects: bool = False) -> _ScriptedResponse:
+        self.requests.append(headers)
+        return self._responses.pop(0)
+
+
+class TestDownload(unittest.TestCase):
+    """:func:`vot.utilities.net.download` on scripted sessions, without a network."""
+
+    CONTENT = b"0123456789"
+
+    def _download(self, *responses: _ScriptedResponse) -> tuple[bytes, _ScriptedSession, list[float]]:
+        """Downloads from a scripted session; returns the bytes written, the session and
+        the waits between retries."""
+        import io
+        from unittest import mock
+
+        from vot.utilities.net import download
+
+        session = _ScriptedSession(*responses)
+        output = io.BytesIO()
+        waits: list[float] = []
+
+        with mock.patch("vot.utilities.net.requests.session", return_value=session), \
+                mock.patch("vot.utilities.net.time.sleep", side_effect=waits.append):
+            download("https://example.org/file.bin", output)
+
+        return output.getvalue(), session, waits
+
+    def _file(self, break_after: int | None = None) -> _ScriptedResponse:
+        """A response that carries the whole content in two chunks."""
+        return _ScriptedResponse(headers={"Content-Length": str(len(self.CONTENT))},
+                                 chunks=(self.CONTENT[:4], self.CONTENT[4:]), break_after=break_after)
+
+    def test_transient_status_is_waited_out(self) -> None:
+        from vot import get_logger
+
+        busy = _ScriptedResponse(503, {"Retry-After": "3"})
+        limited = _ScriptedResponse(429)
+        with self.assertLogs(get_logger(), "WARNING") as logs:
+            content, session, waits = self._download(busy, limited, self._file())
+
+        self.assertEqual(content, self.CONTENT)
+        self.assertEqual(waits, [3.0, 4])
+        self.assertEqual(len(session.requests), 3)
+        self.assertIn("HTTP 503", logs.output[0])
+
+    def test_other_status_stops_the_download(self) -> None:
+        from vot.utilities.net import NetworkException
+
+        with self.assertRaises(NetworkException):
+            self._download(_ScriptedResponse(404))
+
+    def test_broken_connection_resumes_where_it_stopped(self) -> None:
+        from vot import get_logger
+
+        rest = _ScriptedResponse(chunks=(self.CONTENT[4:],))
+        with self.assertLogs(get_logger(), "WARNING"):
+            content, session, _ = self._download(self._file(break_after=1), rest)
+
+        self.assertEqual(content, self.CONTENT)
+        self.assertEqual(session.requests, [None, {"Range": "bytes=4-"}])
+
+    def test_missing_length_is_an_error(self) -> None:
+        from vot.utilities.net import NetworkException
+
+        with self.assertRaises(NetworkException):
+            self._download(_ScriptedResponse(chunks=(self.CONTENT,)))
+
+
+class TestCommandLine(unittest.TestCase):
+    """The ``vot`` program: its commands, their aliases and the exit status."""
+
+    @staticmethod
+    def _command(fails: bool = False):
+        """A command that keeps the values it was run with."""
+        import argparse
+
+        from vot.utilities.cli import Command
+
+        class Recording(Command):
+            name = "record"
+            aliases = ("tape",)
+            help = "Record the arguments"
+            checks_updates = False
+
+            def __init__(self) -> None:
+                self.runs: list[str] = []
+
+            def configure(self, parser: argparse.ArgumentParser) -> None:
+                parser.add_argument("value")
+
+            def run(self, args: argparse.Namespace) -> None:
+                self.runs.append(args.value)
+                if fails:
+                    raise RuntimeError("failed on purpose")
+
+        return Recording()
+
+    def _run(self, command, *arguments: str) -> tuple[int, str]:
+        """Runs a program that has the given command only and leaves the process as it
+        was; returns the exit status and what was printed."""
+        import contextlib
+        import io
+        from unittest import mock
+
+        from vot import get_logger
+        from vot.utilities.cli import Program
+
+        level = get_logger().level
+        try:
+            with mock.patch.dict(os.environ), contextlib.redirect_stdout(io.StringIO()) as printed:
+                status = Program([command]).run(list(arguments))
+        finally:
+            get_logger().setLevel(level)
+
+        return status, printed.getvalue()
+
+    def test_command_runs_by_name_and_by_alias(self) -> None:
+        command = self._command()
+
+        self.assertEqual(self._run(command, "record", "one")[0], 0)
+        self.assertEqual(self._run(command, "tape", "two")[0], 0)
+        self.assertEqual(command.runs, ["one", "two"])
+
+    def test_no_command_prints_the_help(self) -> None:
+        command = self._command()
+
+        status, printed = self._run(command)
+
+        self.assertEqual(status, 0)
+        self.assertIn("Record the arguments", printed)
+        self.assertEqual(command.runs, [])
+
+    def test_failing_command_gives_a_failure_status(self) -> None:
+        from vot import get_logger
+
+        with self.assertLogs(get_logger(), "ERROR"):
+            status, _ = self._run(self._command(fails=True), "record", "one")
+
+        self.assertEqual(status, 1)
+
+    def test_every_command_and_action_has_a_name_of_its_own(self) -> None:
+        from vot.utilities.cli import COMMANDS, SEQUENCE_ACTIONS
+
+        for group in (COMMANDS, SEQUENCE_ACTIONS):
+            names = [name for command in group for name in (command.name, *command.aliases)]
+            self.assertEqual(len(names), len(set(names)))
+
+    def test_size_range_is_parsed_from_its_three_parts(self) -> None:
+        import argparse
+
+        from vot.utilities.cli import SizeRange
+
+        self.assertEqual(SizeRange.parse("4.5:12:small").as_tuple(), (4.5, 12.0, "small"))
+        with self.assertRaises(argparse.ArgumentTypeError):
+            SizeRange.parse("4.5:12")
+
+    def test_painter_colours_only_when_enabled(self) -> None:
+        import colorama
+
+        from vot.utilities.cli import Painter
+
+        painted = colorama.Fore.RED + "text" + colorama.Style.RESET_ALL
+
+        self.assertEqual(Painter(False).paint("text", colorama.Fore.RED), "text")
+        self.assertEqual(Painter(True).paint("text", colorama.Fore.RED), painted)
+
+    def test_sequence_listing_marks_inferred_lengths(self) -> None:
+        import contextlib
+        import io
+
+        from vot.dataset.preparation import SequenceInfo
+        from vot.utilities.cli import Painter, SequenceListPrinter
+
+        infos = [SequenceInfo("declared", True, ["color"], 20, None, True),
+                 SequenceInfo("inferred", True, [], None, 300, False)]
+
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            SequenceListPrinter("/data", infos, Painter(False)).print()
+
+        lines = printed.getvalue().splitlines()
+        self.assertEqual(lines[1], "Sequences in /data (2)")
+        self.assertEqual(lines[3], "  declared   color       20 frames   groundtruth")
+        self.assertEqual(lines[4], "  inferred   -       ~  300 frames   no groundtruth")
+        self.assertTrue(lines[6].startswith("  ~ frame count inferred"))
