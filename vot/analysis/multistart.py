@@ -15,8 +15,9 @@ from vot.dataset.proxy import FrameMapSequence
 from vot.experiment import Experiment
 from vot.experiment.multistart import MultiStartExperiment, find_anchors
 from vot.region import calculate_overlaps
-from vot.analysis import MissingResultsException, Measure, Result, Plot, Analysis, Axes, \
+from vot.analysis import MissingResultsException, Measure, Result, Plot, Analysis, \
     Sorting, SeparableAnalysis, Curve, Point, SequenceAggregator
+from vot.analysis.eao import EAOScoreBase
 from vot.utilities.data import Grid
 
 def compute_eao_partial(overlaps: list[list[float]], success: list[bool], curve_length: int) -> tuple[list[float], list[float]]:
@@ -315,52 +316,11 @@ class EAOCurve(SequenceAggregator):
 
         return [eao_ / w_ if w_ > 0 else 0 for eao_, w_ in zip(eao_curve, eao_weights)],
 
-class EAOScore(Analysis):
+class EAOScore(EAOScoreBase):
     """This analysis computes the expected average overlap score for the multistart
     experiment.
 
     It does this by computing the EAO curve and then integrating it.
     """
 
-    experiment_type = MultiStartExperiment
-
-    low = Integer()
-    high = Integer()
     eaocurve = Include(EAOCurve)
-
-    @property
-    def _title_default(self) -> str:
-        """Title of the analysis."""
-        return "EAO analysis"
-
-    def describe(self) -> tuple[Result | None, ...]:
-        """Return the description of the analysis."""
-        return Measure("Expected average overlap", "EAO", minimal=0, maximal=1, direction=Sorting.DESCENDING),
-
-    def dependencies(self) -> TSequence[Analysis]:
-        """Return the dependencies of the analysis."""
-        return (self.eaocurve,)
-
-    def compute(self, experiment: Experiment, trackers: list[Tracker], sequences: list[Sequence], dependencies: list[Grid]) -> Grid:
-        """Compute the analysis for multiple sequences. The sequences must contain at
-        least one anchor.
-
-        :param experiment: Experiment.
-        :type experiment: Experiment
-        :param trackers: List of trackers.
-        :type trackers: list[Tracker]
-        :param sequences: List of sequences.
-        :type sequences: list[Sequence]
-        :param dependencies: List of dependencies.
-        :type dependencies: list[Grid]
-
-        :returns: Grid of results.
-        :rtype: Grid"""
-
-        return dependencies[0].foreach(lambda x, i, j: (float(np.mean(x[0][self.low:self.high + 1])), ))
-
-    @property
-    def axes(self) -> Axes:
-        """Return the axes of the analysis."""
-        return Axes.TRACKERS
-

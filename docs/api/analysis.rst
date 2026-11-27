@@ -14,6 +14,9 @@ enables efficient execution of large-scale evaluations.
    :members:
    :private-members: _object_trajectories
 
+.. automodule:: vot.analysis.eao
+   :members:
+
 Accuracy analysis
 -----------------
 

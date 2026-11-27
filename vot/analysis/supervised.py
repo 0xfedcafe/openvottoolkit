@@ -2,7 +2,7 @@
 Accuracy-Robustness and EAO as defined in VOT papers."""
 
 import math
-from typing import Sequence as TSequence, Any
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
@@ -14,8 +14,9 @@ from vot.dataset import Sequence
 from vot.experiment import Experiment
 from vot.experiment.multirun import SupervisedExperiment
 from vot.region import Region, SpecialCode, calculate_overlaps
-from vot.analysis import MissingResultsException, Measure, Result, Point, is_special, Plot, Analysis, \
-    Sorting, SeparableAnalysis, SequenceAggregator, TrackerSeparableAnalysis, Axes
+from vot.analysis import MissingResultsException, Measure, Result, Point, is_special, Plot, \
+    Sorting, SeparableAnalysis, SequenceAggregator, TrackerSeparableAnalysis
+from vot.analysis.eao import EAOScoreBase
 from vot.utilities.data import Grid
 
 def compute_accuracy(trajectory: list[Region], sequence: Sequence, burnin: int = 10,
@@ -331,50 +332,15 @@ class EAOCurve(TrackerSeparableAnalysis):
         min_length = max(len(s) for s in sequence)
         return compute_eao_curve(overlaps_all, weights_all, success_all, min_length),
 
-class EAOScore(Analysis):
+class EAOScore(EAOScoreBase):
     """Expected Average Overlap score analysis.
 
     The analysis is computed as an average of EAO scores over multiple sequences.
     """
 
-    experiment_type = SupervisedExperiment
-
     eaocurve = Include(EAOCurve)
-    low = Integer()
-    high = Integer()
 
-    @property
-    def _title_default(self) -> str:
-        """Returns title of the analysis."""
-        return "EAO analysis"
-
-    def describe(self) -> tuple[Result | None, ...]:
-        """Returns description of the analysis."""
-        return Measure("Expected average overlap", "EAO", 0, 1, Sorting.DESCENDING),
-
-    def dependencies(self) -> TSequence[Analysis]:
-        """Returns dependencies of the analysis."""
-        return (self.eaocurve,)
-
-    def compute(self, experiment: Experiment, trackers: list[Tracker], sequences: list[Sequence], dependencies: list[Grid]) -> Grid:
-        """Computes expected average overlap of a tracker on a given sequence.
-
-        :param experiment: Experiment.
-        :type experiment: Experiment
-        :param trackers: List of trackers.
-        :type trackers: list[Tracker]
-        :param sequences: List of sequences.
-        :type sequences: list[Sequence]
-        :param dependencies: Dependencies.
-        :type dependencies: list[Grid]
-
-        :returns: Expected average overlap.
-        :rtype: Grid"""
-        # nanmean: NaN columns mean the definition removed all segments there
-        # (a never-failing tracker past its longest success).
-        return dependencies[0].foreach(lambda x, i, j: (float(np.nanmean(x[0][self.low:self.high + 1])), ))
-
-    @property
-    def axes(self) -> Axes:
-        """Returns axes of the analysis."""
-        return Axes.TRACKERS
+    def _mean(self, interval: Any) -> float:
+        """The mean over the defined part of the curve. NaN columns mean the definition
+        removed all segments there (a never-failing tracker past its longest success)."""
+        return float(np.nanmean(interval))
