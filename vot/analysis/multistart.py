@@ -1,6 +1,8 @@
 """This module contains the implementation of the accuracy-robustness analysis and EAO
 analysis for the multistart experiment."""
 
+from collections.abc import Iterator
+from dataclasses import dataclass
 from typing import Sequence as TSequence, Any
 
 import numpy as np
@@ -49,9 +51,31 @@ def compute_eao_partial(overlaps: list[list[float]], success: list[bool], curve_
     phi = [p / a if a > 0 else 0.0 for p, a in zip(phi, active)]
     return phi, active
 
-class AccuracyRobustness(SeparableAnalysis):
-    """This analysis computes accuracy and robustness measures for the multistart
-    experiment."""
+@dataclass(frozen=True)
+class AnchorRun:
+    """One run of a multistart experiment: from an anchor to an end of the sequence."""
+
+    anchor: int
+    """Frame of the sequence the run starts at."""
+
+    length: int
+    """Number of frames of the run."""
+
+    overlaps: list[float]
+    """Overlap with the groundtruth in every frame of the run."""
+
+    progress: int
+    """Frames the tracker held on for; ``length`` if it did not fail."""
+
+    @property
+    def tracked_overlap(self) -> float:
+        """Sum of the overlaps until the tracker failed."""
+        return sum(self.overlaps[0:self.progress])
+
+
+class _AnchorAnalysis(SeparableAnalysis):
+    """Base of the analyses of the runs of a multistart experiment on one sequence.
+    Holds their options and reads the runs."""
 
     experiment_type = MultiStartExperiment
 
@@ -61,36 +85,27 @@ class AccuracyRobustness(SeparableAnalysis):
     threshold = Float(default=0.1, val_min=0, val_max=1)
     ignore_masks = String(default="_ignore", description="Object ID used to get ignore masks.")
 
-    @property
-    def _title_default(self) -> str:
-        """Title of the analysis."""
-        return "AR Analysis"
+    def _progress(self, proxy: Sequence, overlaps: list[float]) -> int:
+        """Number of frames until the tracker failed: its overlap stayed at the threshold
+        or below for ``grace`` frames in a row with the target in view."""
+        grace = self.grace
 
-    def describe(self) -> tuple[Result | None, ...]:
-        """Return the description of the analysis."""
-        return Measure("Accuracy", "A", minimal=0, maximal=1, direction=Sorting.DESCENDING), \
-             Measure("Robustness", "R", minimal=0, direction=Sorting.DESCENDING), \
-             Point("AR plot", dimensions=2, abbreviation="AR",
-                minimal=(0, 0), maximal=(1, 1), labels=("Robustness", "Accuracy"), trait="ar"), \
-             None, None
+        for j, overlap in enumerate(overlaps):
+            gt_j = proxy.groundtruth(j)
+            if overlap <= self.threshold and gt_j is not None and not gt_j.is_empty():
+                grace = grace - 1
+                if grace == 0:
+                    return j + 1 - self.grace  # subtract since we need actual point of the failure
+            else:
+                grace = self.grace
 
-    def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: Sequence, dependencies: list[Grid]) -> tuple[Any, ...]:
-        """Compute the accuracy-robustness for each sequence.
+        return len(proxy)
 
-        :param experiment: Experiment.
-        :type experiment: Experiment
-        :param tracker: Tracker.
-        :type tracker: Tracker
-        :param sequence: Sequence.
-        :type sequence: Sequence
-        :param dependencies: List of dependencies.
-        :type dependencies: list[Grid]
+    def _runs(self, experiment: MultiStartExperiment, tracker: Tracker, sequence: Sequence) -> Iterator[AnchorRun]:
+        """The runs of a tracker on a sequence: forward from every anchor, then backward.
 
-        :returns: Accuracy, robustness, AR curve, robustness, length of the sequence.
-        :rtype: tuple[Any, ...]"""
-
-        assert isinstance(experiment, MultiStartExperiment)
-
+        :raises RuntimeError: If the sequence has no anchors.
+        :raises MissingResultsException: If a run is not stored."""
         results = experiment.results(tracker, sequence)
 
         forward, backward = find_anchors(sequence, experiment.anchor)
@@ -98,9 +113,6 @@ class AccuracyRobustness(SeparableAnalysis):
         if not forward and not backward:
             raise RuntimeError("Sequence does not contain any anchors")
 
-        robustness: float = 0.0
-        accuracy: float = 0.0
-        total: int = 0
         for i, reverse in [(f, False) for f in forward] + [(f, True) for f in backward]:
             name = "%s_%08d" % (sequence.name, i)
 
@@ -121,22 +133,42 @@ class AccuracyRobustness(SeparableAnalysis):
 
             overlaps = calculate_overlaps(trajectory.regions(), proxy_groundtruth, proxy.size if self.bounded else None, ignore=masks)
 
-            grace = self.grace
-            progress = len(proxy)
+            yield AnchorRun(i, len(proxy), overlaps, self._progress(proxy, overlaps))
 
-            for j, overlap in enumerate(overlaps):
-                gt_j = proxy.groundtruth(j)
-                if overlap <= self.threshold and gt_j is not None and not gt_j.is_empty():
-                    grace = grace - 1
-                    if grace == 0:
-                        progress = j + 1 - self.grace  # subtract since we need actual point of the failure
-                        break
-                else:
-                    grace = self.grace
 
-            robustness += progress  # simplified original equation: len(proxy) * (progress / len(proxy))
-            accuracy += sum(overlaps[0:progress])
-            total += len(proxy)
+class AccuracyRobustness(_AnchorAnalysis):
+    """This analysis computes accuracy and robustness measures for the multistart
+    experiment."""
+
+    @property
+    def _title_default(self) -> str:
+        """Title of the analysis."""
+        return "AR Analysis"
+
+    def describe(self) -> tuple[Result | None, ...]:
+        """Return the description of the analysis."""
+        return Measure("Accuracy", "A", minimal=0, maximal=1, direction=Sorting.DESCENDING), \
+             Measure("Robustness", "R", minimal=0, direction=Sorting.DESCENDING), \
+             Point("AR plot", dimensions=2, abbreviation="AR",
+                minimal=(0, 0), maximal=(1, 1), labels=("Robustness", "Accuracy"), trait="ar"), \
+             None, None
+
+    def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: Sequence, dependencies: list[Grid]) -> tuple[Any, ...]:
+        """Compute the accuracy-robustness for each sequence.
+
+        :returns: Accuracy, robustness, AR curve, robustness, length of the sequence.
+        :rtype: tuple[Any, ...]"""
+
+        assert isinstance(experiment, MultiStartExperiment)
+
+        robustness: float = 0.0
+        accuracy: float = 0.0
+        total: int = 0
+
+        for run in self._runs(experiment, tracker, sequence):
+            robustness += run.progress  # simplified original equation: len(proxy) * (progress / len(proxy))
+            accuracy += run.tracked_overlap
+            total += run.length
 
         ar = (robustness / total, accuracy / robustness if robustness > 0 else 0.0)
 
@@ -173,17 +205,9 @@ class AverageAccuracyRobustness(SequenceAggregator):
 
         return total_accuracy / weight_accuracy, total_robustness / weight_robustness, ar, weight_accuracy, weight_robustness
 
-class MultiStartFragments(SeparableAnalysis):
+class MultiStartFragments(_AnchorAnalysis):
     """This analysis computes per-fragment success and accuracy curves for the
     multistart experiment."""
-
-    experiment_type = MultiStartExperiment
-
-    burnin = Integer(default=10, val_min=0)
-    grace = Integer(default=10, val_min=0)
-    bounded = Boolean(default=True)
-    threshold = Float(default=0.1, val_min=0, val_max=1)
-    ignore_masks = String(default="_ignore", description="Object ID used to get ignore masks.")
 
     @property
     def _title_default(self) -> str:
@@ -198,80 +222,26 @@ class MultiStartFragments(SeparableAnalysis):
         """Compute the analysis for a single sequence. The sequence must contain at
         least one anchor.
 
-        :param experiment: Experiment.
-        :type experiment: Experiment
-        :param tracker: Tracker.
-        :type tracker: Tracker
-        :param sequence: Sequence.
-        :type sequence: Sequence
-        :param dependencies: List of dependencies.
-        :type dependencies: list[Grid]
-
-        :returns: Results of the analysis.
+        :returns: The success and the accuracy of every run, by the position of its anchor.
         :rtype: tuple[Any, ...]"""
 
         assert isinstance(experiment, MultiStartExperiment)
 
-        results = experiment.results(tracker, sequence)
-
-        forward, backward = find_anchors(sequence, experiment.anchor)
-
-        if not forward and not backward:
-            raise RuntimeError("Sequence does not contain any anchors")
-
         accuracy: list[tuple[float, float]] = []
         success: list[tuple[float, float]] = []
 
-        for i, reverse in [(f, False) for f in forward] + [(f, True) for f in backward]:
-            name = "%s_%08d" % (sequence.name, i)
+        for run in self._runs(experiment, tracker, sequence):
+            position = run.anchor / len(sequence)
 
-            if not Trajectory.exists(results, name):
-                raise MissingResultsException()
-
-            if reverse:
-                proxy: Sequence = FrameMapSequence(sequence, list(reversed(range(0, i + 1))))
-            else:
-                proxy = FrameMapSequence(sequence, list(range(i, len(sequence))))
-
-            trajectory = Trajectory.read(results, name)
-
-            masks = proxy.object(self.ignore_masks)
-
-            proxy_groundtruth = proxy.groundtruth()
-            assert proxy_groundtruth is not None, f"Missing groundtruth for proxy sequence {name}"
-
-            overlaps = calculate_overlaps(trajectory.regions(), proxy_groundtruth, proxy.size if self.bounded else None, ignore=masks)
-
-            grace = self.grace
-            progress = len(proxy)
-
-            for j, overlap in enumerate(overlaps):
-                gt_j = proxy.groundtruth(j)
-                if overlap <= self.threshold and gt_j is not None and not gt_j.is_empty():
-                    grace = grace - 1
-                    if grace == 0:
-                        progress = j + 1 - self.grace  # subtract since we need actual point of the failure
-                        break
-                else:
-                    grace = self.grace
-
-            success.append((i / len(sequence), progress / len(proxy)))
-            accuracy.append((i / len(sequence), sum(overlaps[0:progress]) / len(proxy)))
+            success.append((position, run.progress / run.length))
+            accuracy.append((position, run.tracked_overlap / run.length))
 
         return success, accuracy
 
 # TODO: remove high
-class EAOCurves(SeparableAnalysis):
+class EAOCurves(_AnchorAnalysis):
     """This analysis computes the expected average overlap curve for the multistart
     experiment."""
-
-    experiment_type = MultiStartExperiment
-
-    burnin = Integer(default=10, val_min=0)
-    grace = Integer(default=10, val_min=0)
-    bounded = Boolean(default=True)
-    threshold = Float(default=0.1, val_min=0, val_max=1)
-    ignore_masks = String(default="_ignore", description="Object ID used to get ignore masks.")
 
     high = Integer()
 
@@ -288,71 +258,24 @@ class EAOCurves(SeparableAnalysis):
         """Compute the analysis for a single sequence. The sequence must contain at
         least one anchor.
 
-        :param experiment: Experiment.
-        :type experiment: Experiment
-        :param tracker: Tracker.
-        :type tracker: Tracker
-        :param sequence: Sequence.
-        :type sequence: Sequence
-        :param dependencies: List of dependencies.
-        :type dependencies: list[Grid]
-
-        :returns: Results of the analysis.
+        :returns: The EAO curve of the sequence with its active counts, and its weight.
         :rtype: tuple[Any, ...]"""
-        
+
         assert isinstance(experiment, MultiStartExperiment)
-
-        results = experiment.results(tracker, sequence)
-
-        forward, backward = find_anchors(sequence, experiment.anchor)
-
-        if len(forward) == 0 and len(backward) == 0:
-            raise RuntimeError("Sequence does not contain any anchors")
 
         overlaps_all: list[list[float]] = []
         success_all: list[bool] = []
 
-        for i, reverse in [(f, False) for f in forward] + [(f, True) for f in backward]:
-            name = "%s_%08d" % (sequence.name, i)
+        for run in self._runs(experiment, tracker, sequence):
+            overlaps = run.overlaps
+            failed = run.progress < len(overlaps)
 
-            if not Trajectory.exists(results, name):
-                raise MissingResultsException()
-
-            if reverse:
-                proxy: Sequence = FrameMapSequence(sequence, list(reversed(range(0, i + 1))))
-            else:
-                proxy = FrameMapSequence(sequence, list(range(i, len(sequence))))
-
-            trajectory = Trajectory.read(results, name)
-
-            masks = proxy.object(self.ignore_masks)
-
-            proxy_groundtruth = proxy.groundtruth()
-            assert proxy_groundtruth is not None, f"Missing groundtruth for proxy sequence {name}"
-
-            overlaps = calculate_overlaps(trajectory.regions(), proxy_groundtruth, proxy.size if self.bounded else None, ignore=masks)
-
-            grace = self.grace
-            progress = len(proxy)
-
-            for j, overlap in enumerate(overlaps):
-                gt_j = proxy.groundtruth(j)
-                if overlap <= self.threshold and gt_j is not None and not gt_j.is_empty():
-                    grace = grace - 1
-                    if grace == 0:
-                        progress = j + 1 - self.grace  # subtract since we need actual point of the failure
-                        break
-                else:
-                    grace = self.grace
-
-            succeeded = True
-            if progress < len(overlaps):
-                # tracker has failed during this run
-                overlaps[progress:] = (len(overlaps) - progress) * [0.0]
-                succeeded = False
+            if failed:
+                # A tracker that failed during the run scores zero from there on.
+                overlaps = overlaps[:run.progress] + (len(overlaps) - run.progress) * [0.0]
 
             overlaps_all.append(overlaps)
-            success_all.append(succeeded)
+            success_all.append(not failed)
 
         return compute_eao_partial(overlaps_all, success_all, self.high), 1
 
