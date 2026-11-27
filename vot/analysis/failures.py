@@ -253,7 +253,14 @@ class SequenceFailureCurve(SeparableAnalysis):
         return cumulative_robustness.tolist(), cumulative_failures.tolist(), cumulative_crashes.tolist(), length
 
 
-def _extent(region: Region | None) -> tuple[float, float, float] | None:
+#: Default bin edges of :class:`FailureStates`: box diagonals in pixels, and shifts per
+#: frame as a fraction of the diagonal, taken over the last ``MOTION_WINDOW`` frames.
+SIZE_BINS = (4, 6, 8, 10, 12, 16, 20, 28, 40, 60)
+MOTION_BINS = (0.02, 0.05, 0.1, 0.2, 0.4, 0.8)
+MOTION_WINDOW = 5
+
+
+def region_extent(region: Region | None) -> tuple[float, float, float] | None:
     """Centre and diagonal ``(x, y, diagonal)`` of the bounding box of a region,
     or ``None`` if the region has no shape."""
     if not isinstance(region, Shape):
@@ -285,7 +292,7 @@ def target_state(groundtruth: TSequence[Region | None], window: int) -> tuple[np
     diagonal = np.full(frames, np.nan)
     centre = np.full((frames, 2), np.nan)
     for frame, region in enumerate(groundtruth):
-        extent = _extent(region)
+        extent = region_extent(region)
         if extent is not None:
             centre[frame] = extent[:2]
             diagonal[frame] = extent[2]
@@ -327,11 +334,11 @@ class FailureStates(SeparableAnalysis):
     the target out of view are in the totals only.
     """
 
-    size_bins = List(Float(val_min=0), default=[4, 6, 8, 10, 12, 16, 20, 28, 40, 60],
+    size_bins = List(Float(val_min=0), default=list(SIZE_BINS),
                      description="Edges of the size bins: diagonal of the target, in pixels, ascending.")
-    motion_bins = List(Float(val_min=0), default=[0.02, 0.05, 0.1, 0.2, 0.4, 0.8],
+    motion_bins = List(Float(val_min=0), default=list(MOTION_BINS),
                        description="Edges of the motion bins: shift per frame as a fraction of the diagonal, ascending.")
-    window = Integer(default=5, val_min=1, description="Frames over which the largest shift is taken.")
+    window = Integer(default=MOTION_WINDOW, val_min=1, description="Frames over which the largest shift is taken.")
 
     def compatible(self, experiment: Experiment) -> bool:
         """Check if the experiment is compatible with the analysis."""

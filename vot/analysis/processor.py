@@ -542,6 +542,41 @@ class AnalysisFuture(Future):
         """Gets a string representation of the future."""
         return "<AnalysisFuture key={}>".format(self.key)
 
+#: Results kept by the in-memory analysis cache.
+ANALYSIS_CACHE_SIZE = 1000
+
+
+def create_executor(debug: bool = False) -> Executor:
+    """The executor analyses run on: a process pool if ``worker_pool_size`` asks for one,
+    otherwise a single thread, or a :class:`DebugExecutor` when debugging."""
+    from vot import config
+
+    if config.worker_pool_size != 1:
+        from concurrent.futures import ProcessPoolExecutor
+        from vot.utilities import arm_parent_watchdog
+        return ProcessPoolExecutor(config.worker_pool_size, initializer=arm_parent_watchdog)
+
+    if debug:
+        logging.getLogger("concurrent.futures").setLevel(logging.DEBUG)
+        return DebugExecutor()
+
+    from vot.utilities import ThreadPoolExecutor as ToolkitThreadPool
+    return ToolkitThreadPool(1)
+
+
+def create_cache(workspace: "Workspace") -> Cache:
+    """The cache of analysis results: in the workspace if ``persistent_cache`` is set,
+    otherwise in memory."""
+    from vot import config
+
+    if config.persistent_cache:
+        from vot.workspace.storage import Cache as StorageCache
+        return StorageCache(workspace.storage.substorage("cache").substorage("analysis"))
+
+    from cachetools import LRUCache
+    return LRUCache(ANALYSIS_CACHE_SIZE)
+
+
 class AnalysisProcessor(object):
     """A processor that computes analyses."""
 
@@ -853,7 +888,7 @@ class AnalysisProcessor(object):
             from vot.utilities import ThreadPoolExecutor as _ToolkitThreadPool
             from cachetools import LRUCache
             executor: Executor = _ToolkitThreadPool(1)
-            cache: Cache = LRUCache(1000)
+            cache: Cache = LRUCache(ANALYSIS_CACHE_SIZE)
             processor = AnalysisProcessor(executor, cache)
             AnalysisProcessor._context.analysis_processor = processor
 

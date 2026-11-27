@@ -22,19 +22,16 @@ from matplotlib.figure import Figure
 from vot import toolkit_version, check_debug, get_logger
 from vot.dataset import Sequence
 from vot.report import Legend, StyleManager, Table, Plot, Video, VegaSpec
-from vot.report.common import format_value, read_resource, merge_repeats
+from vot.report.common import ORDER_MARKS, format_value, read_resource, merge_repeats
 from vot.report.overlay import OverlayVideo
 from vot.tracker import Tracker
 from vot.utilities import Progress
-from vot.utilities.data import Grid
 from vot.workspace import Storage
 
 logger = get_logger()
 
 #: A report item that is shown in a box of its own.
 Item = Plot | Video | VegaSpec
-
-ORDER_CLASSES = {1: "first", 2: "second", 3: "third"}
 
 REPORT_FILE = "report.html"
 TOOLKIT_URL = "https://github.com/votchallenge/toolkit"
@@ -60,44 +57,10 @@ def insert_cell(value: object, order: int | None) -> None:
     """Inserts a cell into the data table."""
     attributes: dict[str, Any] = dict(data_sort_value=order, data_value=value)
 
-    if order in ORDER_CLASSES:
-        attributes["cls"] = ORDER_CLASSES[order]
+    if order in ORDER_MARKS:
+        attributes["cls"] = ORDER_MARKS[order]
 
     td(format_value(value), **attributes)
-
-
-def table_cell(value: object) -> str:
-    """Returns the text of a header cell of the data table."""
-    if isinstance(value, str):
-        return value
-    if isinstance(value, Tracker):
-        return value.label
-    if isinstance(value, Sequence):
-        return value.name
-    return format_value(value)
-
-
-def grid_table(data: Grid, rows: list[str], columns: list[str]) -> table:
-    """Generates a table from a grid object."""
-    assert data.dimensions == 2
-    assert data.size(0) == len(rows) and data.size(1) == len(columns)
-
-    with table() as element:
-        with thead():
-            with tr():
-                th()
-                for column in columns:
-                    th(table_cell(column))
-
-        with tbody():
-            for index, row in enumerate(rows):
-                with tr():
-                    th(table_cell(row))
-                    for value in data.row(index):
-                        single = isinstance(value, tuple) and len(value) == 1
-                        insert_cell(value[0] if single else value, None)
-
-    return element
 
 
 def insert_svg(figure: Figure) -> None:
@@ -498,7 +461,7 @@ class HtmlReport:
         for item in items:
             if isinstance(item, Table):
                 self._table.render(item)
-            elif isinstance(item, (Plot, Video, VegaSpec)):
+            elif isinstance(item, Item):
                 self._box.render(item)
             else:
                 logger.warning("Unsupported report item type %s", item)

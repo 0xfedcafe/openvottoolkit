@@ -9,8 +9,9 @@ their sizes and colours.
 from bisect import bisect_right
 from collections.abc import MutableMapping
 from dataclasses import dataclass, field
-from typing import Any, NamedTuple
+from typing import NamedTuple
 
+import cv2
 import numpy as np
 import numpy.typing as npt
 
@@ -18,7 +19,6 @@ from vot.dataset import FrameList
 from vot.region import Region
 from vot.region.shapes import Shape
 from vot.report import ObjectVideo, Traits
-from vot.utilities.draw import Color
 
 Image = npt.NDArray[np.uint8]
 RGB = tuple[int, int, int]
@@ -64,15 +64,6 @@ class TextSize(NamedTuple):
     baseline: int
 
 
-def _opencv() -> Any:
-    """The OpenCV module, or ``None`` if it is not installed."""
-    try:
-        import cv2
-    except ImportError:
-        return None
-    return cv2
-
-
 def region_bounds(region: Region | None) -> tuple[int, int, int, int] | None:
     """Returns the ``(x1, y1, x2, y2)`` bounding box of a shape region, or ``None`` for
     special / empty regions that have no spatial extent."""
@@ -90,10 +81,9 @@ def region_bounds(region: Region | None) -> tuple[int, int, int, int] | None:
 class TextPainter:
     """Draws text onto an image, on a dark plate that keeps it legible on bright frames."""
 
-    def __init__(self, cv2: Any, image: Image, style: AnnotationStyle) -> None:
-        self._cv2 = cv2
-        self._font = getattr(cv2, "FONT_HERSHEY_SIMPLEX")
-        self._antialiased = getattr(cv2, "LINE_AA")
+    FONT = cv2.FONT_HERSHEY_SIMPLEX
+
+    def __init__(self, image: Image, style: AnnotationStyle) -> None:
         self._style = style
 
         self.image = image
@@ -104,16 +94,16 @@ class TextPainter:
         self.thickness = max(1, int(round(style.stroke * self.scale)))
 
     def measure(self, text: str, scale: float) -> TextSize:
-        (width, height), baseline = self._cv2.getTextSize(text, self._font, scale, self.thickness)
+        (width, height), baseline = cv2.getTextSize(text, self.FONT, scale, self.thickness)
         return TextSize(width, height, baseline)
 
     def write(self, image: Image, text: str, x: int, y: int, scale: float, color: RGB) -> None:
         """Puts a text with its baseline starting at ``(x, y)``, without a plate."""
-        self._cv2.putText(image, text, (x, y), self._font, scale, color, self.thickness, self._antialiased)
+        cv2.putText(image, text, (x, y), self.FONT, scale, color, self.thickness, cv2.LINE_AA)
 
     def fill(self, image: Image, corner: tuple[int, int], opposite: tuple[int, int], color: RGB) -> None:
         """Fills a rectangle."""
-        self._cv2.rectangle(image, corner, opposite, color, -1)
+        cv2.rectangle(image, corner, opposite, color, -1)
 
     def draw(self, text: str, x: int, y: int, scale: float, color: RGB | None = None) -> None:
         """Draws a text on a plate, with its baseline starting at ``(x, y)``."""
@@ -126,7 +116,7 @@ class TextPainter:
 
         plate = image.copy()
         self.fill(plate, corner, opposite, (0, 0, 0))
-        self._cv2.addWeighted(plate, opacity, image, round(1 - opacity, 6), 0, image)
+        cv2.addWeighted(plate, opacity, image, round(1 - opacity, 6), 0, image)
 
         self.write(image, text, x, y, scale, style.text if color is None else color)
 
@@ -291,11 +281,11 @@ class AnnotatedObjectVideo(ObjectVideo):
     def _box_label_color(self, key: str) -> RGB:
         """Returns the colour of the regions stored under ``key``."""
         try:
-            color = self._style(key).region_style().get("color")
+            color = self._style(key).region_color()
         except Exception:
             return self._annotation.text
 
-        if not isinstance(color, Color):
+        if color is None:
             return self._annotation.text
 
         red, green, blue, _ = color.to_int()
@@ -304,15 +294,11 @@ class AnnotatedObjectVideo(ObjectVideo):
     def render(self, frame: int) -> Image:
         image = super().render(frame)
 
-        cv2 = _opencv()
-        if cv2 is None:
-            return image
-
         # The array may be read-only; OpenCV needs a writable one.
         if not image.flags.writeable:
             image = np.copy(image)
 
-        painter = TextPainter(cv2, image, self._annotation)
+        painter = TextPainter(image, self._annotation)
 
         if not self._legend:
             self._draw_box_labels(painter, frame)

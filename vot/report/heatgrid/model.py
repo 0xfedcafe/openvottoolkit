@@ -38,6 +38,12 @@ STATE_COLOURS = {
     CellState.NODATA: "#f1f1f1",
 }
 
+#: The mark in a blocked cell.
+CROSS = "×"
+
+#: Panels per row of a grid.
+GRID_COLUMNS = 3
+
 
 @dataclass(frozen=True)
 class Scale:

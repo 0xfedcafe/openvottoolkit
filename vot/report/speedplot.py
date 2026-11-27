@@ -92,8 +92,7 @@ class SpeedPlot(LinePlot):
             return
 
         look = self._look
-        tracker_style = self._manager.plot_style(key)
-        gid = "vottracker_%d" % self._manager.legend(key).number(key)
+        tracker_style, gid = self._tracker_style(key)
 
         if self._window <= 1:
             self._axes.plot(data.frames, data.fps, gid=gid, **tracker_style.line_style())

@@ -3,8 +3,9 @@
 import io
 import typing
 from collections.abc import Iterable
-from datetime import datetime
 from threading import Condition, Thread
+
+from vot.utilities import timestamp
 
 if typing.TYPE_CHECKING:
     import numpy.typing as npt
@@ -455,7 +456,7 @@ def run_analysis(
                 raise ValueError("Unknown format '{}'".format(output_format))
 
             if name is None:
-                name = "{:%Y-%m-%dT%H-%M-%S.%f%z}".format(datetime.now())
+                name = timestamp()
 
             selected = list(workspace.dataset) if sequence_names is None else [s for s in workspace.dataset if s.name in sequence_names]
             storage = workspace.storage.substorage("analysis")

@@ -25,6 +25,8 @@ GROUNDTRUTH_FILE = "groundtruth.txt"
 LIST_FILE = "list.txt"
 #: Image file extensions recognised when scanning a sequence directory.
 IMAGE_EXTENSIONS = ("jpg", "jpeg", "png", "bmp", "tiff")
+#: Frame rate of a sequence whose metadata gives none, and of the videos made from it.
+DEFAULT_FPS = 30
 
 
 def frame_filename(index_1based: int) -> str:
@@ -116,7 +118,7 @@ def read_metadata(path: str | Path, *, coerce: bool = True, defaults: bool = Tru
                 metadata[key] = int(metadata[key])
 
     if defaults:
-        metadata.setdefault("fps", 30)
+        metadata.setdefault("fps", DEFAULT_FPS)
         metadata["root"] = str(path)
 
     return metadata

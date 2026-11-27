@@ -12,6 +12,8 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
+from vot.dataset.layout import DEFAULT_FPS
+
 Frame = npt.NDArray[np.uint8]
 
 #: Writer classes that raised in this process; they are not tried again.
@@ -21,7 +23,7 @@ _RUNTIME_BROKEN_WRITERS: set[type] = set()
 class VideoWriter:
     """Abstract interface for writing a stream of rendered frames."""
 
-    def __init__(self, filename: str, fps: int = 30) -> None:
+    def __init__(self, filename: str, fps: int = DEFAULT_FPS) -> None:
         """Initialize writer target and frame rate."""
         self._filename = filename
         self._fps = fps
@@ -51,7 +53,7 @@ class VideoWriterFFmpeg(VideoWriter):
     #: A key frame this often keeps seeking quick.
     KEYFRAME_SECONDS = 2
 
-    def __init__(self, filename: str, fps: int = 30, crf: int | None = None) -> None:
+    def __init__(self, filename: str, fps: int = DEFAULT_FPS, crf: int | None = None) -> None:
         """Initialize the writer.
 
         :param filename: Path to the output file.
@@ -131,7 +133,7 @@ class VideoWriterFFmpeg(VideoWriter):
 class VideoWriterScikitH264(VideoWriter):
     """FFmpeg-backed H.264 writer implemented via scikit-video."""
 
-    def __init__(self, filename: str, fps: int = 30) -> None:
+    def __init__(self, filename: str, fps: int = DEFAULT_FPS) -> None:
         super().__init__(filename, fps)
         self._writer: Any = None
 
@@ -174,7 +176,7 @@ class VideoWriterOpenCV(VideoWriter):
     }
     FALLBACK_CODECS = ("mp4v",)
 
-    def __init__(self, filename: str, fps: int = 30, codec: str | None = None) -> None:
+    def __init__(self, filename: str, fps: int = DEFAULT_FPS, codec: str | None = None) -> None:
         """Initialize OpenCV writer.
 
         :param filename: Path to the output file.
@@ -227,7 +229,7 @@ class VideoWriterOpenCV(VideoWriter):
 class VideoWriterGif(VideoWriter):
     """Pillow-backed writer for animated GIF output."""
 
-    def __init__(self, filename: str, fps: int = 30) -> None:
+    def __init__(self, filename: str, fps: int = DEFAULT_FPS) -> None:
         super().__init__(filename, fps)
         self._frames: list[Any] = []
 

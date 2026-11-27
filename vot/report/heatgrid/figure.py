@@ -9,9 +9,7 @@ from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 from matplotlib.patches import FancyBboxPatch, Patch
 
-from .model import STATE_COLOURS, CellState, Chart, Layout, Panel
-
-CROSS = "×"
+from .model import CROSS, GRID_COLUMNS, STATE_COLOURS, CellState, Chart, Layout, Panel
 
 
 @dataclass(frozen=True)
@@ -39,7 +37,7 @@ class FigureStyle:
     bands_band: float = 0.4
 
     # Size of a grid figure, in inches.
-    grid_columns: int = 3
+    grid_columns: int = GRID_COLUMNS
     grid_side: float = 1.0
     grid_panel_width: float = 4.0
     grid_frame: float = 1.2
@@ -170,7 +168,7 @@ class FigureChart:
 
         for panel in chart.panels:
             axis.text(-style.axis_margin, y - style.band_title_rise, panel.title.upper(), va="center",
-                      fontsize=style.band_title_font, fontweight="bold", color=style.muted)
+                      **self._axis_title(style.band_title_font))
             y += style.band_heading
 
             for row, name in enumerate(panel.rows):

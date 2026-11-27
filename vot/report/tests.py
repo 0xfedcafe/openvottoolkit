@@ -45,16 +45,6 @@ def _duck(cls: type) -> typing.Any:
     return cls
 
 
-class _FakeRegion:
-    """A minimal region exposing ``bounds()`` for diagonal computation."""
-
-    def __init__(self, width, height):
-        self._width, self._height = width, height
-
-    def bounds(self):
-        return (0, 0, self._width, self._height)
-
-
 @_duck
 class _FakeSequence:
     """A minimal sequence exposing ``name`` and ``groundtruth()``."""
@@ -64,7 +54,8 @@ class _FakeSequence:
         self._boxes = boxes or []
 
     def groundtruth(self, index=None):
-        return [_FakeRegion(w, h) for w, h in self._boxes]
+        from vot.region import Rectangle
+        return [Rectangle(0, 0, w, h) for w, h in self._boxes]
 
 
 @_duck
@@ -78,6 +69,39 @@ class _FakeTracker:
 
     def metadata(self, key):
         return self._category
+
+
+def _video_info(path: typing.Any) -> tuple[int, int, int, float]:
+    """Width, height, number of frames and frame rate of a video file."""
+    import cv2
+
+    capture = cv2.VideoCapture(str(path))
+    try:
+        return (int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)), int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT)),
+                int(capture.get(cv2.CAP_PROP_FRAME_COUNT)), float(capture.get(cv2.CAP_PROP_FPS)))
+    finally:
+        capture.release()
+
+
+class _CountGrid:
+    """Results of a count analysis: a one-value cell per ``(tracker, sequence)``."""
+
+    def __init__(self, cells):
+        self._cells = cells
+
+    def __getitem__(self, key):
+        return (self._cells[key],)
+
+
+def _supervised_experiment() -> typing.Any:
+    """A supervised experiment named ``exp`` that has results for every sequence."""
+    from unittest.mock import MagicMock
+    from vot.experiment.multirun import SupervisedExperiment
+
+    experiment = MagicMock(spec=SupervisedExperiment)
+    experiment.identifier = "exp"
+    experiment.gather.return_value = [object()]
+    return experiment
 
 
 class TestFailureHeatmap(unittest.TestCase):
@@ -148,34 +172,21 @@ class TestFailureHeatmap(unittest.TestCase):
         sum scales with the column population (e.g. 4 merged slices) rather than
         tracker behaviour."""
         import asyncio
-        from unittest.mock import MagicMock
 
-        from vot.experiment.multirun import SupervisedExperiment
         from vot.report import VegaSpec
         from vot.report.heatmap import FailureHeatmap
-
-        class _Grid:
-            def __init__(self, cells):
-                self._cells = cells
-
-            def __getitem__(self, key):
-                return (self._cells[key],)
 
         class _Stubbed(FailureHeatmap):
             async def _single_result(self, analysis, experiment, trackers, sequences):
                 if type(analysis).__name__ != "FailureCount":
                     return None
-                return _Grid({(0, 0): 1.0, (0, 1): 3.0, (0, 2): 5.0})
-
-        experiment = MagicMock(spec=SupervisedExperiment)
-        experiment.identifier = "exp"
-        experiment.gather.return_value = [object()]
+                return _CountGrid({(0, 0): 1.0, (0, 1): 3.0, (0, 2): 5.0})
 
         report = _Stubbed(axis="name", pattern=r"_(\d+)x")
         sequences = [_FakeSequence("a_1x"), _FakeSequence("b_1x"), _FakeSequence("c_2x")]
         trackers = [_FakeTracker("t0", "T0", "Cat")]
 
-        items = asyncio.run(report.perexperiment(experiment, trackers, sequences))
+        items = asyncio.run(report.perexperiment(_supervised_experiment(), trackers, sequences))
 
         spec = next(item for item in items if isinstance(item, VegaSpec)).spec
         cells = {value["Column"]: value["Shade"] for value in spec["data"]["values"]}
@@ -187,32 +198,20 @@ class TestFailureHeatmap(unittest.TestCase):
         given per-sequence counts and returns ``{identifier: {column: value}}`` in
         emission order."""
         import asyncio
-        from unittest.mock import MagicMock
 
-        from vot.experiment.multirun import SupervisedExperiment
         from vot.report import VegaSpec
         from vot.report.heatmap import FailureHeatmap
-
-        class _Grid:
-            def __init__(self, cells):
-                self._cells = cells
-
-            def __getitem__(self, key):
-                return (self._cells[key],)
 
         cells = {"FailureCount": failure_cells, "CrashCount": crash_cells}
 
         class _Stubbed(FailureHeatmap):
             async def _single_result(self, analysis, experiment, trackers, sequences):
-                return _Grid(cells[type(analysis).__name__])
-
-        experiment = MagicMock(spec=SupervisedExperiment)
-        experiment.identifier = "exp"
-        experiment.gather.return_value = [object()]
+                return _CountGrid(cells[type(analysis).__name__])
 
         report = _Stubbed(axis="name", pattern=r"_(\d+)x")
         sequences = [_FakeSequence("a_1x"), _FakeSequence("b_2x")]
-        items = asyncio.run(report.perexperiment(experiment, [_FakeTracker("t0", "T0", "Cat")], sequences))
+        items = asyncio.run(report.perexperiment(_supervised_experiment(), [_FakeTracker("t0", "T0", "Cat")],
+                                                 sequences))
 
         return {item.identifier: {v["Column"]: v["Shade"] for v in item.spec["data"]["values"]}
                 for item in items if isinstance(item, VegaSpec)}
@@ -575,10 +574,8 @@ class TestFailureRateHeatmap(unittest.TestCase):
 
     def test_report_sums_the_sequences_of_a_tracker(self):
         import asyncio
-        from unittest.mock import MagicMock
 
         from vot.analysis.failures import FailureStates
-        from vot.experiment.multirun import SupervisedExperiment
         from vot.report import Coverage, Plot
         from vot.report.heatmap import FailureRateHeatmap
 
@@ -601,13 +598,10 @@ class TestFailureRateHeatmap(unittest.TestCase):
                 asked.append((type(analysis).__name__, list(analysis.size_bins), list(analysis.motion_bins), analysis.window))
                 return _Grid()
 
-        experiment = MagicMock(spec=SupervisedExperiment)
-        experiment.identifier = "exp"
-        experiment.gather.return_value = [object()]
-
         report = _Stubbed(size_bins=[10], motion_bins=[0.5], joint_size_bins=[10], minimum=100, window=3, sequences="^keep")
         sequences = [_FakeSequence("keep_a"), _FakeSequence("keep_b"), _FakeSequence("keep_c"), _FakeSequence("other")]
-        items = asyncio.run(report.perexperiment(experiment, [_FakeTracker("t0", "T0", "Cat")], sequences))
+        items = asyncio.run(report.perexperiment(_supervised_experiment(), [_FakeTracker("t0", "T0", "Cat")],
+                                                 sequences))
 
         # The analysis gets the bins of the report and the selected sequences.
         self.assertEqual(asked, [("FailureStates", [10.0], [0.5], 3)])
@@ -923,13 +917,8 @@ class TestPreviewVideoReports(_ThreeTrackerWorkspace):
     @staticmethod
     def _size(path: typing.Any) -> tuple[int, int, int]:
         """Width, height and number of frames of a video file."""
-        import cv2
-        capture = cv2.VideoCapture(str(path))
-        try:
-            return (int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)), int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT)),
-                    int(capture.get(cv2.CAP_PROP_FRAME_COUNT)))
-        finally:
-            capture.release()
+        width, height, frames, _ = _video_info(path)
+        return width, height, frames
 
     def test_interactive_preview_stores_frames_once_and_regions_beside_them(self):
         import json
@@ -1162,20 +1151,14 @@ class TestFFmpegWriter(unittest.TestCase):
         import os
         import tempfile
 
-        import cv2
-
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "video.mp4")
             self._write(path, None)
-            capture = cv2.VideoCapture(path)
-            try:
-                # 63 x 47 is padded to even sides; the frame count is unchanged.
-                self.assertEqual(int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)), 64)
-                self.assertEqual(int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT)), 48)
-                self.assertEqual(int(capture.get(cv2.CAP_PROP_FRAME_COUNT)), 12)
-                self.assertAlmostEqual(capture.get(cv2.CAP_PROP_FPS), 25.0, places=3)
-            finally:
-                capture.release()
+            width, height, frames, fps = _video_info(path)
+
+            # 63 x 47 is padded to even sides; the frame count is unchanged.
+            self.assertEqual((width, height, frames), (64, 48, 12))
+            self.assertAlmostEqual(fps, 25.0, places=3)
 
     def test_a_higher_rate_factor_gives_a_smaller_file(self):
         import os

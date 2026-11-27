@@ -10,6 +10,7 @@ import logging
 import inspect
 import time
 import concurrent.futures as futures
+from datetime import datetime
 from logging import Formatter, LogRecord
 from types import TracebackType
 
@@ -396,6 +397,15 @@ def to_logical(val: typing.Any) -> bool:
     if isinstance(val, str):
         return val.lower() in ['true', '1', 't', 'y', 'yes']
     return bool(val)
+
+#: Time stamps in the names of outputs the user did not name: result archives, analyses, logs.
+TIMESTAMP_FORMAT = "{:%Y-%m-%dT%H-%M-%S.%f%z}"
+
+
+def timestamp(moment: datetime | None = None) -> str:
+    """A time stamp that can be part of a file name; of now if no moment is given."""
+    return TIMESTAMP_FORMAT.format(moment or datetime.now())
+
 
 def format_size(num: float, suffix: str = "B") -> str:
     """Formats the given number as a human-readable size string.

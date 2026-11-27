@@ -13,7 +13,7 @@ from vot import toolkit_version, get_logger
 from vot.tracker import Tracker
 from vot.dataset import Sequence
 from vot.workspace import Storage
-from vot.report.common import format_value, read_resource, merge_repeats
+from vot.report.common import ORDER_MARKS, format_value, read_resource, merge_repeats
 from vot.report import StyleManager, Plot, Table, VegaSpec
 
 TRACKER_GROUP = "default"
@@ -78,13 +78,11 @@ def generate_latex_document(
     metadata = metadata or dict()
     del sequences  # not consumed here (reports already contain per-sequence info)
 
-    order_marks = {1: "first", 2: "second", 3: "third"}
-
     def format_cell(value: object, order: int | None) -> str | Command:
         """Formats a cell in the data table."""
         cell = format_value(value)
-        if order in order_marks:
-            cell = Command(order_marks[order], cell)
+        if order in ORDER_MARKS:
+            cell = Command(ORDER_MARKS[order], cell)
         return cell
 
     logger = get_logger()

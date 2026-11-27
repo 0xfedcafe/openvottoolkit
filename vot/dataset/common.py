@@ -13,7 +13,7 @@ from pathlib import Path
 import cv2
 
 from vot.dataset import Channel, DatasetException, Sequence, BasedSequence, PatternFileListChannel, SequenceData, pad_to_length
-from vot.dataset.layout import (DEFAULT_FRAME_MASK, GROUNDTRUTH_FILE, METADATA_FILE,
+from vot.dataset.layout import (DEFAULT_FPS, DEFAULT_FRAME_MASK, GROUNDTRUTH_FILE, METADATA_FILE,
                                 SequenceList, detect_frame_pattern, read_metadata,
                                 write_metadata)
 from vot.region.io import write_trajectory, read_trajectory
@@ -175,7 +175,7 @@ def read_sequence_legacy(path: str | Path) -> Sequence | None:
         return None
 
     # ``length`` is inferred by ``_read_data`` from the files.
-    metadata: dict = dict(fps=30, format="default")
+    metadata: dict = dict(fps=DEFAULT_FPS, format="default")
     metadata["channel.default"] = "color"
     metadata["root"] = str(path)
     metadata["length"] = None
@@ -390,7 +390,7 @@ def write_sequence(directory: str | Path, sequence: Sequence, preserve_layout: b
     if isinstance(source_metadata, Mapping):
         metadata.update({k: v for k, v in source_metadata.items() if k != "root"})
     metadata["channel.default"] = sequence.metadata("channel.default", "color")
-    metadata["fps"] = sequence.metadata("fps", 30)
+    metadata["fps"] = sequence.metadata("fps", DEFAULT_FPS)
     metadata["length"] = len(sequence)
 
     root = source_metadata.get("root") if isinstance(source_metadata, Mapping) else None

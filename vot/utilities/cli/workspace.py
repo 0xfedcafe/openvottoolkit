@@ -3,7 +3,6 @@ evaluation, analysis, reports and the packaging of results."""
 
 import argparse
 import io
-import logging
 import os
 import sys
 import zipfile
@@ -16,12 +15,11 @@ import yaml
 
 from vot import get_logger, toolkit_version
 from vot.report import ReportConfiguration
-from vot.utilities import Progress
+from vot.utilities import Progress, timestamp
 from vot.utilities.io import touch
 
 from .base import (Command, add_experiments_filter, add_sequences_filter, add_workspace_option, comma_separated,
-                   load_workspace, names_filter, resolve_trackers, sequences_directory, timestamp,
-                   trackers_or_stored)
+                   load_workspace, names_filter, resolve_trackers, sequences_directory, trackers_or_stored)
 
 if TYPE_CHECKING:
     from vot.tracker import Tracker
@@ -34,9 +32,6 @@ CUSTOM_STACK_FILE = "stack.yaml"
 CUSTOM_STACK_CONTENT = "# Custom stack file, edit before use!\ntitle: Custom Stack\nexperiments: []\n"
 DEFAULT_REGISTRY = ["./trackers.ini"]
 MATLAB_CONFIGURATION = "configuration.m"
-
-#: Entries of the in-memory analysis cache, used when the persistent one is off.
-ANALYSIS_CACHE_SIZE = 1000
 
 SERIALIZERS = ("json", "yaml")
 REPORT_FORMATS = ("html", "latex", "plots")
@@ -269,6 +264,7 @@ class AnalysisCommand(Command):
 
     def run(self, args: argparse.Namespace) -> None:
         from vot.analysis import AnalysisProcessor, process_stack_analyses
+        from vot.analysis.processor import create_cache, create_executor
 
         workspace = load_workspace(args.workspace)
 
@@ -279,8 +275,8 @@ class AnalysisCommand(Command):
 
         logger.debug("Running analysis for %d trackers", len(trackers))
 
-        executor = self._executor(args.debug)
-        cache = self._cache(workspace)
+        executor = create_executor(args.debug)
+        cache = create_cache(workspace)
 
         try:
             with AnalysisProcessor(executor, cache):
@@ -298,36 +294,6 @@ class AnalysisCommand(Command):
 
         finally:
             executor.shutdown(wait=True)
-
-    @staticmethod
-    def _executor(debug: bool) -> Any:
-        """The executor the analyses run on: in this process with one worker, else a pool."""
-        from vot import config
-
-        if config.worker_pool_size != 1:
-            from concurrent.futures import ProcessPoolExecutor
-            from vot.utilities import arm_parent_watchdog
-            return ProcessPoolExecutor(config.worker_pool_size, initializer=arm_parent_watchdog)
-
-        if debug:
-            from vot.analysis.processor import DebugExecutor
-            logging.getLogger("concurrent.futures").setLevel(logging.DEBUG)
-            return DebugExecutor()
-
-        from vot.utilities import ThreadPoolExecutor
-        return ThreadPoolExecutor(1)
-
-    @staticmethod
-    def _cache(workspace: "Workspace") -> Any:
-        """The cache of analysis results: in the workspace if persistent, else in memory."""
-        from vot import config
-
-        if config.persistent_cache:
-            from vot.workspace.storage import Cache
-            return Cache(workspace.storage.substorage("cache").substorage("analysis"))
-
-        from cachetools import LRUCache
-        return LRUCache(ANALYSIS_CACHE_SIZE)
 
     @staticmethod
     def _store(workspace: "Workspace", trackers: list["Tracker"], results: Any, args: argparse.Namespace,

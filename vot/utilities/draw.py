@@ -82,6 +82,11 @@ class Color:
         """Returns the colour as an 8-bit ``(r, g, b, alpha)`` tuple (e.g. for Pillow/OpenCV)."""
         return (int(self.r * 255), int(self.g * 255), int(self.b * 255), alpha)
 
+    def hex(self) -> str:
+        """Returns the colour as ``#rrggbb`` (e.g. for HTML), without the alpha."""
+        red, green, blue, _ = self.to_int()
+        return "#{:02x}{:02x}{:02x}".format(red, green, blue)
+
 
 ColorLike = Color | str | tuple[float, ...]
 

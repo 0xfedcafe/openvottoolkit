@@ -67,6 +67,23 @@ class SpeedMetrics:
         return SpeedMetrics(1000.0 / time_ms, time_ms, samples)
 
 
+def frame_time(trajectory: Trajectory, frame: int) -> float | None:
+    """The ``time`` the tracker spent on a frame, in seconds, or ``None`` if none is stored."""
+    # With a frame index ``properties`` returns a dict; the check narrows the union.
+    properties = trajectory.properties(frame)
+    if not isinstance(properties, dict):
+        return None
+
+    value = properties.get("time")
+    if value is None:
+        return None
+
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def _per_frame_times(trajectory: Trajectory) -> list[tuple[int, float]]:
     """Returns ``(frame_index, elapsed_seconds)`` for every frame with a positive ``time``.
 
@@ -78,18 +95,8 @@ def _per_frame_times(trajectory: Trajectory) -> list[tuple[int, float]]:
     """
     pairs: list[tuple[int, float]] = []
     for index in range(len(trajectory)):
-        # With a frame index ``properties`` returns a dict; the check narrows the union.
-        properties = trajectory.properties(index)
-        if not isinstance(properties, dict):
-            continue
-        value = properties.get("time")
-        if value is None:
-            continue
-        try:
-            elapsed = float(value)
-        except (TypeError, ValueError):
-            continue
-        if elapsed > 0:
+        elapsed = frame_time(trajectory, index)
+        if elapsed is not None and elapsed > 0:
             pairs.append((index, elapsed))
     return pairs
 

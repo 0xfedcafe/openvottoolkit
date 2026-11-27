@@ -12,13 +12,10 @@ from dataclasses import dataclass
 from typing import Any, Callable, Iterable
 
 import numpy as np
-import numpy.typing as npt
 
 from vot.report.heatgrid import Chart, Layout, Panel, Scale
+from vot.report.heatgrid.model import Array, Mask
 from vot.tracker import Tracker
-
-Array = npt.NDArray[np.float64]
-Mask = npt.NDArray[np.bool_]
 
 #: Trackers grouped into ordered category bands: ``(category, trackers)``.
 Categories = list[tuple[str, list[Tracker]]]

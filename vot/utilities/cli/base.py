@@ -4,7 +4,6 @@ exit statuses, and helpers for workspaces, trackers and common options."""
 import argparse
 import os
 from abc import ABC, abstractmethod
-from datetime import datetime
 from typing import TYPE_CHECKING, Any, ClassVar, Sequence
 
 from vot import check_updates, get_logger
@@ -18,9 +17,6 @@ logger = get_logger()
 EXIT_SUCCESS = 0
 EXIT_FAILURE = 1
 EXIT_USAGE = -1
-
-#: Names of outputs that the user did not name, and the time stamp of a result archive.
-TIMESTAMP_FORMAT = "{:%Y-%m-%dT%H-%M-%S.%f%z}"
 
 #: Where a workspace keeps its sequences.
 SEQUENCES_DIRECTORY = "sequences"
@@ -76,11 +72,6 @@ class Command(ABC):
     @abstractmethod
     def run(self, args: argparse.Namespace) -> None:
         """Runs the command with the parsed arguments."""
-
-
-def timestamp(moment: datetime | None = None) -> str:
-    """A time stamp that can be part of a file name; of now if no moment is given."""
-    return TIMESTAMP_FORMAT.format(moment or datetime.now())
 
 
 def comma_separated(value: str) -> list[str]:

@@ -12,12 +12,12 @@ import numpy as np
 import numpy.typing as npt
 
 from vot.dataset import FrameList
+from vot.dataset.layout import DEFAULT_FPS
 from vot.region import Point, Region, Special, SpecialCode, calculate_overlap
 from vot.region.io import mask_to_rle
 from vot.region.shapes import Mask, Polygon, Rectangle, Shape
 from vot.report import StyleManager, Video
 from vot.tracker import Tracker
-from vot.utilities.draw import Color
 
 Regions = list[Region | None]
 
@@ -34,11 +34,6 @@ OVERLAP_LEVELS = "0123456789abcdefghijklmnopqrstuvwxyz"
 NO_OVERLAP = "-"
 
 
-def _hex(color: Color) -> str:
-    red, green, blue, _ = color.to_int()
-    return "#{:02x}{:02x}{:02x}".format(red, green, blue)
-
-
 def _report_colors(trackers: list[Tracker]) -> list[str] | None:
     """The colours the trackers have in the tables and plots of the report, or ``None``
     if those do not tell every tracker apart from the others and from the groundtruth."""
@@ -46,9 +41,9 @@ def _report_colors(trackers: list[Tracker]) -> list[str] | None:
     colors = []
 
     for tracker in trackers:
-        color = manager.plot_style(tracker).region_style().get("color")
-        if isinstance(color, Color):
-            colors.append(_hex(color))
+        color = manager.plot_style(tracker).region_color()
+        if color is not None:
+            colors.append(color.hex())
 
     complete = len(colors) == len(trackers)
     distinct = len(set(colors)) == len(colors)
@@ -190,7 +185,7 @@ class OverlayVideo(Video):
     video, so one file serves any number of trackers. Other formats skip the element
     (``overlay`` trait)."""
 
-    def __init__(self, identifier: str, frames: FrameList, source: str, fps: int = 30,
+    def __init__(self, identifier: str, frames: FrameList, source: str, fps: int = DEFAULT_FPS,
                  runs: list[str] | None = None, fallback: bool = False) -> None:
         """Creates the video.
 
@@ -237,10 +232,7 @@ class OverlayVideo(Video):
 
     def render(self, frame: int) -> npt.NDArray[np.uint8]:
         """Returns the plain frame."""
-        image = self._frames.frame(frame).image()
-        if image is None:
-            raise ValueError(f"Frame {frame} has no image data")
-        return image
+        return self._load_image(frame)
 
     def overlay(self) -> dict[str, Any]:
         """Returns everything the page needs to draw the regions over the video."""

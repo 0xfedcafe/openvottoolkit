@@ -4,14 +4,13 @@ They are used to evaluate trackers on sequences in various ways.
 """
 
 import typing
-from datetime import datetime
 from abc import abstractmethod
 from typing import Any, Callable, TYPE_CHECKING
 
 from attributee import Attributee, Object, Integer, Float, Nested, List, Boolean, String
 
 from vot.tracker import TrackerException, ObjectStatus
-from vot.utilities import Progress, to_number, Registry
+from vot.utilities import Progress, to_number, Registry, timestamp
 from vot.dataset.proxy import IgnoreSpecialObjects
 
 if TYPE_CHECKING:
@@ -244,7 +243,7 @@ class Experiment(Attributee):
         :param identifier: Identifier of the log
 
         :returns: Writable log file handle (from the workspace storage)."""
-        return self._storage.substorage("logs").write("{}_{:%Y-%m-%dT%H-%M-%S.%f%z}.log".format(identifier, datetime.now()))
+        return self._storage.substorage("logs").write("{}_{}.log".format(identifier, timestamp()))
 
     def compatible_analyses(self) -> "list[Analysis]":
         """The experiment's analyses that are compatible with it."""

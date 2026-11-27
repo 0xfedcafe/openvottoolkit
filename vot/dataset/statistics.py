@@ -10,7 +10,7 @@ from typing import Sequence as TypingSequence
 import numpy as np
 import numpy.typing as npt
 
-from vot.dataset.layout import GROUNDTRUTH_FILE, read_metadata
+from vot.dataset.layout import DEFAULT_FPS, GROUNDTRUTH_FILE, read_metadata
 from vot.region.io import read_trajectory
 from vot.region.shapes import Rectangle
 
@@ -112,7 +112,7 @@ def compute_movement_stats(sequence_dir: str | Path,
     """
     sequence_dir = Path(sequence_dir)
     metadata = read_metadata(sequence_dir)
-    fps = int(metadata.get("fps", 30))
+    fps = int(metadata.get("fps", DEFAULT_FPS))
 
     rectangles = _read_rectangles(sequence_dir)
     if frame_range is not None:

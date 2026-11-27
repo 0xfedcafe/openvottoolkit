@@ -14,7 +14,6 @@ matplotlib figure (:class:`vot.report.Plot`, for the LaTeX/PDF report). Both are
 :mod:`vot.report.heatgrid`.
 """
 
-import math
 import re
 from typing import Any
 
@@ -23,11 +22,11 @@ import numpy as np
 from attributee import String, Integer, Boolean, Float, List
 from matplotlib.figure import Figure
 
+from vot.analysis.failures import MOTION_BINS, MOTION_WINDOW, SIZE_BINS, region_extent
 from vot.dataset import Sequence
 from vot.experiment import Experiment
-from vot.region import Rectangle
 from vot.report import SeparableReport, Plot as ReportPlot, PlotOutput, VegaSpec, Coverage
-from vot.report.failurerates import Bins, Categories, RateCharts, RateRules, TrackerCounts
+from vot.report.failurerates import SIZE_AXIS, Bins, Categories, RateCharts, RateRules, TrackerCounts
 from vot.report.heatgrid import Chart, Panel, Scale, figure, vega_spec
 from vot.tracker import Tracker
 
@@ -42,20 +41,8 @@ UNCATEGORISED = "Other"
 
 def _region_diagonal(region: Any) -> float | None:
     """Bounding-box diagonal (px) of a region, or None for special/empty regions."""
-    if isinstance(region, Rectangle):
-        # bounds() rounds to whole pixels: too coarse for tiny objects.
-        width, height = float(region.width), float(region.height)
-    else:
-        try:
-            left, top, right, bottom = region.bounds()
-        except Exception:
-            return None
-        width, height = float(right - left), float(bottom - top)
-
-    if width <= 0 and height <= 0:
-        return None
-
-    return math.hypot(width, height)
+    extent = region_extent(region)
+    return None if extent is None else extent[2]
 
 
 class _FigurePlot(ReportPlot):
@@ -124,6 +111,18 @@ class _TrackerHeatmap(SeparableReport):
         live = VegaSpec(identifier, vega_spec(chart, self.scheme), kind=kind)
         static = _FigurePlot(identifier, figure(chart, self.scheme), kind=kind)
         return [live, static]
+
+    def _pairs(self, heatmaps: list[tuple[str, str, Chart]]) -> list:
+        """Every ``(identifier, kind, chart)`` as its Vega-Lite spec and its matplotlib twin."""
+        items: list = []
+        for identifier, kind, chart in heatmaps:
+            items += self._pair(identifier, kind, chart)
+        return items
+
+    @staticmethod
+    def _coverage(experiment: Experiment, kept: list[Sequence]) -> Coverage:
+        """Records the sequences the heatmaps of an experiment were drawn from."""
+        return Coverage(experiment.identifier, [sequence.name for sequence in kept])
 
 
 class FailureHeatmap(_TrackerHeatmap):
@@ -235,13 +234,11 @@ class FailureHeatmap(_TrackerHeatmap):
             return []
 
         categories = self._ordered_categories(trackers)
-        items: list = []
-        for metric, label, grid in heatmaps:
-            identifier = "%s_heatmap_%s" % (metric, experiment.identifier)
-            chart = self._chart(label, categories, list(labels.values()), grid)
-            items += self._pair(identifier, "%s heatmap" % label, chart)
+        charts = [("%s_heatmap_%s" % (metric, experiment.identifier), "%s heatmap" % label,
+                   self._chart(label, categories, list(labels.values()), grid))
+                  for metric, label, grid in heatmaps]
 
-        return items + [Coverage(experiment.identifier, [sequence.name for sequence in kept])]
+        return self._pairs(charts) + [self._coverage(experiment, kept)]
 
     @staticmethod
     def _column_means(results: Any, trackers: list[Tracker], columns: list[int], count: int) -> HeatmapGrid:
@@ -274,7 +271,7 @@ class FailureHeatmap(_TrackerHeatmap):
         if self.axis_title:
             xlabel = self.axis_title
         else:
-            xlabel = "Object size - diagonal (px)" if self.axis == "size" else "Sequence value"
+            xlabel = SIZE_AXIS if self.axis == "size" else "Sequence value"
 
         return Chart(
             title="Tracker %s" % label,
@@ -317,11 +314,11 @@ class FailureRateHeatmap(_TrackerHeatmap):
     :class:`vot.report.failurerates.RateCharts`.
     """
 
-    size_bins = List(Float(val_min=0), default=[4, 6, 8, 10, 12, 16, 20, 28, 40, 60],
+    size_bins = List(Float(val_min=0), default=list(SIZE_BINS),
                      description="Edges of the size bins: diagonal of the target in pixels, ascending.")
-    motion_bins = List(Float(val_min=0), default=[0.02, 0.05, 0.1, 0.2, 0.4, 0.8], description="Edges of the "
+    motion_bins = List(Float(val_min=0), default=list(MOTION_BINS), description="Edges of the "
                        "motion bins: shift per frame as a fraction of the diagonal, ascending.")
-    window = Integer(default=5, val_min=1, description="Frames over which the largest shift is taken.")
+    window = Integer(default=MOTION_WINDOW, val_min=1, description="Frames over which the largest shift is taken.")
     joint = Boolean(default=True, description="Also draw the failure rate by size and motion per tracker category.")
     joint_size_bins = List(Float(val_min=0), default=[6, 8, 12, 20, 40], description="Edges of the size rows of the "
                            "size-by-motion heatmap; each has to be one of size_bins.")
@@ -369,8 +366,7 @@ class FailureRateHeatmap(_TrackerHeatmap):
             counts[tracker.reference] = TrackerCounts.summed(per_sequence, sizes, motions)
 
         items = self._items(experiment.identifier, self._ordered_categories(trackers), counts, len(kept))
-        coverage = Coverage(experiment.identifier, [sequence.name for sequence in kept])
-        return items + [coverage]
+        return items + [self._coverage(experiment, kept)]
 
     def _items(self, experiment: str, categories: Categories, counts: dict[str, TrackerCounts],
                sequences: int) -> list:
@@ -386,7 +382,4 @@ class FailureRateHeatmap(_TrackerHeatmap):
         if crashes is not None:
             heatmaps.append(("crash_rate_size", self.CRASHES, crashes))
 
-        items: list = []
-        for name, kind, chart in heatmaps:
-            items += self._pair("%s_%s" % (name, experiment), kind, chart)
-        return items
+        return self._pairs([("%s_%s" % (name, experiment), kind, chart) for name, kind, chart in heatmaps])

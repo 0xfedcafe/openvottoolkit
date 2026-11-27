@@ -13,7 +13,9 @@ from typing import Iterator
 
 from attributee import Boolean, Integer, List, String
 
+from vot.analysis.speed import frame_time
 from vot.dataset import Sequence
+from vot.dataset.layout import DEFAULT_FPS
 from vot.dataset.proxy import FrameMapSequence
 from vot.experiment.multirun import MultiRunExperiment, Experiment
 from vot.experiment.multistart import MultiStartExperiment, find_anchors
@@ -32,7 +34,6 @@ VIDEO_EXPERIMENTS = (MultiRunExperiment, MultiStartExperiment)
 #: Smallest size of the cache of decoded frames; it grows to the longest previewed sequence.
 IMAGE_CACHE_FRAMES = 512
 
-DEFAULT_FPS = 30
 GROUNDTRUTH = "groundtruth"
 
 
@@ -212,15 +213,8 @@ class Trajectories:
 
 def _replayed(trajectory: Trajectory, frame: int) -> bool:
     """Whether a realtime runtime did not run the tracker on a frame: no time was spent."""
-    properties = trajectory.properties(frame)
-    time = properties.get("time") if isinstance(properties, dict) else None
-
-    try:
-        elapsed = float(time) if time is not None else 0.0
-    except (TypeError, ValueError):
-        elapsed = 0.0
-
-    return elapsed <= 0
+    elapsed = frame_time(trajectory, frame)
+    return elapsed is None or elapsed <= 0
 
 
 def _empty_mask(region: Region) -> bool:

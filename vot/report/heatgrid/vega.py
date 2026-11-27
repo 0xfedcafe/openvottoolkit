@@ -5,22 +5,21 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
-from .model import STATE_COLOURS, CellState, Chart, Layout, Panel
+from .model import CROSS, GRID_COLUMNS, STATE_COLOURS, CellState, Chart, Layout, Panel
 
 SCHEMA = "https://vega.github.io/schema/vega-lite/v5.json"
-CROSS = "×"
 
 
 @dataclass(frozen=True)
 class VegaStyle:
-    """Sizes of a spec, in pixels."""
+    """Sizes of a spec, in pixels, and the colours of its texts."""
 
     cell_width: int = 46
     cell_height: int = 30
     cell_radius: int = 3
     cell_gap: int = 2
 
-    grid_columns: int = 3               # panels per row of a grid
+    grid_columns: int = GRID_COLUMNS
     grid_panel_width: int = 250         # narrow panels are widened to fit their titles
     slanted_below: int = 60             # column labels are slanted under cells narrower than this
     label_slant: int = -35
@@ -30,10 +29,18 @@ class VegaStyle:
     panel_title_font: int = 13
     value_font: int = 10
     cross_font: int = 15
+    label_font: int = 11                # of the axis labels
+    band_label_font: int = 12           # of the column labels under the bands
+    band_axis_title_font: int = 15
 
     row_label_width: int = 100          # of the tracker names beside the bands
     legend_length: int = 200
     note_width: int = 600               # of an explanation in the legend
+
+    subtitle_colour: str = "#666"
+    label_colour: str = "#555"
+    axis_title_colour: str = "#888"
+    band_title_colour: str = "#333"
 
 
 class VegaChart:
@@ -55,9 +62,9 @@ class VegaChart:
             "$schema": SCHEMA,
             "background": "white",
             "title": {"text": chart.title, "subtitle": chart.subtitle.split("\n"), "fontSize": style.title_font,
-                      "anchor": "start", "subtitleColor": "#666", "offset": 16},
-            "config": {"axis": {"domain": False, "ticks": False, "grid": False, "labelFontSize": 11,
-                                "labelColor": "#555", "titleColor": "#888"},
+                      "anchor": "start", "subtitleColor": style.subtitle_colour, "offset": 16},
+            "config": {"axis": {"domain": False, "ticks": False, "grid": False, "labelFontSize": style.label_font,
+                                "labelColor": style.label_colour, "titleColor": style.axis_title_colour},
                        "view": {"stroke": "transparent"},
                        "text": {"fontWeight": "bold"}},
             "data": {"values": self._records()},
@@ -203,10 +210,10 @@ class VegaChart:
         """Title and axes of a band: only the last band shows the column axis."""
         chart, style = self._chart, self._style
 
-        title = {"text": panel.title.upper(), "fontSize": style.band_title_font, "color": "#333", "anchor": "start",
-                 "offset": 8, "fontWeight": 600}
-        columns = {"labelAngle": 0, "title": chart.xlabel, "titlePadding": 16, "titleFontSize": 15,
-                   "labelFontSize": 12}
+        title = {"text": panel.title.upper(), "fontSize": style.band_title_font, "color": style.band_title_colour,
+                 "anchor": "start", "offset": 8, "fontWeight": 600}
+        columns = {"labelAngle": 0, "title": chart.xlabel, "titlePadding": 16,
+                   "titleFontSize": style.band_axis_title_font, "labelFontSize": style.band_label_font}
         rows = {"title": None, "minExtent": style.row_label_width, "maxExtent": style.row_label_width}
 
         return title, columns if last else None, rows
@@ -217,10 +224,10 @@ class VegaChart:
         slanted = self._cell_width() < style.slanted_below
 
         title = {"text": panel.title, "subtitle": panel.subtitle, "fontSize": style.panel_title_font,
-                 "anchor": "start", "subtitleColor": "#666", "offset": 8}
+                 "anchor": "start", "subtitleColor": style.subtitle_colour, "offset": 8}
         columns = {"labelAngle": style.label_slant if slanted else 0, "title": chart.xlabel, "titlePadding": 10,
-                   "labelFontSize": 11}
-        rows = {"title": chart.ylabel, "labelFontSize": 11}
+                   "labelFontSize": style.label_font}
+        rows = {"title": chart.ylabel, "labelFontSize": style.label_font}
 
         return title, columns, rows
 

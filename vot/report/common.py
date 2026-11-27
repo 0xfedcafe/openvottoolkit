@@ -13,6 +13,10 @@ from vot.tracker import Tracker
 from vot.report import ScatterPlot, LinePlot, Plot as ReportPlot, Table, SeparableReport, Report, TrackerSorter
 from vot.analysis import Measure, Point, Plot as AnalysisPlot, Curve, Sorting, Axes, Analysis
 
+#: Names of the marks of the three best values in a column of the measures table: CSS
+#: classes in the HTML report and commands in the LaTeX one.
+ORDER_MARKS = {1: "first", 2: "second", 3: "third"}
+
 def read_resource(name: str) -> str:
     """Reads a resource file from the package directory.
 
@@ -207,8 +211,6 @@ class StackAnalysesPlots(SeparableReport):
 
     async def perexperiment(self, experiment: "Experiment", trackers: list["Tracker"], sequences: list["Sequence"]) -> list[ReportPlot]:
 
-        from vot.report.common import extract_plots
-
         if self.sequences is not None and len(self.sequences) > 0:
             sequences = [s for s in sequences if s.name in self.sequences]
 
@@ -238,8 +240,6 @@ class StackAnalysesTable(Report):
                          "instead of the merged Overview.")
 
     async def generate(self, experiments: list["Experiment"], trackers: list["Tracker"], sequences: list["Sequence"]) -> dict:
-
-        from vot.report.common import extract_measures_table
 
         if self.experiments:
             experiments = [e for e in experiments if re.search(self.experiments, e.identifier)]
@@ -341,7 +341,6 @@ class SequenceFailureCurvePlots(SeparableReport):
     async def perexperiment(self, experiment: "Experiment", trackers: list["Tracker"], sequences: list["Sequence"]) -> list[ReportPlot]:
 
         from vot.analysis.failures import SequenceFailureCurve
-        from vot.report import LinePlot
 
         results = await self._single_result(SequenceFailureCurve(), experiment, trackers, sequences)
         if results is None:
@@ -385,7 +384,6 @@ class SequenceOverlapPlots(SeparableReport):
     async def perexperiment(self, experiment: "Experiment", trackers: list["Tracker"], sequences: list["Sequence"]) -> list[ReportPlot]:
 
         from vot.analysis.accuracy import Overlaps
-        from vot.report import LinePlot
 
         results = await self._single_result(Overlaps(ignore_masks=self.ignore_masks), experiment, trackers, sequences)
         if results is None:

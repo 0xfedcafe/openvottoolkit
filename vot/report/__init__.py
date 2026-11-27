@@ -26,6 +26,7 @@ from attributee.io import Serializable
 from vot import __version__ as version
 from vot import get_logger
 from vot.dataset import Dataset, Sequence, FrameList
+from vot.dataset.layout import DEFAULT_FPS
 from vot.tracker import Tracker
 from vot.utilities.draw import Color
 from vot.utilities import class_fullname, arg_hash
@@ -48,40 +49,50 @@ VideoOutput = str | typing.IO[bytes]
 AxesRect = tuple[float, float, float, float]
 Traits = str | list[str] | tuple[str, ...] | None
 
+#: Id of the marks of a tracker in a plot, by its legend number; ``controls.js`` hides them.
+TRACKER_GID = "vottracker_%d"
+
 
 class Element(object):
     """Base class for all report elements."""
 
-    def __init__(self, identifier: str, traits: Traits = None) -> None:
+    def __init__(self, identifier: str, traits: Traits = None, kind: str | None = None) -> None:
         """Initializes the element.
 
         :param identifier: The identifier of the element.
         :type identifier: str
         :param traits: The traits of the element.
         :type traits: str, tuple, list
+        :param kind: Human-readable analysis subtype, used to group/filter items in the report.
         """
         self._identifier = identifier
+        self._kind = kind
+
         # Normalize trait to a tuple for consistent comparison
         if traits is None:
-            self._traits = ()
-        elif isinstance(traits, (str, int)):
-            self._traits = (traits,)
+            self._traits: tuple[str, ...] = ()
         elif isinstance(traits, (list, tuple)):
-                self._traits = tuple(traits)
-        self._traits = traits
+            self._traits = tuple(traits)
+        else:
+            self._traits = (traits,)
 
     @property
     def identifier(self) -> str:
         """Returns the identifier of the element."""
         return self._identifier
 
-    def traits(self) -> Traits:
-        """Returns the trait of the element."""
+    @property
+    def kind(self) -> str | None:
+        """Returns the analysis subtype used to group/filter the element in the report."""
+        return self._kind
+
+    def traits(self) -> tuple[str, ...]:
+        """Returns the traits of the element."""
         return self._traits
 
     def has_trait(self, trait: str) -> bool:
         """Checks if the element has the specified trait."""
-        return trait in self._traits if isinstance(self._traits, (list, tuple)) else self._traits == trait
+        return trait in self._traits
 
 class Plot(Element):
     """Base class for all plots."""
@@ -100,8 +111,7 @@ class Plot(Element):
         :param kind: Human-readable analysis subtype, used to group/filter items in the report.
         """
 
-        super().__init__(identifier, traits)
-        self._kind = kind
+        super().__init__(identifier, traits, kind)
         self._xlimits = xlimits
         self._ylimits = ylimits
 
@@ -186,20 +196,16 @@ class Plot(Element):
         """
         self._figure.savefig(output, format=fmt, bbox_inches='tight', transparent=True)
 
-    @property
-    def identifier(self) -> str:
-        """Returns the identifier of the plot."""
-        return self._identifier
-
-    @property
-    def kind(self) -> str | None:
-        """Returns the analysis subtype used to group/filter the plot in the report."""
-        return self._kind
+    def _tracker_style(self, key: typing.Any) -> tuple["PlotStyle", str]:
+        """The style of a tracker and the id that ties its marks to its legend entry."""
+        style = self._manager.plot_style(key)
+        gid = TRACKER_GID % self._manager.legend(key).number(key)
+        return style, gid
 
 class Video(Element):
     """Base class for all videos."""
 
-    def __init__(self, identifier: str, frames: FrameList, fps: int = 30, traits: Traits = None,
+    def __init__(self, identifier: str, frames: FrameList, fps: int = DEFAULT_FPS, traits: Traits = None,
         kind: str | None = None) -> None:
         """Initializes the video object.
 
@@ -214,8 +220,7 @@ class Video(Element):
         :param kind: Human-readable analysis subtype, used to group/filter items in the report.
         """
 
-        super().__init__(identifier, traits)
-        self._kind = kind
+        super().__init__(identifier, traits, kind)
 
         self._frames = frames
         self._fps = fps
@@ -234,6 +239,15 @@ class Video(Element):
     def render(self, frame: int) -> npt.NDArray[np.uint8]:
         """Renders the frame and returns it as a NumPy array."""
         raise NotImplementedError
+
+    def _load_image(self, frame: int) -> npt.NDArray[np.uint8]:
+        """Loads the source image for the given frame index.
+
+        Separated from :meth:`render` so subclasses can cache decoded frames."""
+        image = self._frames.frame(frame).image()
+        if image is None:
+            raise ValueError(f"Frame {frame} has no image data")
+        return image
 
     def save(self, output: VideoOutput, fmt: str) -> None:
         fmt = fmt.lower()
@@ -344,17 +358,7 @@ class Video(Element):
     def __len__(self) -> int:
         return len(self._frames)
 
-    @property
-    def identifier(self) -> str:
-        """Returns the identifier of the plot."""
-        return self._identifier
-
-    @property
-    def kind(self) -> str | None:
-        """Returns the analysis subtype used to group/filter the video in the report."""
-        return self._kind
-
-class VegaSpec(object):
+class VegaSpec(Element):
     """A report item carrying a Vega-Lite specification (a plain ``dict``).
 
     The HTML backend embeds it live and writes ``<identifier>.vl.json`` next to the
@@ -365,19 +369,8 @@ class VegaSpec(object):
         """:param identifier: Identifier of the item (also the spec file stem).
         :param spec: The Vega-Lite specification as a dictionary.
         :param kind: Human-readable analysis subtype, used to group/filter items in the report."""
-        self._identifier = identifier
-        self._kind = kind
+        super().__init__(identifier, kind=kind)
         self._spec = spec
-
-    @property
-    def identifier(self) -> str:
-        """Returns the identifier of the spec."""
-        return self._identifier
-
-    @property
-    def kind(self) -> str | None:
-        """Returns the analysis subtype used to group/filter the spec in the report."""
-        return self._kind
 
     @property
     def spec(self) -> dict:
@@ -406,8 +399,7 @@ class ScatterPlot(Plot):
         if data is None or len(data) != 2:
             return
 
-        style = self._manager.plot_style(key)
-        gid = "vottracker_%d" % self._manager.legend(key).number(key)
+        style, gid = self._tracker_style(key)
         self._axes.scatter(data[0], data[1], gid=gid, **style.point_style())
 
 class LinePlot(Plot):
@@ -427,9 +419,7 @@ class LinePlot(Plot):
             y = data
             x = range(len(data))
 
-        style = self._manager.plot_style(key)
-        gid = "vottracker_%d" % self._manager.legend(key).number(key)
-
+        style, gid = self._tracker_style(key)
         self._axes.plot(x, y, gid=gid, **style.line_style())
 
 class ObjectVideo(Video):
@@ -460,15 +450,6 @@ class ObjectVideo(Video):
             self._regions[key] = [None] * len(self)
 
         self._regions[key][frame] = data
-
-    def _load_image(self, frame: int) -> npt.NDArray[np.uint8]:
-        """Loads the source image for the given frame index.
-
-        Separated from :meth:`render` so subclasses can cache decoded frames."""
-        image = self._frames.frame(frame).image()
-        if image is None:
-            raise ValueError(f"Frame {frame} has no image data")
-        return image
 
     def render(self, frame: int) -> npt.NDArray[np.uint8]:
         """Renders the frame and returns it as an array."""
@@ -567,6 +548,11 @@ class PlotStyle(object):
     def region_style(self) -> dict:
         """Returns the style for a region, used with DrawHandle."""
         raise NotImplementedError
+
+    def region_color(self) -> Color | None:
+        """Returns the colour of the region style, or ``None`` if it is not a :class:`Color`."""
+        color = self.region_style().get("color")
+        return color if isinstance(color, Color) else None
 
 
 StyleFactory = typing.Callable[[int], PlotStyle]
@@ -915,8 +901,8 @@ def generate_document(workspace: "Workspace", trackers: list[Tracker], format: s
     from asyncio import wait
 
     from vot.analysis import AnalysisProcessor
+    from vot.analysis.processor import create_cache, create_executor
     from vot.utilities import Progress
-    from vot.workspace.storage import Cache
     from vot import config
     from vot.report.common import StackAnalysesTable, StackAnalysesPlots, SequenceSpeedPlots
 
@@ -931,27 +917,8 @@ def generate_document(workspace: "Workspace", trackers: list[Tracker], format: s
 
     logger.debug("Worker pool size: %d", config.worker_pool_size)
 
-    if config.worker_pool_size == 1:
-
-        if config.debug_mode:
-            import logging
-            from vot.analysis.processor import DebugExecutor
-            logging.getLogger("concurrent.futures").setLevel(logging.DEBUG)
-            executor = DebugExecutor()
-        else:
-            from vot.utilities import ThreadPoolExecutor
-            executor = ThreadPoolExecutor(1)
-
-    else:
-        from concurrent.futures import ProcessPoolExecutor
-        from vot.utilities import arm_parent_watchdog
-        executor = ProcessPoolExecutor(config.worker_pool_size, initializer=arm_parent_watchdog)
-
-    if not config.persistent_cache:
-        from cachetools import LRUCache
-        cache = LRUCache(1000)
-    else:
-        cache = Cache(workspace.storage.substorage("cache").substorage("analysis"))
+    executor = create_executor(config.debug_mode)
+    cache = create_cache(workspace)
 
     if report is None:
         report = workspace.report
