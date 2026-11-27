@@ -9,6 +9,7 @@ Toolkit Details
    stack
    workspace
    report
+   limitations
 
 Key concepts that are used throughout the toolkit are:
 

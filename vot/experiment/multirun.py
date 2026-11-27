@@ -315,7 +315,8 @@ class SupervisedExperiment(MultiRunExperiment):
     error.
 
     Initialization (and reinitialization) skips frames without a groundtruth region;
-    those stay unknown in the trajectory.
+    those stay unknown in the trajectory. While tracking, such a frame is a failure
+    unless the tracker reports an empty region (see ``docs/details/limitations.rst``).
 
     With ``recover`` a tracker error (crash or timeout) does not abort the evaluation: the
     runtime is restarted and the experiment reinitializes after the usual
