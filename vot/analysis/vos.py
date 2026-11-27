@@ -233,11 +233,10 @@ def _object_scores(metric: Metric, predictions: Sequence[dict[str, Region]], seq
 class _VOSAnalysis(SeparableAnalysis):
     """Base class for VOS measures over multi-object experiment runs."""
 
+    experiment_type = MultiRunExperiment
+
     bounded = Boolean(default=True, description="Rasterize regions to the sequence canvas.")
     ignore_masks = String(default="_ignore", description="Object ID used to get ignore masks.")
-
-    def compatible(self, experiment: Experiment) -> bool:
-        return isinstance(experiment, MultiRunExperiment)
 
     def subcompute(self, experiment: Experiment, tracker: Tracker,
                    sequence: DatasetSequence, dependencies: list[Grid]) -> tuple[Any, ...]:
@@ -280,10 +279,9 @@ class J(_VOSAnalysis):
 class MeanJ(TrackerSeparableAnalysis):
     """Mean region similarity over all objects for a tracker."""
 
-    ignore_masks = String(default="_ignore", description="Object ID used to get ignore masks.")
+    experiment_type = MultiRunExperiment
 
-    def compatible(self, experiment: Experiment) -> bool:
-        return isinstance(experiment, MultiRunExperiment)
+    ignore_masks = String(default="_ignore", description="Object ID used to get ignore masks.")
 
     @property
     def _title_default(self) -> str:
@@ -334,11 +332,10 @@ class F(_VOSAnalysis):
 class MeanF(TrackerSeparableAnalysis):
     """Mean contour accuracy over all objects for a tracker."""
 
+    experiment_type = MultiRunExperiment
+
     threshold = Float(default=0.008, description="Tolerance threshold for contour accuracy.")
     ignore_masks = String(default="_ignore", description="Object ID used to get ignore masks.")
-
-    def compatible(self, experiment: Experiment) -> bool:
-        return isinstance(experiment, MultiRunExperiment)
 
     @property
     def _title_default(self) -> str:
@@ -387,10 +384,9 @@ class JF(_VOSAnalysis):
 class MeanJF(TrackerSeparableAnalysis):
     """Mean combined J&F over all objects for a tracker."""
 
-    ignore_masks = String(default="_ignore", description="Object ID used to get ignore masks.")
+    experiment_type = MultiRunExperiment
 
-    def compatible(self, experiment: Experiment) -> bool:
-        return isinstance(experiment, MultiRunExperiment)
+    ignore_masks = String(default="_ignore", description="Object ID used to get ignore masks.")
 
     @property
     def _title_default(self) -> str:

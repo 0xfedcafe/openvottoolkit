@@ -72,6 +72,8 @@ class PointAccuracy(SeparableAnalysis):
     """Per-sequence point tracking accuracy. Computes d_avg and per-threshold
     accuracy scores for each tracker on each sequence."""
 
+    experiment_type = UnsupervisedExperiment
+
     @property
     def _title_default(self) -> str:
         """Returns the default title of the analysis."""
@@ -88,10 +90,6 @@ class PointAccuracy(SeparableAnalysis):
             Measure("Point accuracy at 16px", "d_16", minimal=0, maximal=1, direction=Sorting.DESCENDING),
             None,  # frame count, used for weighted aggregation
         )
-
-    def compatible(self, experiment: Experiment) -> bool:
-        """Only compatible with unsupervised experiments."""
-        return isinstance(experiment, UnsupervisedExperiment)
 
     def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: Sequence, dependencies: list[Grid]) -> tuple[Any, ...]:
         """Compute point accuracy for a single tracker on a single sequence.
@@ -144,6 +142,8 @@ class AveragePointAccuracy(SequenceAggregator):
     """Dataset-level point tracking accuracy. Aggregates per-sequence results
     from PointAccuracy into a single weighted average over all sequences."""
 
+    experiment_type = UnsupervisedExperiment
+
     analysis = Include(PointAccuracy)
 
     @property
@@ -166,10 +166,6 @@ class AveragePointAccuracy(SequenceAggregator):
             Measure("Point accuracy at 16px", "d_16", minimal=0, maximal=1, direction=Sorting.DESCENDING),
             None,
         )
-
-    def compatible(self, experiment: Experiment) -> bool:
-        """Only compatible with unsupervised experiments."""
-        return isinstance(experiment, UnsupervisedExperiment)
 
     def aggregate(self, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
         """Aggregate per-sequence results into dataset-level scores.

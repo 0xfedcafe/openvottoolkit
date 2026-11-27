@@ -135,6 +135,8 @@ class Overlaps(SeparableAnalysis):
     Computes overlaps between predicted and groundtruth regions.
     """
 
+    experiment_type = MultiRunExperiment
+
     burnin = Integer(default=10, val_min=0, description="Number of frames to skip after the initialization.")
     ignore_unknown = Boolean(default=True, description="Ignore unknown regions in the groundtruth.")
     ignore_invisible = Boolean(default=False, description="Ignore invisible regions in the groundtruth.")
@@ -142,10 +144,6 @@ class Overlaps(SeparableAnalysis):
     threshold = Float(default=None, val_min=0, val_max=1, description="Minimum overlap to consider.")
     ignore_masks = String(default="_ignore", description="Object ID used to get ignore masks.")
     filter_tag = String(default=None, description="Filter tag for the analysis.")
-
-    def compatible(self, experiment: Experiment) -> bool:
-        """Check if the experiment is compatible with the analysis."""
-        return isinstance(experiment, MultiRunExperiment)
 
     @property
     def _title_default(self) -> str:
@@ -211,6 +209,8 @@ class SequenceAccuracy(SeparableAnalysis):
     Computes average overlap between predicted and groundtruth regions.
     """
 
+    experiment_type = MultiRunExperiment
+
     burnin = Integer(default=10, val_min=0, description="Number of frames to skip after the initialization.")
     ignore_unknown = Boolean(default=True, description="Ignore unknown regions in the groundtruth.")
     ignore_invisible = Boolean(default=False, description="Ignore invisible regions in the groundtruth.")
@@ -218,10 +218,6 @@ class SequenceAccuracy(SeparableAnalysis):
     threshold = Float(default=None, val_min=0, val_max=1, description="Minimum overlap to consider.")
     ignore_masks = String(default="_ignore", description="Object ID used to get ignore masks.")
     filter_tag = String(default=None, description="Filter tag for the analysis.")
-
-    def compatible(self, experiment: Experiment) -> bool:
-        """Check if the experiment is compatible with the analysis."""
-        return isinstance(experiment, MultiRunExperiment)
 
     @property
     def _title_default(self) -> str:
@@ -296,15 +292,10 @@ class AverageAccuracy(SequenceAggregator):
     Computes average overlap between predicted and groundtruth regions.
     """
 
+    experiment_type = MultiRunExperiment
+
     analysis = Include(SequenceAccuracy, description="Sequence accuracy analysis.")
     weighted = Boolean(default=True, description="Weight accuracy by the number of frames.")
-
-    def compatible(self, experiment: Experiment) -> bool:
-        """Check if the experiment is compatible with the analysis.
-
-        This analysis requires a multirun experiment.
-        """
-        return isinstance(experiment, MultiRunExperiment)
 
     @property
     def _title_default(self) -> str:
@@ -354,6 +345,8 @@ class SuccessPlot(SeparableAnalysis):
     Computes the success plot of the tracker.
     """
 
+    experiment_type = MultiRunExperiment
+
     ignore_unknown = Boolean(default=True, description="Ignore unknown regions in the groundtruth.")
     ignore_invisible = Boolean(default=False, description="Ignore invisible regions in the groundtruth.")
     burnin = Integer(default=0, val_min=0, description="Number of frames to skip after the initialization.")
@@ -362,13 +355,6 @@ class SuccessPlot(SeparableAnalysis):
     resolution = Integer(default=100, val_min=2, description="Number of points in the plot.")
     ignore_masks = String(default="_ignore", description="Object ID used to get ignore masks.")
     filter_tag = String(default=None, description="Filter tag for the analysis.")
-
-    def compatible(self, experiment: Experiment) -> bool:
-        """Check if the experiment is compatible with the analysis.
-
-        This analysis is only compatible with multi-run experiments.
-        """
-        return isinstance(experiment, MultiRunExperiment)
 
     @property
     def _title_default(self) -> str:
@@ -462,19 +448,14 @@ class AverageSuccessPlot(SequenceAggregator):
     Computes the average success plot of the tracker.
     """
 
+    experiment_type = MultiRunExperiment
+
     resolution = Integer(default=100, val_min=2)
     analysis = Include(SuccessPlot)
 
     def dependencies(self) -> TSequence[Analysis]:
         """List of dependencies."""
         return (self.analysis,)
-
-    def compatible(self, experiment: Experiment) -> bool:
-        """Check if the experiment is compatible with the analysis.
-
-        This analysis is only compatible with multi-run experiments.
-        """
-        return isinstance(experiment, MultiRunExperiment)
 
     @property
     def _title_default(self) -> str:

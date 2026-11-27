@@ -34,9 +34,7 @@ class SupervisedRunAnalysis(SeparableAnalysis):
     """Base of the analyses that read the runs of a supervised experiment for one
     tracker and one sequence."""
 
-    def compatible(self, experiment: Experiment) -> bool:
-        """Check if the experiment is compatible with the analysis."""
-        return isinstance(experiment, SupervisedExperiment)
+    experiment_type = SupervisedExperiment
 
     @staticmethod
     def _object_trajectories(experiment: SupervisedExperiment, tracker: Tracker,
@@ -100,11 +98,9 @@ class _MarkerTotal(SequenceAggregator):
     """Sums a count over all sequences. Subclasses include the count as ``analysis``;
     the total has its title and its description."""
 
-    analysis: _MarkerCount
+    experiment_type = SupervisedExperiment
 
-    def compatible(self, experiment: Experiment) -> bool:
-        """Check if the experiment is compatible with the analysis."""
-        return isinstance(experiment, SupervisedExperiment)
+    analysis: _MarkerCount
 
     def dependencies(self) -> TSequence[Analysis]:
         """Return the dependencies of the analysis."""

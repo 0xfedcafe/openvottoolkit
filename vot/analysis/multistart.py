@@ -53,6 +53,8 @@ class AccuracyRobustness(SeparableAnalysis):
     """This analysis computes accuracy and robustness measures for the multistart
     experiment."""
 
+    experiment_type = MultiStartExperiment
+
     burnin = Integer(default=10, val_min=0)
     grace = Integer(default=10, val_min=0)
     bounded = Boolean(default=True)
@@ -71,13 +73,6 @@ class AccuracyRobustness(SeparableAnalysis):
              Point("AR plot", dimensions=2, abbreviation="AR",
                 minimal=(0, 0), maximal=(1, 1), labels=("Robustness", "Accuracy"), trait="ar"), \
              None, None
-
-    def compatible(self, experiment: Experiment) -> bool:
-        """Check if the experiment is compatible with the analysis.
-
-        The experiment must be a multistart experiment.
-        """
-        return isinstance(experiment, MultiStartExperiment)
 
     def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: Sequence, dependencies: list[Grid]) -> tuple[Any, ...]:
         """Compute the accuracy-robustness for each sequence.
@@ -151,6 +146,8 @@ class AverageAccuracyRobustness(SequenceAggregator):
     """This analysis computes the average accuracy-robustness curve for the multistart
     experiment."""
 
+    experiment_type = MultiStartExperiment
+
     analysis = Include(AccuracyRobustness)
 
     @property
@@ -169,13 +166,6 @@ class AverageAccuracyRobustness(SequenceAggregator):
              Point("AR plot", dimensions=2, abbreviation="AR",
                 minimal=(0, 0), maximal=(1, 1), labels=("Robustness", "Accuracy"), trait="ar"), \
              None, None
-
-    def compatible(self, experiment: Experiment) -> bool:
-        """Check if the experiment is compatible with the analysis.
-
-        The experiment must be a multistart experiment.
-        """
-        return isinstance(experiment, MultiStartExperiment)
 
     def aggregate(self, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
         """Aggregate the results of the analysis.
@@ -206,6 +196,8 @@ class MultiStartFragments(SeparableAnalysis):
     """This analysis computes per-fragment success and accuracy curves for the
     multistart experiment."""
 
+    experiment_type = MultiStartExperiment
+
     burnin = Integer(default=10, val_min=0)
     grace = Integer(default=10, val_min=0)
     bounded = Boolean(default=True)
@@ -220,13 +212,6 @@ class MultiStartFragments(SeparableAnalysis):
     def describe(self) -> tuple[Result | None, ...]:
         """Return the description of the analysis."""
         return Curve("Success", 2, "Sc", minimal=(0, 0), maximal=(1,1), trait="points"), Curve("Accuracy", 2, "Ac", minimal=(0, 0), maximal=(1,1), trait="points")
-
-    def compatible(self, experiment: Experiment) -> bool:
-        """Check if the experiment is compatible with the analysis.
-
-        The experiment must be a multistart experiment.
-        """
-        return isinstance(experiment, MultiStartExperiment)
 
     def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: Sequence, dependencies: list[Grid]) -> tuple[Any, ...]:
         """Compute the analysis for a single sequence. The sequence must contain at
@@ -299,6 +284,8 @@ class EAOCurves(SeparableAnalysis):
     """This analysis computes the expected average overlap curve for the multistart
     experiment."""
 
+    experiment_type = MultiStartExperiment
+
     burnin = Integer(default=10, val_min=0)
     grace = Integer(default=10, val_min=0)
     bounded = Boolean(default=True)
@@ -315,13 +302,6 @@ class EAOCurves(SeparableAnalysis):
     def describe(self) -> tuple[Result | None, ...]:
         """Return the description of the analysis."""
         return Plot("Expected average overlap", "EAO", minimal=0, maximal=1, wrt="frames", trait="eao"),
-
-    def compatible(self, experiment: Experiment) -> bool:
-        """Check if the experiment is compatible with the analysis.
-
-        The experiment must be a multistart experiment.
-        """
-        return isinstance(experiment, MultiStartExperiment)
 
     def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: Sequence, dependencies: list[Grid]) -> tuple[Any, ...]:
         """Compute the analysis for a single sequence. The sequence must contain at
@@ -403,6 +383,8 @@ class EAOCurve(SequenceAggregator):
     It is an aggregator of the curves for individual sequences.
     """
 
+    experiment_type = MultiStartExperiment
+
     curves = Include(EAOCurves)
 
     @property
@@ -413,13 +395,6 @@ class EAOCurve(SequenceAggregator):
     def describe(self) -> tuple[Result | None, ...]:
         """Return the description of the analysis."""
         return Plot("Expected average overlap", "EAO", minimal=0, maximal=1, wrt="frames", trait="eao"),
-
-    def compatible(self, experiment: Experiment) -> bool:
-        """Check if the experiment is compatible with the analysis.
-
-        The experiment must be a multistart experiment.
-        """
-        return isinstance(experiment, MultiStartExperiment)
 
     def dependencies(self) -> TSequence[Analysis]:
         """Return the dependencies of the analysis."""
@@ -454,6 +429,8 @@ class EAOScore(Analysis):
     It does this by computing the EAO curve and then integrating it.
     """
 
+    experiment_type = MultiStartExperiment
+
     low = Integer()
     high = Integer()
     eaocurve = Include(EAOCurve)
@@ -466,13 +443,6 @@ class EAOScore(Analysis):
     def describe(self) -> tuple[Result | None, ...]:
         """Return the description of the analysis."""
         return Measure("Expected average overlap", "EAO", minimal=0, maximal=1, direction=Sorting.DESCENDING),
-
-    def compatible(self, experiment: Experiment) -> bool:
-        """Check if the experiment is compatible with the analysis.
-
-        The experiment must be a multistart experiment.
-        """
-        return isinstance(experiment, MultiStartExperiment)
 
     def dependencies(self) -> TSequence[Analysis]:
         """Return the dependencies of the analysis."""

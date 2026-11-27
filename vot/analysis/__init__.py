@@ -331,14 +331,21 @@ class Analysis(Attributee):
 
     name = String(default=None, description="Name of the analysis")
 
+    #: The type of experiment the analysis works on, or several of them.
+    experiment_type: type[Experiment] | tuple[type[Experiment], ...] | None = None
+
     def __init__(self, **kwargs: Any) -> None:
         """Constructor for Analysis class."""
         super().__init__(**kwargs)
         self._identifier_cache: str | None = None
 
     def compatible(self, experiment: Experiment) -> bool:
-        """Checks if the analysis is compatible with the experiment type."""
-        raise NotImplementedError()
+        """Checks if the analysis is compatible with the experiment: by default, if the
+        experiment is of ``experiment_type``."""
+        if self.experiment_type is None:
+            raise NotImplementedError()
+
+        return isinstance(experiment, self.experiment_type)
 
     @property
     def title(self) -> str:

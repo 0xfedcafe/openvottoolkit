@@ -88,13 +88,12 @@ class ReferralSequenceAccuracy(SeparableAnalysis):
     the IoU is 1 if the prediction is also empty, else 0.
     """
 
+    experiment_type = ReferralExperiment
+
     ignore_masks = String(default="_ignore",
         description="Object id whose regions are treated as ignore masks.")
     filter_tag = String(default=None,
         description="Only count frames carrying this tag.")
-
-    def compatible(self, experiment: Experiment) -> bool:
-        return isinstance(experiment, ReferralExperiment)
 
     @property
     def _title_default(self) -> str:
@@ -172,12 +171,11 @@ class ReferralAverageAccuracy(SequenceAggregator):
     are excluded by ReferralSequenceAccuracy.
     """
 
+    experiment_type = ReferralExperiment
+
     analysis = Include(ReferralSequenceAccuracy)
     weighted = Boolean(default=True,
         description="Weight by sequence length (proportional to number of evaluated frames).")
-
-    def compatible(self, experiment: Experiment) -> bool:
-        return isinstance(experiment, ReferralExperiment)
 
     @property
     def _title_default(self) -> str:

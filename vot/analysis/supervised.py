@@ -123,6 +123,8 @@ class AccuracyRobustness(SeparableAnalysis):
     frames. ``F`` and ``C`` are reported so the cause of the resets stays visible.
     """
 
+    experiment_type = SupervisedExperiment
+
     sensitivity = Float(default=30, val_min=1)
     burnin = Integer(default=10, val_min=0)
     ignore_unknown = Boolean(default=True)
@@ -142,13 +144,6 @@ class AccuracyRobustness(SeparableAnalysis):
              Point("AR plot", dimensions=2, abbreviation="AR", minimal=(0, 0), \
                 maximal=(1, 1), labels=("Robustness", "Accuracy"), trait="ar"), \
              None
-
-    def compatible(self, experiment: Experiment) -> bool:
-        """Returns True if the analysis is compatible with the experiment.
-
-        Only SupervisedExperiment is compatible.
-        """
-        return isinstance(experiment, SupervisedExperiment)
 
     def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: Sequence, dependencies: list[Grid]) -> tuple[Any, ...]:
         """Computes the per-sequence measures defined in the class docstring.
@@ -198,6 +193,8 @@ class AverageAccuracyRobustness(SequenceAggregator):
     sequence length and ``S`` the sensitivity of the wrapped analysis.
     """
 
+    experiment_type = SupervisedExperiment
+
     analysis = Include(AccuracyRobustness)
 
     @property
@@ -218,13 +215,6 @@ class AverageAccuracyRobustness(SequenceAggregator):
              Point("AR plot", dimensions=2, abbreviation="AR", minimal=(0, 0), \
                 maximal=(1, 1), labels=("Robustness", "Accuracy"), trait="ar"), \
              None
-
-    def compatible(self, experiment: Experiment) -> bool:
-        """Returns True if the analysis is compatible with the experiment.
-
-        Only SupervisedExperiment is compatible.
-        """
-        return isinstance(experiment, SupervisedExperiment)
 
     def aggregate(self, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
         """Aggregates the per-sequence measures as defined in the class docstring.
@@ -262,6 +252,8 @@ class EAOCurve(TrackerSeparableAnalysis):
     is computed as an average of accuracy and robustness over all sequences.
     """
 
+    experiment_type = SupervisedExperiment
+
     burnin = Integer(default=10, val_min=0)
     bounded = Boolean(default=True)
 
@@ -273,13 +265,6 @@ class EAOCurve(TrackerSeparableAnalysis):
     def describe(self) -> tuple[Result | None, ...]:
         """Returns description of the analysis."""
         return Plot("Expected Average Overlap", "EAO", minimal=0, maximal=1, trait="eao"),
-
-    def compatible(self, experiment: Experiment) -> bool:
-        """Returns True if the analysis is compatible with the experiment.
-
-        Only SupervisedExperiment is compatible.
-        """
-        return isinstance(experiment, SupervisedExperiment)
 
     def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: list[Sequence], dependencies: list[Grid]) -> tuple[Any, ...]:
         """Computes expected average overlap of a tracker over the supplied sequences.
@@ -368,6 +353,8 @@ class EAOScore(Analysis):
     The analysis is computed as an average of EAO scores over multiple sequences.
     """
 
+    experiment_type = SupervisedExperiment
+
     eaocurve = Include(EAOCurve)
     low = Integer()
     high = Integer()
@@ -380,13 +367,6 @@ class EAOScore(Analysis):
     def describe(self) -> tuple[Result | None, ...]:
         """Returns description of the analysis."""
         return Measure("Expected average overlap", "EAO", 0, 1, Sorting.DESCENDING),
-
-    def compatible(self, experiment: Experiment) -> bool:
-        """Returns True if the analysis is compatible with the experiment.
-
-        Only SupervisedExperiment is compatible.
-        """
-        return isinstance(experiment, SupervisedExperiment)
 
     def dependencies(self) -> TSequence[Analysis]:
         """Returns dependencies of the analysis."""

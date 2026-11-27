@@ -142,6 +142,8 @@ class SequenceSpeed(SeparableAnalysis):
     curve for each (tracker, sequence) pair.
     """
 
+    experiment_type = _SPEED_EXPERIMENTS
+
     skip_initial = Integer(default=5, val_min=0,
                            description="Number of leading update samples excluded from the average (warmup); "
                                        "initialization frames are always excluded.")
@@ -157,10 +159,6 @@ class SequenceSpeed(SeparableAnalysis):
             Measure("Average frame time (ms)", "ms", minimal=0, direction=Sorting.ASCENDING), \
             Plot("Per-frame FPS", "FPS", wrt="frame", minimal=0, trait="fps"), \
             None
-
-    def compatible(self, experiment: Experiment) -> bool:
-        """True for experiments that record per-frame timings (multi-run and multistart)."""
-        return isinstance(experiment, _SPEED_EXPERIMENTS)
 
     def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: Sequence,
                    dependencies: list[Grid]) -> tuple[Any, ...]:
@@ -213,6 +211,8 @@ class AverageSpeed(SequenceAggregator):
     dataset and the frame rate is its reciprocal, so the two always agree.
     """
 
+    experiment_type = _SPEED_EXPERIMENTS
+
     analysis = SequenceSpeed()
 
     @property
@@ -229,10 +229,6 @@ class AverageSpeed(SequenceAggregator):
         return Measure("Average FPS", "FPS", minimal=0, direction=Sorting.DESCENDING), \
             Measure("Average frame time (ms)", "ms", minimal=0, direction=Sorting.ASCENDING), \
             None
-
-    def compatible(self, experiment: Experiment) -> bool:
-        """Mirrors :meth:`SequenceSpeed.compatible`."""
-        return isinstance(experiment, _SPEED_EXPERIMENTS)
 
     def aggregate(self, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
         """Aggregates per-sequence speed measurements into a single tracker-level pair.

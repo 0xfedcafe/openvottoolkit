@@ -106,6 +106,8 @@ class _ConfidenceScores(SeparableAnalysis):
     This is internal analysis and should not be used directly.
     """
 
+    experiment_type = UnsupervisedExperiment
+
     @property
     def _title_default(self) -> str:
         """Title of the analysis."""
@@ -114,10 +116,6 @@ class _ConfidenceScores(SeparableAnalysis):
     def describe(self) -> tuple[Result | None, ...]:
         """Describes the analysis."""
         return (None,)
-
-    def compatible(self, experiment: Experiment) -> bool:
-        """Checks if the experiment is compatible with the analysis."""
-        return isinstance(experiment, UnsupervisedExperiment)
 
     def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: Sequence, dependencies: list[Grid]) -> tuple[Any, ...]:
         """Computes the confidence scores for a tracker for given sequences.
@@ -154,6 +152,8 @@ class _Thresholds(SequenceAggregator):
     This is internal analysis and should not be used directly.
     """
 
+    experiment_type = UnsupervisedExperiment
+
     resolution = Integer(default=100)
 
     @property
@@ -164,10 +164,6 @@ class _Thresholds(SequenceAggregator):
     def describe(self) -> tuple[Result | None, ...]:
         """Describes the analysis."""
         return (None,)
-
-    def compatible(self, experiment: Experiment) -> bool:
-        """Checks if the experiment is compatible with the analysis."""
-        return isinstance(experiment, UnsupervisedExperiment)
 
     def dependencies(self) -> TSequence[Analysis]:
         """Dependencies of the analysis."""
@@ -191,6 +187,8 @@ class _Thresholds(SequenceAggregator):
 class PrecisionRecallCurves(SeparableAnalysis):
     """Computes the precision/recall curves for a tracker for given sequences."""
 
+    experiment_type = UnsupervisedExperiment
+
     thresholds = Include(_Thresholds)
     ignore_unknown = Boolean(default=True, description="Ignore unknown regions")
     bounded = Boolean(default=True, description="Bounded evaluation")
@@ -204,10 +202,6 @@ class PrecisionRecallCurves(SeparableAnalysis):
     def describe(self) -> tuple[Result | None, ...]:
         """Describes the analysis."""
         return Curve("Precision Recall curve", dimensions=2, abbreviation="PR", minimal=(0, 0), maximal=(1, 1), labels=("Recall", "Precision")), None
-
-    def compatible(self, experiment: Experiment) -> bool:
-        """Checks if the experiment is compatible with the analysis."""
-        return isinstance(experiment, UnsupervisedExperiment)
 
     def dependencies(self) -> TSequence[Analysis]:
         """Dependencies of the analysis."""
@@ -253,6 +247,8 @@ class PrecisionRecallCurves(SeparableAnalysis):
 class PrecisionRecallCurve(SequenceAggregator):
     """Computes the average precision/recall curve for a tracker."""
 
+    experiment_type = UnsupervisedExperiment
+
     curves = Include(PrecisionRecallCurves)
 
     @property
@@ -263,13 +259,6 @@ class PrecisionRecallCurve(SequenceAggregator):
     def describe(self) -> tuple[Result | None, ...]:
         """Describes the analysis."""
         return self.curves.describe()
-
-    def compatible(self, experiment: Experiment) -> bool:
-        """Checks if the experiment is compatible with the analysis.
-
-        This analysis is compatible with unsupervised experiments.
-        """
-        return isinstance(experiment, UnsupervisedExperiment)
 
     def dependencies(self) -> TSequence[Analysis]:
         """Dependencies of the analysis."""
@@ -310,6 +299,8 @@ class PrecisionRecallCurve(SequenceAggregator):
 class FScoreCurve(Analysis):
     """Computes the F-score curve for a tracker."""
 
+    experiment_type = UnsupervisedExperiment
+
     beta = Float(default=1, description="Beta value for the F-score")
     prcurve = Include(PrecisionRecallCurve)
 
@@ -321,13 +312,6 @@ class FScoreCurve(Analysis):
     def describe(self) -> tuple[Result | None, ...]:
         """Describes the analysis."""
         return Plot("Tracking F-score curve", "F", wrt="normalized threshold", minimal=0, maximal=1), None
-
-    def compatible(self, experiment: Experiment) -> bool:
-        """Checks if the experiment is compatible with the analysis.
-
-        This analysis is compatible with unsupervised experiments.
-        """
-        return isinstance(experiment, UnsupervisedExperiment)
 
     def dependencies(self) -> TSequence[Analysis]:
         """Dependencies of the analysis."""
@@ -366,6 +350,8 @@ class FScoreCurve(Analysis):
 class PrecisionRecall(Analysis):
     """Computes the average precision/recall for a tracker."""
 
+    experiment_type = UnsupervisedExperiment
+
     prcurve = Include(PrecisionRecallCurve)
     fcurve = Include(FScoreCurve)
 
@@ -379,13 +365,6 @@ class PrecisionRecall(Analysis):
         return Measure("Precision", "Pr", minimal=0, maximal=1, direction=Sorting.DESCENDING), \
              Measure("Recall", "Re", minimal=0, maximal=1, direction=Sorting.DESCENDING), \
              Measure("F Score", "F", minimal=0, maximal=1, direction=Sorting.DESCENDING)
-
-    def compatible(self, experiment: Experiment) -> bool:
-        """Checks if the experiment is compatible with the analysis.
-
-        This analysis is compatible with unsupervised experiments.
-        """
-        return isinstance(experiment, UnsupervisedExperiment)
 
     def dependencies(self) -> TSequence[Analysis]:
         """Dependencies of the analysis."""
@@ -578,17 +557,12 @@ class CountFrames(SeparableAnalysis):
     """Counts the number of frames where the tracker is correct, fails, misses,
     hallucinates or notices an object."""
 
+    experiment_type = MultiRunExperiment
+
     threshold = Float(default=0.0, val_min=0, val_max=1)
     bounded = Boolean(default=True)
     ignore_masks = String(default="_ignore", description="Object ID used to get ignore masks.")
     filter_tag = String(default=None, description="Filter tag for the analysis.")
-
-    def compatible(self, experiment: Experiment) -> bool:
-        """Checks if the experiment is compatible with the analysis.
-
-        This analysis is compatible with multi-run experiments.
-        """
-        return isinstance(experiment, MultiRunExperiment)
 
     def describe(self) -> tuple[Result | None, ...]:
         """Describes the analysis."""
@@ -625,18 +599,13 @@ class QualityAuxiliary(SeparableAnalysis):
     """Computes the non-reported error, drift-rate error and absence-detection
     quality."""
 
+    experiment_type = MultiRunExperiment
+
     threshold = Float(default=0.0, val_min=0, val_max=1)
     bounded = Boolean(default=True)
     absence_threshold = Integer(default=10, val_min=0)
     ignore_masks = String(default="_ignore", description="Object ID used to get ignore masks.")
     filter_tag = String(default=None, description="Filter tag for the analysis.")
-
-    def compatible(self, experiment: Experiment) -> bool:
-        """Checks if the experiment is compatible with the analysis.
-
-        This analysis is compatible with multi-run experiments.
-        """
-        return isinstance(experiment, MultiRunExperiment)
 
     @property
     def _title_default(self) -> str:
@@ -698,6 +667,8 @@ class AverageQualityAuxiliary(SequenceAggregator):
     """Computes the average non-reported error, drift-rate error and absence-detection
     quality."""
 
+    experiment_type = MultiRunExperiment
+
     analysis = Include(QualityAuxiliary)
 
     @property
@@ -714,13 +685,6 @@ class AverageQualityAuxiliary(SequenceAggregator):
         return Measure("Non-reported Error", "NRE", 0, 1, Sorting.ASCENDING), \
             Measure("Drift-rate Error", "DRE", 0, 1, Sorting.ASCENDING), \
             Measure("Absence-detection Quality", "ADQ", 0, 1, Sorting.DESCENDING),
-
-    def compatible(self, experiment: Experiment) -> bool:
-        """Checks if the experiment is compatible with the analysis.
-
-        This analysis is compatible with multi-run experiments.
-        """
-        return isinstance(experiment, MultiRunExperiment)
 
     def aggregate(self, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
         """Aggregates the non-reported error, drift-rate error and absence-detection
@@ -750,6 +714,8 @@ from vot.analysis.accuracy import SequenceAccuracy
 class AccuracyRobustness(Analysis):
     """Longterm multi-object accuracy-robustness measure."""
 
+    experiment_type = MultiRunExperiment
+
     threshold = Float(default=0.0, val_min=0, val_max=1)
     bounded = Boolean(default=True)
     counts = Include(CountFrames)
@@ -764,13 +730,6 @@ class AccuracyRobustness(Analysis):
                 ignore_invisible=True, ignore_unknown=False,
                 ignore_masks=self.ignore_masks, filter_tag=self.filter_tag),
         )
-
-    def compatible(self, experiment: Experiment) -> bool:
-        """Checks if the experiment is compatible with the analysis.
-
-        This analysis is compatible with multi-run experiments.
-        """
-        return isinstance(experiment, MultiRunExperiment)
 
     @property
     def _title_default(self) -> str:
