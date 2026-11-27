@@ -23,27 +23,25 @@ from vot.region.raster import Bounds
 from vot.tracker import Tracker
 from vot.utilities.data import Grid
 
-def extend_crashes(trajectory: Iterable[Region]) -> list[Region]:
-    """Marks every frame that a crashed tracker left unanswered.
+def extend_crash_to_end(trajectory: Iterable[Region]) -> list[Region]:
+    """Marks every frame after a crash in a one-pass run as crashed.
 
-    A crash leaves no output up to the next initialization, or to the end of the sequence
-    in a one-pass experiment. The crash marker is repeated over that span, which tells
-    these frames apart from ones where a running tracker reported an unknown state.
-    Call this on the complete trajectory, before any frames are filtered out.
+    A one-pass run is not started again, so a crashed tracker leaves the rest of the
+    sequence unanswered. Repeating the crash marker tells these frames apart from ones
+    where a running tracker reported an unknown state. Call this on the complete
+    trajectory, before any frames are filtered out.
 
     :param trajectory: Regions of a tracker trajectory, one per frame.
 
-    :returns: The regions, with every frame from a crash up to (not including) the next
-        initialization marked as a crash."""
+    :returns: The regions, with every frame from the crash on marked as a crash."""
     regions = list(trajectory)
-    crashed = False
-    for i, region in enumerate(regions):
-        if is_special(region, SpecialCode.INITIALIZATION):
-            crashed = False
-        elif is_special(region, SpecialCode.CRASH):
-            crashed = True
-        elif crashed:
-            regions[i] = Special(SpecialCode.CRASH)
+
+    for frame, region in enumerate(regions):
+        if is_special(region, SpecialCode.CRASH):
+            lost = len(regions) - frame
+            regions[frame:] = [Special(SpecialCode.CRASH)] * lost
+            break
+
     return regions
 
 
@@ -60,7 +58,7 @@ def scored_regions(experiment: Experiment, trajectory: Iterable[Region]) -> tupl
     :returns: The regions to score and the ``score_crashes`` flag for
         :func:`gather_overlaps`."""
     if isinstance(experiment, UnsupervisedExperiment):
-        return extend_crashes(trajectory), True
+        return extend_crash_to_end(trajectory), True
     return list(trajectory), False
 
 
@@ -89,7 +87,7 @@ def gather_overlaps(trajectory: list[Region], groundtruth: list[Region], burnin:
     :param ignore_masks: List of regions to ignore. Defaults to None.
     :type ignore_masks: list[Region], optional
     :param score_crashes: Count a frame marked with ``SpecialCode.CRASH`` as zero overlap
-        instead of leaving it out (one-pass experiments, see :func:`extend_crashes`).
+        instead of leaving it out (one-pass experiments, see :func:`extend_crash_to_end`).
         Defaults to False.
     :type score_crashes: bool, optional
 

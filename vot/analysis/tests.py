@@ -906,23 +906,27 @@ class Tests(unittest.TestCase):
         self.assertAlmostEqual(time_ms, 1000.0 * (6 * 0.5 + 2 * 0.25) / 8)
         self.assertAlmostEqual(fps, 1000.0 / time_ms)
 
-    def test_extend_crashes_marks_frames_up_to_the_next_initialization(self):
+    def test_extend_crash_to_end_marks_every_frame_after_the_crash(self):
         from vot.region import Rectangle, Special, SpecialCode, is_special
-        from vot.analysis.accuracy import extend_crashes
+        from vot.analysis.accuracy import extend_crash_to_end
 
         box = Rectangle(0, 0, 10, 10)
         unknown = Special(SpecialCode.UNKNOWN)
-        regions = [Special(SpecialCode.INITIALIZATION), box, Special(SpecialCode.CRASH), unknown, unknown,
-                   Special(SpecialCode.INITIALIZATION), box, unknown]
+        regions = [Special(SpecialCode.INITIALIZATION), box, unknown, box, Special(SpecialCode.CRASH), unknown, unknown]
 
-        extended = extend_crashes(regions)
+        extended = extend_crash_to_end(regions)
 
         crashed = [i for i, region in enumerate(extended) if is_special(region, SpecialCode.CRASH)]
-        self.assertEqual(crashed, [2, 3, 4])
+        self.assertEqual(crashed, [4, 5, 6])
         # An unknown state reported by a running tracker is not a crash.
-        self.assertTrue(is_special(extended[7], SpecialCode.UNKNOWN))
+        self.assertTrue(is_special(extended[2], SpecialCode.UNKNOWN))
         # The input is left as it was.
-        self.assertTrue(is_special(regions[3], SpecialCode.UNKNOWN))
+        self.assertTrue(is_special(regions[5], SpecialCode.UNKNOWN))
+
+        # A run without a crash, and one that crashed while starting.
+        self.assertEqual(extend_crash_to_end(regions[:4]), regions[:4])
+        started = extend_crash_to_end([Special(SpecialCode.CRASH), unknown, unknown])
+        self.assertTrue(all(is_special(region, SpecialCode.CRASH) for region in started))
 
     def test_gather_overlaps_scores_crashed_frames_as_zero(self):
         """In a one-pass experiment a crash at frame 3 of 6 leaves three frames
@@ -931,7 +935,7 @@ class Tests(unittest.TestCase):
         import numpy as np
 
         from vot.region import Rectangle, Region, Special, SpecialCode
-        from vot.analysis.accuracy import extend_crashes, gather_overlaps
+        from vot.analysis.accuracy import extend_crash_to_end, gather_overlaps
 
         box = Rectangle(0, 0, 10, 10)
         groundtruth: list[Region] = [box] * 6
@@ -942,7 +946,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(frames, [1, 2])
         self.assertAlmostEqual(float(np.mean(ignored)), 1.0)
 
-        scored, frames = gather_overlaps(extend_crashes(trajectory), groundtruth, burnin=1, score_crashes=True)
+        scored, frames = gather_overlaps(extend_crash_to_end(trajectory), groundtruth, burnin=1, score_crashes=True)
         self.assertEqual(frames, [1, 2, 3, 4, 5])
         self.assertAlmostEqual(float(np.mean(scored)), 2 / 5)
 
@@ -950,7 +954,7 @@ class Tests(unittest.TestCase):
         """A lost frame is only scored where the object is annotated, and not inside
         the burn-in period."""
         from vot.region import Rectangle, Region, Special, SpecialCode
-        from vot.analysis.accuracy import extend_crashes, gather_overlaps
+        from vot.analysis.accuracy import extend_crash_to_end, gather_overlaps
 
         box = Rectangle(0, 0, 10, 10)
         groundtruth: list[Region] = [box, box, box, Special(SpecialCode.UNKNOWN), box]
@@ -958,7 +962,7 @@ class Tests(unittest.TestCase):
                                     Special(SpecialCode.UNKNOWN), Special(SpecialCode.UNKNOWN),
                                     Special(SpecialCode.UNKNOWN)]
 
-        _, frames = gather_overlaps(extend_crashes(trajectory), groundtruth, burnin=2, score_crashes=True)
+        _, frames = gather_overlaps(extend_crash_to_end(trajectory), groundtruth, burnin=2, score_crashes=True)
 
         # Frame 1 is in the burn-in period, frame 3 has no groundtruth.
         self.assertEqual(frames, [2, 4])
