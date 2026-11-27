@@ -732,6 +732,24 @@ class SequenceAggregator(TrackerSeparableAnalysis):
         """Sum the ``column``-th element of every per-sequence result tuple."""
         return sum(a[column] for a in results)
 
+    @staticmethod
+    def _mean_column(sequences: list[Sequence], results: Grid, column: int, weighted: bool) -> float:
+        """Mean of the ``column``-th element of the per-sequence result tuples; sequences
+        without a result are left out. If ``weighted``, a sequence weighs as much as it
+        has frames. 0 if no sequence has a result."""
+        total: float = 0.0
+        weights: int = 0
+
+        for sequence, result in zip(sequences, results):
+            if result is None:
+                continue
+
+            weight = len(sequence) if weighted else 1
+            total += result[column] * weight
+            weights += weight
+
+        return total / weights if weights > 0 else 0.0
+
     def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: list[Sequence], dependencies: list[Grid]) -> tuple[Any, ...]:
         """Aggregates the results of a tracker, its row of the dependency."""
         return self.aggregate(sequence, dependencies[0])

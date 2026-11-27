@@ -271,23 +271,7 @@ class AverageAccuracy(SequenceAggregator):
         :returns: Tuple of results.
         :rtype: tuple[Any, ...]"""
 
-        accuracy: float = 0.0
-        frames: int = 0
-
-        for i, sequence in enumerate(sequences):
-            if results[i, 0] is None:
-                continue
-
-            if self.weighted:
-                accuracy += results[i, 0][0] * len(sequence)
-                frames += len(sequence)
-            else:
-                accuracy += results[i, 0][0]
-                frames += 1
-
-        if frames == 0:
-            return (0.0,)
-        return (accuracy / frames,)
+        return self._mean_column(sequences, results, 0, self.weighted),
 
 class SuccessPlot(_OverlapAnalysis):
     """Success plot analysis.

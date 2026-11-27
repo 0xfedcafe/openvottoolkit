@@ -184,21 +184,6 @@ class ReferralAverageAccuracy(SequenceAggregator):
 
     def aggregate(self, sequences: list[Sequence],
                   results: Grid) -> tuple[Any, ...]:
-        accuracy = 0.0
-        weight = 0.0
-
-        for i, sequence in enumerate(sequences):
-            if results[i, 0] is None:
-                continue
-            seq_iou = results[i, 0][0]
-
-            if self.weighted:
-                accuracy += seq_iou * len(sequence)
-                weight += len(sequence)
-            else:
-                accuracy += seq_iou
-                weight += 1
-
-        return (accuracy / weight,) if weight > 0 else (0.0,)
+        return self._mean_column(sequences, results, 0, self.weighted),
 
 

@@ -5,7 +5,6 @@ property, stored as ``<results>_time.value``): per-tracker, per-sequence and agg
 speed measures and a per-frame FPS curve.
 """
 
-import math
 from dataclasses import dataclass
 from typing import Any
 
