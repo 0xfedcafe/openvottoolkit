@@ -15,9 +15,9 @@ from vot.region import Region, SpecialCode, calculate_overlaps
 from vot.region.raster import Bounds
 from vot.experiment import Experiment
 from vot.experiment.multirun import UnsupervisedExperiment, MultiRunExperiment
-from vot.analysis import Counts, SequenceAggregator, Analysis, SeparableAnalysis, \
+from vot.analysis import Counts, SequenceAggregator, Analysis, SeparableAnalysis, TrackerSeparableAnalysis, \
     MissingResultsException, Measure, Result, Sorting, Curve, Plot, \
-    Axes, Point, is_special, filter_by_mask
+    Point, is_special, filter_by_mask
 from vot.analysis.multirun import MultiRunAnalysis
 from vot.utilities.data import Grid
 
@@ -143,12 +143,11 @@ class _ConfidenceScores(SeparableAnalysis):
             raise MissingResultsException("Missing results for sequence {}".format(sequence.name))
 
         for trajectory in trajectories:
-            confidence = [trajectory.properties(i).get('confidence', 0) for i in range(len(trajectory))]
-            scores_all.extend(confidence)
+            scores_all.extend(trajectory.confidences())
 
         return scores_all,
 
-class _Thresholds(SequenceAggregator):
+class _ConfidenceThresholds(SequenceAggregator):
     """Computes the thresholds for a tracker for given sequences.
 
     This is internal analysis and should not be used directly.
@@ -176,16 +175,16 @@ class _Thresholds(SequenceAggregator):
         :returns: Thresholds for the given sequences.
         :rtype: tuple[Any, ...]"""
 
-        thresholds = determine_thresholds(itertools.chain(*[result[0] for result in results]), self.resolution),
+        scores = itertools.chain(*[result[0] for result in results])
 
-        return thresholds,
+        return determine_thresholds(scores, self.resolution),
 
 class PrecisionRecallCurves(SeparableAnalysis):
     """Computes the precision/recall curves for a tracker for given sequences."""
 
     experiment_type = UnsupervisedExperiment
 
-    thresholds = Include(_Thresholds)
+    thresholds = Include(_ConfidenceThresholds)
     ignore_unknown = Boolean(default=True, description="Ignore unknown regions")
     bounded = Boolean(default=True, description="Bounded evaluation")
     ignore_masks = String(default="_ignore", description="Object ID used to get ignore masks.")
@@ -220,7 +219,7 @@ class PrecisionRecallCurves(SeparableAnalysis):
 
         assert isinstance(experiment, UnsupervisedExperiment)
 
-        thresholds = dependencies[0][0, 0][0][0]
+        (thresholds,) = dependencies[0][0, 0]
 
         trajectories = experiment.gather(tracker, sequence)
 
@@ -232,8 +231,7 @@ class PrecisionRecallCurves(SeparableAnalysis):
         precision = len(thresholds) * [0.0]
         recall = len(thresholds) * [0.0]
         for trajectory in trajectories:
-            confidence = [trajectory.properties(i).get('confidence', 0) for i in range(len(trajectory))]
-            pr, re = compute_tpr_curves(trajectory.regions(), confidence, sequence, thresholds, self.ignore_unknown, self.bounded, ignore_masks=ignore_masks)
+            pr, re = compute_tpr_curves(trajectory.regions(), trajectory.confidences(), sequence, thresholds, self.ignore_unknown, self.bounded, ignore_masks=ignore_masks)
             for i in range(len(thresholds)):
                 precision[i] += pr[i]
                 recall[i] += re[i]
@@ -286,7 +284,7 @@ class PrecisionRecallCurve(SequenceAggregator):
 
         return curve, thresholds
 
-class FScoreCurve(Analysis):
+class FScoreCurve(TrackerSeparableAnalysis):
     """Computes the F-score curve for a tracker."""
 
     experiment_type = UnsupervisedExperiment
@@ -307,37 +305,18 @@ class FScoreCurve(Analysis):
         """Dependencies of the analysis."""
         return (self.prcurve,)
 
-    def compute(self, experiment: Experiment, trackers: list[Tracker], sequences: list[Sequence], dependencies: list[Grid]) -> Grid:
-        """Computes the F-score curve for a tracker.
+    def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: list[Sequence], dependencies: list[Grid]) -> tuple[Any, ...]:
+        """Computes the F-score curve of a tracker from its precision/recall curve.
 
-        :param experiment: Experiment to compute the F-score curve for.
-        :type experiment: Experiment
-        :param trackers: Trackers to compute the F-score curve for.
-        :type trackers: list[Tracker]
-        :param sequences: Sequences to compute the F-score curve for.
-        :type sequences: list[Sequence]
-        :param dependencies: Dependencies of the analysis.
-        :type dependencies: list[Grid]
+        :returns: The F-score at every threshold, and the thresholds."""
+        pr_curve, thresholds = dependencies[0][0, 0]
 
-        :returns: F-score curve for the given sequences.
-        :rtype: Grid"""
+        beta2 = (self.beta * self.beta)
+        f_curve = [((1 + beta2) * pr_ * re_) / (beta2 * pr_ + re_) for pr_, re_ in pr_curve]
 
-        processed_results = Grid(len(trackers), 1)
+        return f_curve, thresholds
 
-        for i, result in enumerate(dependencies[0]):
-            beta2 = (self.beta * self.beta)
-            f_curve = [((1 + beta2) * pr_ * re_) / (beta2 * pr_ + re_) for pr_, re_ in result[0]]
-
-            processed_results[i, 0] = (f_curve, result[1])
-
-        return processed_results
-
-    @property
-    def axes(self) -> Axes:
-        """Axes of the analysis."""
-        return Axes.TRACKERS
-
-class PrecisionRecall(Analysis):
+class PrecisionRecall(TrackerSeparableAnalysis):
     """Computes the average precision/recall for a tracker."""
 
     experiment_type = UnsupervisedExperiment
@@ -360,40 +339,18 @@ class PrecisionRecall(Analysis):
         """Dependencies of the analysis."""
         return (self.prcurve, self.fcurve)
 
-    def compute(self, experiment: Experiment, trackers: list[Tracker], sequences: list[Sequence], dependencies: list[Grid]) -> Grid:
-        """Computes the average precision/recall for a tracker.
+    def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: list[Sequence], dependencies: list[Grid]) -> tuple[Any, ...]:
+        """Computes the precision and the recall of a tracker at the threshold with its
+        best F-score.
 
-        :param experiment: Experiment to compute the average precision/recall for.
-        :type experiment: Experiment
-        :param trackers: Trackers to compute the average precision/recall for.
-        :type trackers: list[Tracker]
-        :param sequences: Sequences to compute the average precision/recall for.
-        :type sequences: list[Sequence]
-        :param dependencies: Dependencies of the analysis.
-        :type dependencies: list[Grid]
+        :returns: ``(precision, recall, F-score)``."""
+        pr_curve, _ = dependencies[0][0, 0]
+        f_curve, _ = dependencies[1][0, 0]
 
-        :returns: Average precision/recall for the given sequences.
-        :rtype: Grid"""
+        f_score = max(f_curve)
+        re_score, pr_score = pr_curve[f_curve.index(f_score)]
 
-        f_curves = dependencies[1]
-        pr_curves = dependencies[0]
-
-        joined = Grid(len(trackers), 1)
-
-        for i, (f_curve, pr_curve) in enumerate(zip(f_curves, pr_curves)):
-            # get optimal F-score and Pr and Re at this threshold
-            f_score = max(f_curve[0])
-            best_i = f_curve[0].index(f_score)
-            re_score = pr_curve[0][best_i][0]
-            pr_score = pr_curve[0][best_i][1]
-            joined[i, 0] = (pr_score, re_score, f_score)
-
-        return joined
-
-    @property
-    def axes(self) -> Axes:
-        """Axes of the analysis."""
-        return Axes.TRACKERS
+        return pr_score, re_score, f_score
 
 
 @dataclass(frozen=True)
@@ -633,7 +590,7 @@ class AverageQualityAuxiliary(SequenceAggregator):
 
 from vot.analysis.accuracy import SequenceAccuracy
 
-class AccuracyRobustness(Analysis):
+class AccuracyRobustness(TrackerSeparableAnalysis):
     """Longterm multi-object accuracy-robustness measure."""
 
     experiment_type = MultiRunExperiment
@@ -665,53 +622,30 @@ class AccuracyRobustness(Analysis):
              Point("AR plot", dimensions=2, abbreviation="AR", minimal=(0, 0), \
                 maximal=(1, 1), labels=("Robustness", "Accuracy"), trait="ar")
 
-    def compute(self, experiment: Experiment, trackers: list[Tracker], sequences: list[Sequence], dependencies: list[Grid]) -> Grid:
-        """Aggregate results from multiple sequences into a single value.
+    def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: list[Sequence], dependencies: list[Grid]) -> tuple[Any, ...]:
+        """Averages the accuracy and the robustness of a tracker over the sequences. The
+        robustness of a sequence is the mean share of tracked frames among those that
+        show the object, over its objects.
 
-        :param experiment: Experiment.
-        :type experiment: Experiment
-        :param trackers: Trackers.
-        :type trackers: list[Tracker]
-        :param sequences: Sequences.
-        :type sequences: list[Sequence]
-        :param dependencies: Dependencies.
-        :type dependencies: list[Grid]
+        :returns: ``(accuracy, robustness, (robustness, accuracy))``."""
+        frame_counts, accuracies = dependencies
 
-        :returns: Aggregated results.
-        :rtype: Grid"""
+        accuracy = SafeAverage()
+        robustness = SafeAverage()
 
-        frame_counts = dependencies[0]
-        accuracy_analysis = dependencies[1]
+        for counted, sequence_accuracy in zip(frame_counts, accuracies):
+            if sequence_accuracy is None:
+                continue
 
-        results = Grid(len(trackers), 1)
+            accuracy.add(sequence_accuracy[0])
 
-        for j in range(len(trackers)):
-            accuracy = SafeAverage()
-            robustness = SafeAverage()
+            sequence_robustness = SafeAverage()
+            for object_counts in counted[0]:
+                counts = FrameCounts(*object_counts)
+                if counts.present > 0:
+                    sequence_robustness.add(counts.tracking / counts.present)
 
-            for i in range(len(sequences)):
-                if accuracy_analysis[j, i] is None:
-                    continue
+            if not sequence_robustness.empty():
+                robustness.add(sequence_robustness.average())
 
-                accuracy.add(accuracy_analysis[j, i][0])
-                frame_counts_sequence = frame_counts[j, i][0]
-                objects = len(frame_counts_sequence)
-                
-                sequence_robustness = SafeAverage()
-                
-                for o in range(objects):
-                    
-                    n = (frame_counts_sequence[o][0] + frame_counts_sequence[o][1] + frame_counts_sequence[o][2])
-                    if n > 0: sequence_robustness.add(frame_counts_sequence[o][0] / n)
-
-                if not sequence_robustness.empty():
-                    robustness.add(sequence_robustness.average())
-                
-            results[j, 0] = (accuracy.average(), robustness.average(), (robustness.average(), accuracy.average()))
-
-        return results
-
-    @property
-    def axes(self) -> Axes:
-        """Returns the axes of the analysis."""
-        return Axes.TRACKERS
+        return accuracy.average(), robustness.average(), (robustness.average(), accuracy.average())

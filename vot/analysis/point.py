@@ -1,6 +1,7 @@
 """This module contains the implementation of point tracking performance measures."""
 
 import numpy as np
+from collections.abc import Iterable
 from typing import Any
 
 from attributee import Include
@@ -15,6 +16,26 @@ from vot.region import Point
 from vot.utilities.data import Grid
 
 THRESHOLDS = [1, 2, 4, 8, 16]
+
+#: Number of measures of a score: ``d_avg`` and the share of frames below every threshold.
+#: A score is a tuple of these followed by the number it is taken over.
+MEASURES = len(THRESHOLDS) + 1
+
+
+def mean_scores(scores: Iterable[tuple[float, ...]], weights: Iterable[int]) -> tuple[float, ...]:
+    """The mean of the measures of several scores with the given weights, followed by
+    the sum of the weights. All zero if the weights are."""
+    sums = np.zeros(MEASURES, dtype=np.float64)
+    total = 0
+
+    for score, weight in zip(scores, weights):
+        sums += np.asarray(score[:MEASURES], dtype=np.float64) * weight
+        total += weight
+
+    if total == 0:
+        return (0.0,) * MEASURES + (0,)
+
+    return tuple(float(measure) for measure in sums / total) + (total,)
 
 def compute_point_accuracy(predicted: list, groundtruth: list, width: int, height: int, skip_first: bool = True) -> tuple[float, ...]:
     """Compute per-threshold accuracy and d_avg for a single point trajectory.
@@ -61,7 +82,7 @@ def compute_point_accuracy(predicted: list, groundtruth: list, width: int, heigh
         n += 1
 
     if n == 0:
-        return (0.0,) * (len(THRESHOLDS) + 1) + (0,)
+        return (0.0,) * MEASURES + (0,)
 
     fractions = counts / n
     d_avg = float(np.mean(fractions))
@@ -81,15 +102,12 @@ class PointAccuracy(SeparableAnalysis):
 
     def describe(self) -> tuple[Result | None, ...]:
         """Returns descriptions of the results produced by this analysis."""
-        return (
-            Measure("Average point accuracy", "d_avg", minimal=0, maximal=1, direction=Sorting.DESCENDING),
-            Measure("Point accuracy at 1px", "d_1", minimal=0, maximal=1, direction=Sorting.DESCENDING),
-            Measure("Point accuracy at 2px", "d_2", minimal=0, maximal=1, direction=Sorting.DESCENDING),
-            Measure("Point accuracy at 4px", "d_4", minimal=0, maximal=1, direction=Sorting.DESCENDING),
-            Measure("Point accuracy at 8px", "d_8", minimal=0, maximal=1, direction=Sorting.DESCENDING),
-            Measure("Point accuracy at 16px", "d_16", minimal=0, maximal=1, direction=Sorting.DESCENDING),
-            None,  # frame count, used for weighted aggregation
-        )
+        average = Measure("Average point accuracy", "d_avg", minimal=0, maximal=1, direction=Sorting.DESCENDING)
+        below = [Measure("Point accuracy at %dpx" % threshold, "d_%d" % threshold, minimal=0, maximal=1,
+                         direction=Sorting.DESCENDING) for threshold in THRESHOLDS]
+
+        # The last value is the number of frames.
+        return (average, *below, None)
 
     def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: Sequence, dependencies: list[Grid]) -> tuple[Any, ...]:
         """Compute point accuracy for a single tracker on a single sequence.
@@ -115,8 +133,7 @@ class PointAccuracy(SeparableAnalysis):
 
         width, height = sequence.size
 
-        d_avg_sum = np.zeros(len(THRESHOLDS) + 1, dtype=np.float64)
-        n_total: int = 0
+        scores = []
 
         for o in sequence.objects():
             gt = [sequence.frame(i).object(o) for i in range(len(sequence))]
@@ -124,23 +141,16 @@ class PointAccuracy(SeparableAnalysis):
             if len(trajectories_o) == 0:
                 continue
             pred = trajectories_o[0].regions()
-            result = compute_point_accuracy(pred, gt, width, height)
-            n = int(result[-1])
-            if n > 0:
-                for k in range(len(THRESHOLDS) + 1):
-                    d_avg_sum[k] += result[k] * n
-                n_total += n
+            scores.append(compute_point_accuracy(pred, gt, width, height))
 
-        if n_total == 0:
-            return (0.0,) * (len(THRESHOLDS) + 1) + (0,)
-
-        averaged = tuple(float(d_avg_sum[k] / n_total) for k in range(len(THRESHOLDS) + 1))
-        return averaged + (n_total,)
+        # Every object weighs as much as it has evaluated frames.
+        return mean_scores(scores, [int(score[-1]) for score in scores])
 
 
 class AveragePointAccuracy(SequenceAggregator):
-    """Dataset-level point tracking accuracy. Aggregates per-sequence results
-    from PointAccuracy into a single weighted average over all sequences."""
+    """Dataset-level point tracking accuracy. Averages the per-sequence results from
+    PointAccuracy over the sequences that have evaluated frames; every such sequence
+    counts once."""
 
     analysis = Include(PointAccuracy)
 
@@ -157,24 +167,9 @@ class AveragePointAccuracy(SequenceAggregator):
         :param results: Per-sequence results from PointAccuracy.
         :type results: Grid
 
-        :returns: Tuple of (d_avg, d_1, d_2, d_4, d_8, d_16, total_frames).
+        :returns: Tuple of (d_avg, d_1, d_2, d_4, d_8, d_16, number of sequences).
         :rtype: tuple[Any, ...]
         """
-        n_measures = len(THRESHOLDS) + 1
-        weighted_sum = np.zeros(n_measures, dtype=np.float64)
-        n_total = 0
+        scores = [result for result in results if result is not None]
 
-        for result in results:
-            if result is None:
-                continue
-            n = result[-1]
-            if n > 0:
-                for k in range(n_measures):
-                    weighted_sum[k] += result[k]
-                n_total += 1
-
-        if n_total == 0:
-            return (0.0,) * n_measures + (0,)
-
-        averaged = tuple(float(weighted_sum[k] / n_total) for k in range(n_measures))
-        return averaged + (n_total,)
+        return mean_scores(scores, [1 if score[-1] > 0 else 0 for score in scores])

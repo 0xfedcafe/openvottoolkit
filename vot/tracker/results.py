@@ -322,6 +322,11 @@ class Trajectory(object):
 
         return {k: v[frame] for k, v in self._properties.items() if v[frame] is not None}
 
+    def confidences(self) -> list[float]:
+        """Returns the confidence the tracker reported in every frame; 0 where it
+        reported none."""
+        return [self.properties(frame).get("confidence", 0) for frame in range(len(self))]
+
     def __len__(self) -> int:
         """Returns the length of the trajectory.
 
