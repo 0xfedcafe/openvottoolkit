@@ -15,7 +15,7 @@ import numpy as np
 
 from attributee import Float, Integer, List
 
-from vot.analysis import Result
+from vot.analysis import Counts, Result
 from vot.analysis.failures import SupervisedRunAnalysis
 from vot.dataset import Sequence
 from vot.experiment import Experiment
@@ -123,7 +123,7 @@ def _histogram(*axes: str) -> Any:
 
 
 @dataclass
-class StateCounts:
+class StateCounts(Counts):
     """What :class:`FailureStates` counts for a tracker on a sequence. Every count is
     added with a weight, which averages over repetitions and objects. Counts of several
     sequences add up.
@@ -189,10 +189,6 @@ class StateCounts:
                 total = total + cls.from_result(result)
 
         return total
-
-    def __add__(self, other: "StateCounts") -> "StateCounts":
-        names = [field.name for field in dataclasses.fields(self)]
-        return StateCounts(*(getattr(self, name) + getattr(other, name) for name in names))
 
     @property
     def start_attempts(self) -> np.ndarray:

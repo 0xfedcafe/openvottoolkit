@@ -3,6 +3,7 @@
 The analysis is performed on the results of an experiment.
 """
 
+import dataclasses
 from dataclasses import dataclass
 from enum import Enum, Flag, auto
 from typing import Generic, Iterable, Sequence as TSequence, Any, cast
@@ -34,6 +35,26 @@ def filter_by_mask(items: Iterable[_T] | None, mask: list[bool] | None) -> list[
     if mask is None:
         return list(items)
     return [item for item, keep in zip(items, mask) if keep]
+
+class Counts:
+    """Base of dataclasses of named counts, which are numbers or arrays of them. Counts
+    add up and scale field by field, in the order in which the fields are declared."""
+
+    def __add__(self, other: Any) -> Any:
+        return type(self)(*(mine + theirs for mine, theirs in zip(self.as_tuple(), other.as_tuple())))
+
+    def __truediv__(self, divisor: float) -> Any:
+        return type(self)(*(count / divisor for count in self.as_tuple()))
+
+    def as_tuple(self) -> tuple[Any, ...]:
+        """The counts, in the order of the fields."""
+        return tuple(getattr(self, counted.name) for counted in dataclasses.fields(cast(Any, self)))
+
+    @classmethod
+    def mean(cls, counts: TSequence[Any]) -> Any:
+        """Field-wise mean of counts, of which there has to be at least one. The class
+        needs a default for every field."""
+        return sum(counts, cls()) / len(counts)
 
 class MissingResultsException(ToolkitException):
     """Exception class that denotes missing results during analysis."""

@@ -15,7 +15,7 @@ from vot.region import Region, SpecialCode, calculate_overlaps
 from vot.region.raster import Bounds
 from vot.experiment import Experiment
 from vot.experiment.multirun import UnsupervisedExperiment, MultiRunExperiment
-from vot.analysis import SequenceAggregator, Analysis, SeparableAnalysis, \
+from vot.analysis import Counts, SequenceAggregator, Analysis, SeparableAnalysis, \
     MissingResultsException, Measure, Result, Sorting, Curve, Plot, \
     Axes, Point, is_special, filter_by_mask
 from vot.analysis.multirun import MultiRunAnalysis
@@ -397,7 +397,7 @@ class PrecisionRecall(Analysis):
 
 
 @dataclass(frozen=True)
-class FrameCounts:
+class FrameCounts(Counts):
     """Per-frame outcome tally for a long-term trajectory.
 
     Each frame where the target is present is classified as ``tracking`` (overlap
@@ -411,24 +411,6 @@ class FrameCounts:
     miss: float = 0.0
     hallucination: float = 0.0
     notice: float = 0.0
-
-    def __add__(self, other: "FrameCounts") -> "FrameCounts":
-        return FrameCounts(self.tracking + other.tracking, self.failure + other.failure,
-            self.miss + other.miss, self.hallucination + other.hallucination,
-            self.notice + other.notice)
-
-    def __truediv__(self, divisor: float) -> "FrameCounts":
-        return FrameCounts(self.tracking / divisor, self.failure / divisor,
-            self.miss / divisor, self.hallucination / divisor, self.notice / divisor)
-
-    @staticmethod
-    def mean(counts: TSequence["FrameCounts"]) -> "FrameCounts":
-        """Element-wise mean of a non-empty sequence of tallies."""
-        return sum(counts, FrameCounts()) / len(counts)
-
-    def as_tuple(self) -> tuple[float, float, float, float, float]:
-        """Tally as a (tracking, failure, miss, hallucination, notice) tuple."""
-        return (self.tracking, self.failure, self.miss, self.hallucination, self.notice)
 
     @property
     def present(self) -> float:
