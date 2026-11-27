@@ -266,7 +266,7 @@ class _VOSAnalysis(_VOSMeasure, SeparableAnalysis):
 
 class _VOSMean(_VOSMeasure, TrackerSeparableAnalysis):
     """Base class for VOS measures of a tracker: the mean over the runs of all objects
-    of all sequences."""
+    of all sequences. Every object needs results, as for the per-sequence measures."""
 
     experiment_type = MultiRunExperiment
 
@@ -276,14 +276,9 @@ class _VOSMean(_VOSMeasure, TrackerSeparableAnalysis):
         assert isinstance(experiment, MultiRunExperiment)
         scores: list[float] = []
         for item in sequence:
-            bounds = item.size
             ignore_regions = _sequence_ignore(item, self.ignore_masks)
-            for object_id in _sequence_objects(item):
-                runs = experiment.gather(tracker, item, objects=[object_id])
-                for run in runs:
-                    gt = [item.object(object_id, frame) for frame in range(len(item))]
-                    pred = [run.region(frame) for frame in range(len(item))]
-                    scores.append(self._compute(gt, pred, bounds, ignore_regions))
+            for predictions in _gather_multiobject_runs(experiment, tracker, item):
+                scores.extend(_object_scores(self._compute, predictions, item, item.size, ignore_regions))
         if not scores:
             raise MissingResultsException("Sequence contains no objects")
         return float(np.mean(scores)),

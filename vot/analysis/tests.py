@@ -705,6 +705,34 @@ class Tests(unittest.TestCase):
         self.assertEqual(J().subcompute(experiment, MagicMock(), sequence, []), (1.0,))
         self.assertEqual(MeanJ().subcompute(experiment, MagicMock(), [sequence], []), (1.0,))
 
+    def test_vos_mean_needs_results_for_every_object(self):
+        """``MeanJ`` does not average over the objects that happen to have results."""
+        from unittest.mock import MagicMock
+
+        import numpy as np
+
+        from vot.analysis import MissingResultsException
+        from vot.analysis.vos import MeanJ
+        from vot.experiment.multirun import MultiRunExperiment
+        from vot.region import Mask
+
+        regions = [Mask(np.ones((10, 10), dtype=np.uint8)) for _ in range(3)]
+
+        sequence = MagicMock()
+        sequence.__len__.return_value = len(regions)
+        sequence.size = (10, 10)
+        sequence.objects.return_value = ["tracked", "untracked"]
+        sequence.object.side_effect = lambda oid, index=None: None if oid == "_ignore" else (regions if index is None else regions[index])
+
+        def gather(tracker, sequence, objects):
+            return [self._make_trajectory(regions)] if objects == ["tracked"] else []
+
+        experiment = MagicMock(spec=MultiRunExperiment)
+        experiment.gather.side_effect = gather
+
+        with self.assertRaises(MissingResultsException):
+            MeanJ().subcompute(experiment, MagicMock(), [sequence], [])
+
     def test_eao_curve_min_length_pads_failed_runs(self):
         """``compute_eao_curve`` extends failed runs as ``sum/N_s`` (VOT2015 zero padding)
         out to ``min_length`` instead of ending at the longest run."""
