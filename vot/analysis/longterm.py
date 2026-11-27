@@ -2,6 +2,7 @@
 measures."""
 import math
 import numpy as np
+from collections.abc import Iterator
 from typing import Iterable, Sequence as TSequence, Any
 from dataclasses import dataclass
 import itertools
@@ -17,6 +18,7 @@ from vot.experiment.multirun import UnsupervisedExperiment, MultiRunExperiment
 from vot.analysis import SequenceAggregator, Analysis, SeparableAnalysis, \
     MissingResultsException, Measure, Result, Sorting, Curve, Plot, \
     Axes, Point, is_special, filter_by_mask
+from vot.analysis.multirun import MultiRunAnalysis
 from vot.utilities.data import Grid
 
 def determine_thresholds(scores: Iterable[float], resolution: int) -> list[float]:
@@ -541,16 +543,31 @@ class SafeAverage(object):
     def empty(self) -> bool:
         return self._count == 0
 
-class CountFrames(SeparableAnalysis):
-    """Counts the number of frames where the tracker is correct, fails, misses,
-    hallucinates or notices an object."""
-
-    experiment_type = MultiRunExperiment
+class _FrameCountAnalysis(MultiRunAnalysis):
+    """Base of the analyses of the frame counts of a tracker on one sequence. Holds their
+    options and counts the frames of every object."""
 
     threshold = Float(default=0.0, val_min=0, val_max=1)
     bounded = Boolean(default=True)
     ignore_masks = String(default="_ignore", description="Object ID used to get ignore masks.")
     filter_tag = String(default=None, description="Filter tag for the analysis.")
+
+    def _object_counts(self, experiment: MultiRunExperiment, tracker: Tracker, sequence: Sequence) -> Iterator[FrameCounts]:
+        """The frame counts of every object of a sequence, averaged over its runs."""
+        bounds = sequence.size if self.bounded else None
+        ignore_masks = sequence.object(self.ignore_masks)
+        frame_mask = sequence.tag_mask(self.filter_tag)
+
+        for obj, trajectories in self._object_trajectories(experiment, tracker, sequence):
+            object_groundtruth = sequence.object(obj)
+            assert object_groundtruth is not None, f"Missing groundtruth for object {obj}"
+
+            yield mean_frame_counts(trajectories, object_groundtruth, bounds, ignore_masks, frame_mask)
+
+
+class CountFrames(_FrameCountAnalysis):
+    """Counts the number of frames where the tracker is correct, fails, misses,
+    hallucinates or notices an object."""
 
     def describe(self) -> tuple[Result | None, ...]:
         """Describes the analysis."""
@@ -562,38 +579,15 @@ class CountFrames(SeparableAnalysis):
 
         assert isinstance(experiment, MultiRunExperiment)
 
-        objects = sequence.objects()
-        distribution: list[tuple[float, float, float, float, float]] = []
-        bounds = sequence.size if self.bounded else None
-
-        ignore_masks = sequence.object(self.ignore_masks)
-
-        frame_mask = sequence.tag_mask(self.filter_tag)
-
-        for o in objects:
-            trajectories = experiment.gather(tracker, sequence, objects=[o])
-            if len(trajectories) == 0:
-                raise MissingResultsException()
-
-            object_groundtruth = sequence.object(o)
-            assert object_groundtruth is not None, f"Missing groundtruth for object {o}"
-
-            counts = mean_frame_counts(trajectories, object_groundtruth, bounds, ignore_masks, frame_mask)
-            distribution.append(counts.as_tuple())
+        distribution = [counts.as_tuple() for counts in self._object_counts(experiment, tracker, sequence)]
 
         return distribution,
 
-class QualityAuxiliary(SeparableAnalysis):
+class QualityAuxiliary(_FrameCountAnalysis):
     """Computes the non-reported error, drift-rate error and absence-detection
     quality."""
 
-    experiment_type = MultiRunExperiment
-
-    threshold = Float(default=0.0, val_min=0, val_max=1)
-    bounded = Boolean(default=True)
     absence_threshold = Integer(default=10, val_min=0)
-    ignore_masks = String(default="_ignore", description="Object ID used to get ignore masks.")
-    filter_tag = String(default=None, description="Filter tag for the analysis.")
 
     @property
     def _title_default(self) -> str:
@@ -610,15 +604,6 @@ class QualityAuxiliary(SeparableAnalysis):
         """Computes the non-reported error, drift-rate error and absence-detection
         quality.
 
-        :param experiment: Experiment.
-        :type experiment: Experiment
-        :param tracker: Tracker.
-        :type tracker: Tracker
-        :param sequence: Sequence.
-        :type sequence: Sequence
-        :param dependencies: Dependencies.
-        :type dependencies: list[Grid]
-
         :returns: Non-reported error, drift-rate error and absence-detection quality.
         :rtype: tuple[Any, ...]"""
 
@@ -628,23 +613,7 @@ class QualityAuxiliary(SeparableAnalysis):
         drift_rate_error = SafeAverage()
         absence_detection = SafeAverage()
 
-        objects = sequence.objects()
-        bounds = sequence.size if self.bounded else None
-
-        ignore_masks = sequence.object(self.ignore_masks)
-
-        frame_mask = sequence.tag_mask(self.filter_tag)
-
-        for o in objects:
-            trajectories = experiment.gather(tracker, sequence, objects=[o])
-            if len(trajectories) == 0:
-                raise MissingResultsException()
-
-            object_groundtruth = sequence.object(o)
-            assert object_groundtruth is not None, f"Missing groundtruth for object {o}"
-
-            counts = mean_frame_counts(trajectories, object_groundtruth, bounds, ignore_masks, frame_mask)
-
+        for counts in self._object_counts(experiment, tracker, sequence):
             not_reported_error.add(counts.non_reported_error)
             drift_rate_error.add(counts.drift_rate_error)
             absence_detection.add(counts.absence_detection_quality(self.absence_threshold))

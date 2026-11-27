@@ -11,17 +11,14 @@ FAILURE / CRASH :class:`vot.region.Special` markers written by
 motion of the target are in :mod:`vot.analysis.failurestates`.
 """
 
-from collections.abc import Iterator
 from typing import Any
 
 import numpy as np
 
 from attributee import Include
 
-from vot.analysis import (Measure, Plot, Result,
-                          MissingResultsException,
-                          SequenceAggregator, Sorting,
-                          SeparableAnalysis)
+from vot.analysis import Measure, Plot, Result, SequenceAggregator, Sorting
+from vot.analysis.multirun import MultiRunAnalysis
 from vot.dataset import Sequence
 from vot.experiment import Experiment
 from vot.experiment.multirun import (SupervisedExperiment)
@@ -30,26 +27,11 @@ from vot.tracker.results import Trajectory
 from vot.utilities.data import Grid
 
 
-class SupervisedRunAnalysis(SeparableAnalysis):
+class SupervisedRunAnalysis(MultiRunAnalysis):
     """Base of the analyses that read the runs of a supervised experiment for one
     tracker and one sequence."""
 
     experiment_type = SupervisedExperiment
-
-    @staticmethod
-    def _object_trajectories(experiment: SupervisedExperiment, tracker: Tracker,
-                             sequence: Sequence) -> Iterator[tuple[str, list[Trajectory]]]:
-        """The trajectories of a tracker for every object of a sequence, one per repetition.
-
-        :raises MissingResultsException: If an object has no trajectories.
-
-        :returns: Pairs of an object and its trajectories."""
-        for obj in sequence.objects():
-            trajectories = experiment.gather(tracker, sequence, objects=[obj])
-            if len(trajectories) == 0:
-                raise MissingResultsException()
-
-            yield obj, trajectories
 
 
 class _MarkerCount(SupervisedRunAnalysis):

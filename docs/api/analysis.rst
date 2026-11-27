@@ -10,6 +10,10 @@ enables efficient execution of large-scale evaluations.
 .. automodule:: vot.analysis.processor
    :members:
 
+.. automodule:: vot.analysis.multirun
+   :members:
+   :private-members: _object_trajectories
+
 Accuracy analysis
 -----------------
 

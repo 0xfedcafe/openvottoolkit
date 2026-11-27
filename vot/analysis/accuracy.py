@@ -3,6 +3,7 @@
 Computes average overlap between predicted and groundtruth regions.
 """
 
+from collections.abc import Iterator
 from typing import Iterable, Any
 
 import numpy as np
@@ -13,8 +14,8 @@ from attributee import Boolean, Integer, Include, Float, String
 from vot.analysis import (Measure, Result,
                           MissingResultsException,
                           SequenceAggregator, Sorting,
-                          is_special, SeparableAnalysis,
-                          Curve, filter_by_mask)
+                          is_special, Curve, filter_by_mask)
+from vot.analysis.multirun import MultiRunAnalysis
 from vot.dataset import Sequence
 from vot.experiment import Experiment
 from vot.experiment.multirun import MultiRunExperiment, UnsupervisedExperiment
@@ -129,13 +130,9 @@ def gather_overlaps(trajectory: list[Region], groundtruth: list[Region], burnin:
 
     return overlaps[mask], [i for i in range(len(overlaps)) if mask[i]]
 
-class Overlaps(SeparableAnalysis):
-    """Overlaps analysis.
-
-    Computes overlaps between predicted and groundtruth regions.
-    """
-
-    experiment_type = MultiRunExperiment
+class _OverlapAnalysis(MultiRunAnalysis):
+    """Base of the analyses of the overlaps of a tracker with the groundtruth on one
+    sequence. Holds their options and computes the overlaps of every run."""
 
     burnin = Integer(default=10, val_min=0, description="Number of frames to skip after the initialization.")
     ignore_unknown = Boolean(default=True, description="Ignore unknown regions in the groundtruth.")
@@ -144,6 +141,44 @@ class Overlaps(SeparableAnalysis):
     threshold = Float(default=None, val_min=0, val_max=1, description="Minimum overlap to consider.")
     ignore_masks = String(default="_ignore", description="Object ID used to get ignore masks.")
     filter_tag = String(default=None, description="Filter tag for the analysis.")
+
+    def _object_overlaps(self, experiment: MultiRunExperiment, tracker: Tracker,
+                         sequence: Sequence) -> Iterator[tuple[str, list[tuple[npt.NDArray, list[int]]]]]:
+        """The overlaps of a tracker with the groundtruth for every object of a sequence.
+
+        :returns: Pairs of an object and, for each of its runs, the result of
+            :func:`gather_overlaps`: the overlaps in the considered frames and those frames."""
+        bounds = sequence.size if self.bounded else None
+        ignore_masks = sequence.object(self.ignore_masks)
+        frame_mask = sequence.tag_mask(self.filter_tag)
+
+        for obj, trajectories in self._object_trajectories(experiment, tracker, sequence):
+            object_groundtruth = sequence.object(obj)
+            assert object_groundtruth is not None, f"Missing groundtruth for object {obj}"
+
+            gt_regions = filter_by_mask(object_groundtruth, frame_mask)
+            masks = filter_by_mask(ignore_masks, frame_mask)
+            assert gt_regions is not None
+
+            runs = []
+            for trajectory in trajectories:
+                regions, score_crashes = scored_regions(experiment, trajectory)
+                traj_regions = filter_by_mask(regions, frame_mask)
+                assert traj_regions is not None
+
+                runs.append(gather_overlaps(traj_regions, gt_regions, self.burnin,
+                                            ignore_unknown=self.ignore_unknown, ignore_invisible=self.ignore_invisible,
+                                            bounds=bounds, threshold=self.threshold, ignore_masks=masks,
+                                            score_crashes=score_crashes))
+
+            yield obj, runs
+
+
+class Overlaps(_OverlapAnalysis):
+    """Overlaps analysis.
+
+    Computes overlaps between predicted and groundtruth regions.
+    """
 
     @property
     def _title_default(self) -> str:
@@ -157,67 +192,22 @@ class Overlaps(SeparableAnalysis):
     def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: Sequence, dependencies: list[Grid]) -> tuple[Any, ...]:
         """Compute the analysis for a single sequence.
 
-        :param experiment: Experiment.
-        :type experiment: Experiment
-        :param tracker: Tracker.
-        :type tracker: Tracker
-        :param sequence: Sequence.
-        :type sequence: Sequence
-        :param dependencies: List of dependencies.
-        :type dependencies: list[Grid]
-
-        :returns: Tuple of results.
-        :rtype: tuple[Any, ...]"""
+        :returns: For every run of every object ``(object, overlaps, frames)``, in a tuple."""
         assert isinstance(experiment, MultiRunExperiment)
-
-        objects = sequence.objects()
-        bounds = sequence.size if self.bounded else None
-
-        ignore_masks = sequence.object(self.ignore_masks)
-
-        frame_mask = sequence.tag_mask(self.filter_tag)
 
         results = []
 
-        for o in objects:
-            trajectories = experiment.gather(tracker, sequence, objects=[o])
-            if len(trajectories) == 0:
-                raise MissingResultsException()
-
-            object_groundtruth = sequence.object(o)
-            assert object_groundtruth is not None, f"Missing groundtruth for object {o}"
-
-            for trajectory in trajectories:
-                regions, score_crashes = scored_regions(experiment, trajectory)
-                traj_regions = filter_by_mask(regions, frame_mask)
-                gt_regions = filter_by_mask(object_groundtruth, frame_mask)
-                masks = filter_by_mask(ignore_masks, frame_mask)
-                assert traj_regions is not None and gt_regions is not None
-
-                overlaps, frames = gather_overlaps(traj_regions, gt_regions, self.burnin,
-                                        ignore_unknown=self.ignore_unknown, ignore_invisible=self.ignore_invisible,
-                                        bounds=bounds, threshold=self.threshold, ignore_masks=masks,
-                                        score_crashes=score_crashes)
-
-                results.append((o, overlaps, frames))
+        for obj, runs in self._object_overlaps(experiment, tracker, sequence):
+            for overlaps, frames in runs:
+                results.append((obj, overlaps, frames))
 
         return results,
 
-class SequenceAccuracy(SeparableAnalysis):
+class SequenceAccuracy(_OverlapAnalysis):
     """Sequence accuracy analysis.
 
     Computes average overlap between predicted and groundtruth regions.
     """
-
-    experiment_type = MultiRunExperiment
-
-    burnin = Integer(default=10, val_min=0, description="Number of frames to skip after the initialization.")
-    ignore_unknown = Boolean(default=True, description="Ignore unknown regions in the groundtruth.")
-    ignore_invisible = Boolean(default=False, description="Ignore invisible regions in the groundtruth.")
-    bounded = Boolean(default=True, description="Consider only the bounded region of the sequence.")
-    threshold = Float(default=None, val_min=0, val_max=1, description="Minimum overlap to consider.")
-    ignore_masks = String(default="_ignore", description="Object ID used to get ignore masks.")
-    filter_tag = String(default=None, description="Filter tag for the analysis.")
 
     @property
     def _title_default(self) -> str:
@@ -231,60 +221,26 @@ class SequenceAccuracy(SeparableAnalysis):
     def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: Sequence, dependencies: list[Grid]) -> tuple[Any, ...]:
         """Compute the analysis for a single sequence.
 
-        :param experiment: Experiment.
-        :type experiment: Experiment
-        :param tracker: Tracker.
-        :type tracker: Tracker
-        :param sequence: Sequence.
-        :type sequence: Sequence
-        :param dependencies: List of dependencies.
-        :type dependencies: list[Grid]
-
-        :returns: Tuple of results.
-        :rtype: tuple[Any, ...]"""
+        :returns: The mean overlap over the runs and the objects, in a tuple."""
         assert isinstance(experiment, MultiRunExperiment)
 
-        objects = sequence.objects()
-        objects_accuracy: float = 0.0
-        bounds = sequence.size if self.bounded else None
-
-        ignore_masks = sequence.object(self.ignore_masks)
-
-        frame_mask = sequence.tag_mask(self.filter_tag)
         # Test if all frames are filtered out, raise an exception if so
+        frame_mask = sequence.tag_mask(self.filter_tag)
         if frame_mask is not None and not any(frame_mask):
             raise MissingResultsException("All frames are filtered out by the filter tag.")
 
-        for o in objects:
+        objects_accuracy: float = 0.0
 
-            trajectories = experiment.gather(tracker, sequence, objects=[o])
-
-            if len(trajectories) == 0:
-                raise MissingResultsException("No trajectories found for the given object.")
-
-            object_groundtruth = sequence.object(o)
-            assert object_groundtruth is not None, f"Missing groundtruth for object {o}"
-
+        for _, runs in self._object_overlaps(experiment, tracker, sequence):
             cummulative: float = 0.0
 
-            for trajectory in trajectories:
-                regions, score_crashes = scored_regions(experiment, trajectory)
-                traj_regions = filter_by_mask(regions, frame_mask)
-                gt_regions = filter_by_mask(object_groundtruth, frame_mask)
-                masks = filter_by_mask(ignore_masks, frame_mask)
-                assert traj_regions is not None and gt_regions is not None
-
-                overlaps, _ = gather_overlaps(traj_regions, gt_regions, self.burnin,
-                                        ignore_unknown=self.ignore_unknown, ignore_invisible=self.ignore_invisible,
-                                        bounds=bounds, threshold=self.threshold, ignore_masks=masks,
-                                        score_crashes=score_crashes)
-
+            for overlaps, _ in runs:
                 if overlaps.size > 0:
                     cummulative += float(np.mean(overlaps))
 
-            objects_accuracy += cummulative / len(trajectories)
+            objects_accuracy += cummulative / len(runs)
 
-        return objects_accuracy / len(objects),
+        return objects_accuracy / len(sequence.objects()),
 
 class AverageAccuracy(SequenceAggregator):
     """Average accuracy analysis.
@@ -333,22 +289,14 @@ class AverageAccuracy(SequenceAggregator):
             return (0.0,)
         return (accuracy / frames,)
 
-class SuccessPlot(SeparableAnalysis):
+class SuccessPlot(_OverlapAnalysis):
     """Success plot analysis.
 
     Computes the success plot of the tracker.
     """
 
-    experiment_type = MultiRunExperiment
-
-    ignore_unknown = Boolean(default=True, description="Ignore unknown regions in the groundtruth.")
-    ignore_invisible = Boolean(default=False, description="Ignore invisible regions in the groundtruth.")
     burnin = Integer(default=0, val_min=0, description="Number of frames to skip after the initialization.")
-    bounded = Boolean(default=True, description="Consider only the bounded region of the sequence.")
-    threshold = Float(default=None, val_min=0, val_max=1, description="Minimum overlap to consider.")
     resolution = Integer(default=100, val_min=2, description="Number of points in the plot.")
-    ignore_masks = String(default="_ignore", description="Object ID used to get ignore masks.")
-    filter_tag = String(default=None, description="Filter tag for the analysis.")
 
     @property
     def _title_default(self) -> str:
@@ -362,56 +310,20 @@ class SuccessPlot(SeparableAnalysis):
     def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: Sequence, dependencies: list[Grid]) -> tuple[Any, ...]:
         """Compute the analysis for a single sequence.
 
-        :param experiment: Experiment.
-        :type experiment: Experiment
-        :param tracker: Tracker.
-        :type tracker: Tracker
-        :param sequence: Sequence.
-        :type sequence: Sequence
-        :param dependencies: List of dependencies.
-        :type dependencies: list[Grid]
-
-        :returns: Tuple of results.
-        :rtype: tuple[Any, ...]"""
+        :returns: The points ``(threshold, success)`` of the plot, in a tuple."""
 
         assert isinstance(experiment, MultiRunExperiment)
-
-        objects = sequence.objects()
-        bounds = sequence.size if self.bounded else None
 
         axis_x = np.linspace(0, 1, self.resolution)
         axis_y = np.zeros_like(axis_x)
 
-        ignore_masks = sequence.object(self.ignore_masks)
-
-        frame_mask = sequence.tag_mask(self.filter_tag)
-
         valid_objects = 0
 
-        for o in objects:
-            trajectories = experiment.gather(tracker, sequence, objects=[o])
-            if len(trajectories) == 0:
-                raise MissingResultsException()
-
-            object_groundtruth = sequence.object(o)
-            assert object_groundtruth is not None, f"Missing groundtruth for object {o}"
-
+        for _, runs in self._object_overlaps(experiment, tracker, sequence):
             object_y = np.zeros_like(axis_x)
             valid_trajectories = 0
 
-            for trajectory in trajectories:
-                regions, score_crashes = scored_regions(experiment, trajectory)
-                traj_regions = filter_by_mask(regions, frame_mask)
-                gt_regions = filter_by_mask(object_groundtruth, frame_mask)
-                masks = filter_by_mask(ignore_masks, frame_mask)
-                assert traj_regions is not None and gt_regions is not None
-
-                overlaps, _ = gather_overlaps(traj_regions, gt_regions, burnin=self.burnin,
-                                            ignore_unknown=self.ignore_unknown,
-                                            ignore_invisible=self.ignore_invisible,
-                                            bounds=bounds, threshold=self.threshold, ignore_masks=masks,
-                                            score_crashes=score_crashes)
-
+            for overlaps, _ in runs:
                 if len(overlaps) == 0:
                     continue
 
