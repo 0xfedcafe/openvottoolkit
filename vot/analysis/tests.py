@@ -1079,18 +1079,25 @@ class TestFailureStates(unittest.TestCase):
     def test_target_state_gives_diagonal_and_recent_largest_shift(self):
         import numpy as np
 
-        from vot.analysis.failures import target_state
+        from vot.analysis.failures import TargetState
         from vot.region import Rectangle, Special, SpecialCode
 
         # 3 x 4 box (diagonal 5): jumps by its diagonal, leaves the view, comes back twice the size.
         groundtruth = [Rectangle(0, 0, 3, 4), Rectangle(0, 0, 3, 4), Rectangle(5, 0, 3, 4), Rectangle(5, 0, 3, 4),
                        Rectangle(5, 0, 3, 4), Special(SpecialCode.UNKNOWN), Rectangle(100, 100, 6, 8), None]
-        diagonal, motion = target_state(groundtruth, 2)
+        state = TargetState.of(groundtruth, 2)
 
-        np.testing.assert_allclose(diagonal, [5, 5, 5, 5, 5, np.nan, 10, np.nan])
+        np.testing.assert_allclose(state.diagonal, [5, 5, 5, 5, 5, np.nan, 10, np.nan])
         # The jump stays the largest shift for two frames. Shifts across a frame without the
         # target are unknown.
-        np.testing.assert_allclose(motion, [np.nan, 0, 1, 1, 0, 0, np.nan, np.nan])
+        np.testing.assert_allclose(state.motion, [np.nan, 0, 1, 1, 0, 0, np.nan, np.nan])
+
+        # As bins: sizes below and from 8 px, shifts below and from half a diagonal.
+        targets = state.binned([8], [0.5])
+        self.assertEqual([target.visible for target in targets], [True] * 5 + [False, True, False])
+        self.assertEqual([target.moving for target in targets], [False, True, True, True, True, False, False, False])
+        self.assertEqual([target.size for target in targets if target.visible], [0, 0, 0, 0, 0, 1])
+        self.assertEqual([target.motion for target in targets if target.moving], [0, 1, 1, 0])
 
     @staticmethod
     def _sequence(groundtruth):
@@ -1180,6 +1187,23 @@ class TestFailureStates(unittest.TestCase):
         # The clean repetition tracks all 8 frames that show the target.
         self.assertEqual(mixed[1], [0.5, 0])
         self.assertEqual(mixed[8], [1.0, 0.5, 1.0, 0.5, (3 + 8) / 2])
+
+    def test_counts_convert_back_from_a_result_and_add_up(self):
+        from vot.analysis.failures import StateCounts
+
+        trajectory, groundtruth = self._run()
+        result = self._states([trajectory], groundtruth, size_bins=[10], motion_bins=[0.5], window=2)
+
+        counts = StateCounts.from_result(result)
+        self.assertEqual(counts.result(result[9]), result)
+        self.assertEqual((counts.failures, counts.unseen_failures, counts.crashes, counts.tracking_crashes), (2, 1, 2, 1))
+        self.assertEqual(counts.start_attempts.tolist(), [1, 2])
+
+        # Twice the sequence, and one without results.
+        total = StateCounts.summed([result, None, result], 2, 2)
+        self.assertEqual(total.tracked_size.tolist(), [4, 2])
+        self.assertEqual(total.failed_both.tolist(), [[0, 2], [0, 0]])
+        self.assertEqual((total.failures, total.tracked), (4, 6))
 
     def test_missing_results_are_reported(self):
         from vot.analysis import MissingResultsException

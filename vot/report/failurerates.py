@@ -2,17 +2,18 @@
 :class:`vot.analysis.failures.FailureStates` to the charts that
 :class:`vot.report.heatmap.FailureRateHeatmap` shows.
 
-:class:`TrackerCounts` holds the counts of a tracker, :class:`RateRules` decides which
+:class:`vot.analysis.failures.StateCounts` holds the counts of a tracker, :class:`RateRules` decides which
 cells have enough data, :class:`Bins` names the cells and :class:`RateCharts` builds the
 charts.
 """
 
 import math
 from dataclasses import dataclass
-from typing import Any, Callable, Iterable
+from typing import Any, Callable
 
 import numpy as np
 
+from vot.analysis.failures import StateCounts
 from vot.report.heatgrid import Chart, Layout, Panel, Scale
 from vot.report.heatgrid.model import Array, Mask
 from vot.tracker import Tracker
@@ -77,51 +78,6 @@ def plural(count: int, noun: str) -> str:
 
 
 @dataclass(frozen=True)
-class TrackerCounts:
-    """Counts of :class:`vot.analysis.failures.FailureStates` for one tracker, summed
-    over sequences. The fields are the first nine outputs of the analysis, in its order."""
-
-    tracked_size: Array
-    failed_size: Array
-    started_size: Array
-    crashed_size: Array
-    tracked_motion: Array
-    failed_motion: Array
-    tracked_both: Array
-    failed_both: Array
-    totals: Array
-
-    @classmethod
-    def summed(cls, results: Iterable[Any], sizes: int, motions: int) -> "TrackerCounts":
-        """Adds up the results of the analysis for the sequences of a tracker; a sequence
-        without results (``None``) adds nothing."""
-        shapes: list[tuple[int, ...]] = [(sizes,)] * 4 + [(motions,)] * 2 + [(sizes, motions)] * 2 + [(5,)]
-        total = [np.zeros(shape) for shape in shapes]
-
-        for result in results:
-            if result is None:
-                continue
-            total = [have + np.asarray(part, dtype=float) for have, part in zip(total, result)]
-
-        return cls(*total)
-
-    @property
-    def failures(self) -> float:
-        """All failures, including those with the target out of view."""
-        return float(self.totals[0])
-
-    @property
-    def unseen_failures(self) -> float:
-        """Failures with the target out of view, which have no size or motion."""
-        return float(self.totals[1])
-
-    @property
-    def start_attempts(self) -> Array:
-        """Start attempts by size: those that crashed and those that did not."""
-        return self.crashed_size + self.started_size
-
-
-@dataclass(frozen=True)
 class RateRules:
     """When a cell has enough data to show a number."""
 
@@ -147,7 +103,7 @@ class RateRules:
         counted = (attempts >= self.attempts) & (attempts > 0)
         return counted & (crashed >= self.cannot_start * attempts)
 
-    def crash_share(self, counts: TrackerCounts) -> tuple[Array, Mask]:
+    def crash_share(self, counts: StateCounts) -> tuple[Array, Mask]:
         """Share of start attempts that crashed, in percent, and a mask of the cells with
         enough attempts."""
         attempts = counts.start_attempts
@@ -200,7 +156,7 @@ class Row:
 class RateCharts:
     """Builds the charts of the failure rate report for one experiment."""
 
-    def __init__(self, categories: Categories, counts: dict[str, TrackerCounts], bins: Bins, rules: RateRules,
+    def __init__(self, categories: Categories, counts: dict[str, StateCounts], bins: Bins, rules: RateRules,
                  filled: float, window: int, sequences: int) -> None:
         """
         :param categories: The trackers, in the bands they are shown in.
@@ -223,7 +179,7 @@ class RateCharts:
         """Failure rate of every tracker by target size."""
         rules = self._rules
 
-        def row(counts: TrackerCounts) -> Row:
+        def row(counts: StateCounts) -> Row:
             rate, enough = rules.rates(counts.failed_size, counts.tracked_size)
             unable = rules.unable_to_start(counts.crashed_size, counts.started_size)
             evaluated = counts.failed_size + counts.tracked_size
@@ -245,7 +201,7 @@ class RateCharts:
         """Failure rate of every tracker by target motion."""
         rules = self._rules
 
-        def row(counts: TrackerCounts) -> Row:
+        def row(counts: StateCounts) -> Row:
             rate, enough = rules.rates(counts.failed_motion, counts.tracked_motion)
             evaluated = counts.failed_motion + counts.tracked_motion
             return Row(rate, enough, counts.failed_motion, evaluated)
@@ -281,7 +237,7 @@ class RateCharts:
         would show zero."""
         rules = self._rules
 
-        def row(counts: TrackerCounts) -> Row:
+        def row(counts: StateCounts) -> Row:
             share, enough = rules.crash_share(counts)
             return Row(share, enough, counts.crashed_size, counts.start_attempts)
 
@@ -329,7 +285,7 @@ class RateCharts:
         return Chart(subtitle=self._note(), measure=RATE, fmt=rate_text,
                      count_title="Failures", total_title="Evaluated frames", **fields)
 
-    def _tracker_panels(self, row: Callable[[TrackerCounts], Row]) -> list[Panel]:
+    def _tracker_panels(self, row: Callable[[StateCounts], Row]) -> list[Panel]:
         """A panel per category with a row per tracker."""
         panels = []
 

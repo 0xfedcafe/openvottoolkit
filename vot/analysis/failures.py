@@ -12,9 +12,11 @@ can be compared. All consume the FAILURE / CRASH
 :class:`vot.tracker.results.Trajectory` marker metrics.
 """
 
+import dataclasses
 import math
-from collections.abc import Iterator
-from typing import Sequence as TSequence, Any
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
+from typing import NamedTuple, Sequence as TSequence, Any
 
 import numpy as np
 
@@ -27,7 +29,7 @@ from vot.analysis import (Analysis, Measure, Plot, Result,
 from vot.dataset import Sequence
 from vot.experiment import Experiment
 from vot.experiment.multirun import (SupervisedExperiment)
-from vot.region import Region, Special, SpecialCode
+from vot.region import Region, SpecialCode, is_special
 from vot.region.shapes import Rectangle, Shape
 from vot.tracker import Tracker
 from vot.tracker.results import Trajectory
@@ -271,54 +273,223 @@ def region_extent(region: Region | None) -> tuple[float, float, float] | None:
     or ``None`` if the region has no shape."""
     if not isinstance(region, Shape):
         return None
+
     if isinstance(region, Rectangle):
         # bounds() rounds to whole pixels: too coarse for tiny targets.
         x, y, w, h = float(region.x), float(region.y), float(region.width), float(region.height)
     else:
-        try:
-            x1, y1, x2, y2 = region.bounds()
-        except Exception:
-            return None
+        x1, y1, x2, y2 = region.bounds()
         x, y, w, h = float(x1), float(y1), float(x2 - x1), float(y2 - y1)
+
     if w <= 0 and h <= 0:
         return None
+
     return x + w / 2, y + h / 2, math.hypot(w, h)
 
 
-def target_state(groundtruth: TSequence[Region | None], window: int) -> tuple[np.ndarray, np.ndarray]:
-    """Size and motion of the target in every frame.
+class FrameState(NamedTuple):
+    """The state of the target in one frame, as the bins it falls into."""
 
-    :param groundtruth: Region of the target per frame.
-    :param window: Number of frames over which the largest shift is taken.
+    visible: bool
+    """The target is in view, so it has a size."""
 
-    :returns: ``(diagonal, motion)``: the box diagonal in pixels, and the largest centre
-        shift between consecutive frames within the last ``window`` frames, as a
-        fraction of the diagonal. NaN where undefined (target not in view)."""
-    frames = len(groundtruth)
-    diagonal = np.full(frames, np.nan)
-    centre = np.full((frames, 2), np.nan)
-    for frame, region in enumerate(groundtruth):
-        extent = region_extent(region)
-        if extent is not None:
-            centre[frame] = extent[:2]
-            diagonal[frame] = extent[2]
-    shift = np.full(frames, np.nan)
-    if frames > 1:
-        shift[1:] = np.hypot(centre[1:, 0] - centre[:-1, 0], centre[1:, 1] - centre[:-1, 1]) / diagonal[:-1]
-    motion = np.full(frames, np.nan)
-    for frame in range(frames):
-        recent = shift[max(0, frame - window + 1):frame + 1]
-        known = recent[~np.isnan(recent)]
-        if known.size:
-            motion[frame] = known.max()
-    return diagonal, motion
+    moving: bool
+    """The target is in view and its motion is known."""
+
+    size: int
+    """Bin of the diagonal; of no meaning unless ``visible``."""
+
+    motion: int
+    """Bin of the motion; of no meaning unless ``moving``."""
+
+
+@dataclass(frozen=True)
+class TargetState:
+    """Size and motion of the target in every frame of a sequence."""
+
+    diagonal: np.ndarray
+    """Diagonal of the box in pixels; NaN where the target is not in view."""
+
+    motion: np.ndarray
+    """Largest shift of the box centre between consecutive frames within the last
+    frames, as a fraction of the diagonal; NaN where it is not known."""
+
+    @classmethod
+    def of(cls, groundtruth: TSequence[Region | None], window: int) -> "TargetState":
+        """The state of a target from its region in every frame.
+
+        :param groundtruth: Region of the target per frame.
+        :param window: Number of frames over which the largest shift is taken."""
+        frames = len(groundtruth)
+        diagonal = np.full(frames, np.nan)
+        centre = np.full((frames, 2), np.nan)
+
+        for frame, region in enumerate(groundtruth):
+            extent = region_extent(region)
+            if extent is not None:
+                centre[frame] = extent[:2]
+                diagonal[frame] = extent[2]
+
+        shift = cls._shifts(centre, diagonal)
+        return cls(diagonal, cls._largest_recent(shift, window))
+
+    @staticmethod
+    def _shifts(centre: np.ndarray, diagonal: np.ndarray) -> np.ndarray:
+        """Shift of the centre from the previous frame, as a fraction of the diagonal
+        there; NaN if the target is missing in either frame."""
+        shift = np.full(len(diagonal), np.nan)
+
+        if len(diagonal) > 1:
+            step = centre[1:] - centre[:-1]
+            shift[1:] = np.hypot(step[:, 0], step[:, 1]) / diagonal[:-1]
+
+        return shift
+
+    @staticmethod
+    def _largest_recent(shift: np.ndarray, window: int) -> np.ndarray:
+        """The largest known shift within the last ``window`` frames, per frame."""
+        largest = np.full(len(shift), np.nan)
+
+        for frame in range(len(shift)):
+            recent = shift[max(0, frame - window + 1):frame + 1]
+            known = recent[~np.isnan(recent)]
+            if known.size:
+                largest[frame] = known.max()
+
+        return largest
+
+    def binned(self, size_edges: list[float], motion_edges: list[float]) -> list[FrameState]:
+        """The state of every frame as bins; ``n`` edges cut ``n + 1`` bins."""
+        visible = ~np.isnan(self.diagonal)
+        moving = visible & ~np.isnan(self.motion)
+
+        # An unknown value lands in bin 0; ``visible`` and ``moving`` tell it apart.
+        size = np.digitize(np.nan_to_num(self.diagonal), size_edges)
+        motion = np.digitize(np.nan_to_num(self.motion), motion_edges)
+
+        return [FrameState(bool(visible[frame]), bool(moving[frame]), int(size[frame]), int(motion[frame]))
+                for frame in range(len(self.diagonal))]
+
+
+@dataclass
+class StateCounts:
+    """What :class:`FailureStates` counts for a tracker on a sequence. Every count is
+    added with a weight, which averages over repetitions and objects. Counts of several
+    sequences add up."""
+
+    tracked_size: np.ndarray
+    failed_size: np.ndarray
+    started_size: np.ndarray
+    crashed_size: np.ndarray
+    tracked_motion: np.ndarray
+    failed_motion: np.ndarray
+    tracked_both: np.ndarray
+    failed_both: np.ndarray
+
+    failures: float = 0.0
+    unseen_failures: float = 0.0        # with the target out of view
+    crashes: float = 0.0
+    tracking_crashes: float = 0.0       # during a tracking run, not while starting
+    tracked: float = 0.0
+
+    @classmethod
+    def empty(cls, sizes: int, motions: int) -> "StateCounts":
+        """Counts of nothing, for the given numbers of size and motion bins."""
+        return cls(tracked_size=np.zeros(sizes), failed_size=np.zeros(sizes),
+                   started_size=np.zeros(sizes), crashed_size=np.zeros(sizes),
+                   tracked_motion=np.zeros(motions), failed_motion=np.zeros(motions),
+                   tracked_both=np.zeros((sizes, motions)), failed_both=np.zeros((sizes, motions)))
+
+    @classmethod
+    def from_result(cls, result: tuple[Any, ...]) -> "StateCounts":
+        """The counts from a result of :class:`FailureStates`: the reverse of :meth:`result`."""
+        (tracked_size, failed_size, started_size, crashed_size, tracked_motion, failed_motion,
+         tracked_both, failed_both, totals, _) = result
+        failures, unseen_failures, crashes, tracking_crashes, tracked = totals
+
+        def array(values: Any) -> np.ndarray:
+            return np.asarray(values, dtype=float)
+
+        return cls(tracked_size=array(tracked_size), failed_size=array(failed_size),
+                   started_size=array(started_size), crashed_size=array(crashed_size),
+                   tracked_motion=array(tracked_motion), failed_motion=array(failed_motion),
+                   tracked_both=array(tracked_both), failed_both=array(failed_both),
+                   failures=failures, unseen_failures=unseen_failures, crashes=crashes,
+                   tracking_crashes=tracking_crashes, tracked=tracked)
+
+    @classmethod
+    def summed(cls, results: Iterable[tuple[Any, ...] | None], sizes: int, motions: int) -> "StateCounts":
+        """Adds up results of :class:`FailureStates`, e.g. of the sequences of a tracker;
+        a missing result (``None``) adds nothing."""
+        total = cls.empty(sizes, motions)
+
+        for result in results:
+            if result is not None:
+                total = total + cls.from_result(result)
+
+        return total
+
+    def __add__(self, other: "StateCounts") -> "StateCounts":
+        names = [field.name for field in dataclasses.fields(self)]
+        return StateCounts(*(getattr(self, name) + getattr(other, name) for name in names))
+
+    @property
+    def start_attempts(self) -> np.ndarray:
+        """Start attempts by size: those that crashed and those that did not."""
+        return self.crashed_size + self.started_size
+
+    def started(self, target: FrameState, weight: float) -> None:
+        """The tracker was (re)initialized."""
+        if target.visible:
+            self.started_size[target.size] += weight
+
+    def crashed(self, target: FrameState, weight: float, tracking: bool) -> None:
+        """The tracker crashed, during a tracking run or while starting."""
+        self.crashes += weight
+
+        if tracking:
+            self.tracking_crashes += weight
+        elif target.visible:
+            self.crashed_size[target.size] += weight
+
+    def failed(self, target: FrameState, weight: float) -> None:
+        """The tracker lost the target."""
+        self.failures += weight
+
+        if not target.visible:
+            self.unseen_failures += weight
+            return
+
+        self.failed_size[target.size] += weight
+        if target.moving:
+            self.failed_motion[target.motion] += weight
+            self.failed_both[target.size, target.motion] += weight
+
+    def tracked_frame(self, target: FrameState, weight: float) -> None:
+        """The tracker reported a region."""
+        if not target.visible:
+            return
+
+        self.tracked += weight
+        self.tracked_size[target.size] += weight
+        if target.moving:
+            self.tracked_motion[target.motion] += weight
+            self.tracked_both[target.size, target.motion] += weight
+
+    def result(self, length: int) -> tuple[Any, ...]:
+        """The counts in the order that :class:`FailureStates` documents."""
+        totals = [self.failures, self.unseen_failures, self.crashes, self.tracking_crashes, self.tracked]
+
+        return (self.tracked_size.tolist(), self.failed_size.tolist(), self.started_size.tolist(),
+                self.crashed_size.tolist(), self.tracked_motion.tolist(), self.failed_motion.tolist(),
+                self.tracked_both.tolist(), self.failed_both.tolist(), totals, length)
 
 
 class FailureStates(_SupervisedRunAnalysis):
     """Count failures, crashes and tracked frames by the state of the target.
 
     Every failure of a supervised run is attributed to the size (box diagonal, pixels)
-    and motion (see :func:`target_state`) of the target in the frame where it happened.
+    and motion (see :class:`TargetState`) of the target in the frame where it happened.
     Tracked frames are counted the same way, which gives failure rates per state.
     ``n`` bin edges give ``n + 1`` bins.
 
@@ -355,63 +526,44 @@ class FailureStates(_SupervisedRunAnalysis):
         """Histograms for the heatmap report only: nothing to show in a table or a plot."""
         return (None,) * 10
 
+    @staticmethod
+    def _count_run(counts: StateCounts, trajectory: Trajectory, targets: list[FrameState], weight: float) -> None:
+        """Adds what happened in every frame of one run to the counts."""
+        failures = set(trajectory.failures())
+        running = False   # inside a tracking run
+
+        for frame, (region, target) in enumerate(zip(trajectory.regions(), targets)):
+            if is_special(region, SpecialCode.INITIALIZATION):
+                running = True
+                counts.started(target, weight)
+
+            elif is_special(region, SpecialCode.CRASH):
+                counts.crashed(target, weight, tracking=running)
+                running = False
+
+            elif is_special(region, SpecialCode.FAILURE) and frame in failures:
+                running = False
+                counts.failed(target, weight)
+
+            elif isinstance(region, Shape):
+                counts.tracked_frame(target, weight)
+
     def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: Sequence, dependencies: list[Grid]) -> tuple[Any, ...]:
         """Compute the counts for a single sequence."""
 
         assert isinstance(experiment, SupervisedExperiment)
 
-        sizes, motions = len(self.size_bins) + 1, len(self.motion_bins) + 1
-        tracked_size, failed_size = np.zeros(sizes), np.zeros(sizes)
-        started_size, crashed_size = np.zeros(sizes), np.zeros(sizes)
-        tracked_motion, failed_motion = np.zeros(motions), np.zeros(motions)
-        tracked_both, failed_both = np.zeros((sizes, motions)), np.zeros((sizes, motions))
-        totals = np.zeros(5)
-
         objects = sequence.objects()
         length = len(sequence)
+        counts = StateCounts.empty(len(self.size_bins) + 1, len(self.motion_bins) + 1)
 
-        for o, trajectories in self._object_trajectories(experiment, tracker, sequence):
-            diagonal, motion = target_state([sequence.object(o, frame) for frame in range(length)], self.window)
-            visible = ~np.isnan(diagonal)
-            moving = visible & ~np.isnan(motion)
-            # NaN lands in bin 0; the masks keep it out of the counts.
-            size_bin = np.digitize(np.nan_to_num(diagonal), list(self.size_bins))
-            motion_bin = np.digitize(np.nan_to_num(motion), list(self.motion_bins))
+        for obj, trajectories in self._object_trajectories(experiment, tracker, sequence):
+            groundtruth = [sequence.object(obj, frame) for frame in range(length)]
+            state = TargetState.of(groundtruth, self.window)
+            targets = state.binned(list(self.size_bins), list(self.motion_bins))
             weight = 1.0 / (len(trajectories) * len(objects))
 
             for trajectory in trajectories:
-                failures = set(trajectory.failures())
-                running = False   # inside a tracking run
-                for frame, region in enumerate(trajectory.regions()[:length]):
-                    if isinstance(region, Special):
-                        if region.code == SpecialCode.INITIALIZATION:
-                            running = True
-                            if visible[frame]:
-                                started_size[size_bin[frame]] += weight
-                        elif region.code == SpecialCode.CRASH:
-                            totals[2] += weight
-                            if running:
-                                totals[3] += weight
-                            elif visible[frame]:
-                                crashed_size[size_bin[frame]] += weight
-                            running = False
-                        elif region.code == SpecialCode.FAILURE and frame in failures:
-                            running = False
-                            totals[0] += weight
-                            if not visible[frame]:
-                                totals[1] += weight
-                                continue
-                            failed_size[size_bin[frame]] += weight
-                            if moving[frame]:
-                                failed_motion[motion_bin[frame]] += weight
-                                failed_both[size_bin[frame], motion_bin[frame]] += weight
-                    elif isinstance(region, Shape) and visible[frame]:
-                        totals[4] += weight
-                        tracked_size[size_bin[frame]] += weight
-                        if moving[frame]:
-                            tracked_motion[motion_bin[frame]] += weight
-                            tracked_both[size_bin[frame], motion_bin[frame]] += weight
+                self._count_run(counts, trajectory, targets, weight)
 
-        return (tracked_size.tolist(), failed_size.tolist(), started_size.tolist(), crashed_size.tolist(),
-                tracked_motion.tolist(), failed_motion.tolist(), tracked_both.tolist(), failed_both.tolist(),
-                totals.tolist(), length)
+        return counts.result(length)

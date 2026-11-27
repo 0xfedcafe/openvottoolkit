@@ -282,14 +282,18 @@ class TestFailureRateHeatmap(unittest.TestCase):
         joint counts repeat the size counts."""
         import numpy as np
 
-        from vot.report.failurerates import TrackerCounts
+        from vot.analysis.failures import StateCounts
 
         tracked, failed = np.array(tracked, dtype=float), np.array(failed, dtype=float)
         started = np.array(started if started is not None else [50, 50], dtype=float)
         crashed = np.array(crashed if crashed is not None else [0, 0], dtype=float)
-        totals = np.array(totals if totals is not None else [failed.sum(), 0, crashed.sum(), 0, tracked.sum()], dtype=float)
-        return TrackerCounts(tracked, failed, started, crashed, tracked.copy(), failed.copy(),
-                       np.diag(tracked), np.diag(failed), totals)
+        if totals is None:
+            totals = [failed.sum(), 0, crashed.sum(), 0, tracked.sum()]
+        failures, unseen_failures, crashes, tracking_crashes, tracked_frames = (float(total) for total in totals)
+
+        return StateCounts(tracked, failed, started, crashed, tracked.copy(), failed.copy(),
+                           np.diag(tracked), np.diag(failed), failures, unseen_failures, crashes,
+                           tracking_crashes, tracked_frames)
 
     @staticmethod
     def _report(**settings):
@@ -580,10 +584,7 @@ class TestFailureRateHeatmap(unittest.TestCase):
         from vot.report.heatmap import FailureRateHeatmap
 
         def cell(tracked, failed):
-            import dataclasses
-
-            counts = self._counts(tracked=tracked, failed=failed)
-            return tuple(part.tolist() for part in dataclasses.astuple(counts)) + (60,)
+            return self._counts(tracked=tracked, failed=failed).result(60)
 
         class _Grid:
             def __getitem__(self, key):

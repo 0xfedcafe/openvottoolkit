@@ -22,11 +22,11 @@ import numpy as np
 from attributee import String, Integer, Boolean, Float, List
 from matplotlib.figure import Figure
 
-from vot.analysis.failures import MOTION_BINS, MOTION_WINDOW, SIZE_BINS, region_extent
+from vot.analysis.failures import MOTION_BINS, MOTION_WINDOW, SIZE_BINS, StateCounts, region_extent
 from vot.dataset import Sequence
 from vot.experiment import Experiment
 from vot.report import SeparableReport, Plot as ReportPlot, PlotOutput, VegaSpec, Coverage
-from vot.report.failurerates import SIZE_AXIS, Bins, Categories, RateCharts, RateRules, TrackerCounts
+from vot.report.failurerates import SIZE_AXIS, Bins, Categories, RateCharts, RateRules
 from vot.report.heatgrid import Chart, Panel, Scale, figure, vega_spec
 from vot.tracker import Tracker
 
@@ -363,12 +363,12 @@ class FailureRateHeatmap(_TrackerHeatmap):
         counts = {}
         for row, tracker in enumerate(trackers):
             per_sequence = [results[row, column] for column in range(len(kept))]
-            counts[tracker.reference] = TrackerCounts.summed(per_sequence, sizes, motions)
+            counts[tracker.reference] = StateCounts.summed(per_sequence, sizes, motions)
 
         items = self._items(experiment.identifier, self._ordered_categories(trackers), counts, len(kept))
         return items + [self._coverage(experiment, kept)]
 
-    def _items(self, experiment: str, categories: Categories, counts: dict[str, TrackerCounts],
+    def _items(self, experiment: str, categories: Categories, counts: dict[str, StateCounts],
                sequences: int) -> list:
         """All heatmaps of an experiment, each as a Vega-Lite spec plus its matplotlib twin."""
         charts = RateCharts(categories, counts, self._bins(), self._rules(), self.filled, self.window, sequences)
