@@ -25,7 +25,7 @@ from vot import ToolkitException
 from vot.dataset import Sequence
 from vot.tracker import Tracker
 from vot.experiment import Experiment
-from vot.analysis import SeparableAnalysis, Analysis, require_results
+from vot.analysis import Axes, SeparableAnalysis, Analysis, require_results
 from vot.utilities import arg_hash, class_fullname, Progress
 from vot.utilities.data import Grid
 
@@ -68,6 +68,22 @@ def unwrap(arg: Any) -> Any:
     if isinstance(arg, list) and len(arg) == 1:
         return arg[0]
     return arg
+
+
+def shared_scope(analysis: SeparableAnalysis[Any, Any], trackers: list[Tracker], sequences: list[Sequence]) -> list[Any]:
+    """What the key of every part of a separable analysis holds besides the trackers and
+    sequences of the part: the whole lists of the axes it is separated along but not
+    independent along. Its dependencies are computed over those, so a cached part is
+    only valid among the same ones. Empty for an analysis whose parts stand alone."""
+    shared = analysis.axes & ~analysis.independent
+
+    scope: dict[str, Any] = {}
+    if Axes.TRACKERS in shared:
+        scope["trackers"] = trackers
+    if Axes.SEQUENCES in shared:
+        scope["sequences"] = sequences
+
+    return [scope] if scope else []
 
 
 class _CachedFuture(Future):
@@ -658,11 +674,12 @@ class AnalysisProcessor(object):
                 promise.add_done_callback(self._promise_cancelled)
 
                 parts = analysis.separate(trackers_list, sequences_list)
+                scope = shared_scope(analysis, trackers_list, sequences_list)
                 partpromises: list[Future[Any]] = []
 
                 for part in parts:
                     partkey: HashKey = hashkey(
-                        analysis, experiment, unwrap(part.trackers), unwrap(part.sequences),
+                        analysis, experiment, unwrap(part.trackers), unwrap(part.sequences), *scope,
                     )
 
                     existing_part = self._exists(partkey)

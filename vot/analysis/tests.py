@@ -1,6 +1,7 @@
 """Unit tests for analysis module."""
 
 
+import typing
 import unittest
 
 class Tests(unittest.TestCase):
@@ -1191,3 +1192,171 @@ class TestFailureStates(unittest.TestCase):
         self.assertEqual((len(result[6]), len(result[6][0])), (11, 7))
         # Diagonal 5 falls into bin 4-6, diagonal 50 into 40-60.
         self.assertEqual([index for index, value in enumerate(result[0]) if value], [1, 9])
+
+
+def _named(spec, **fields) -> typing.Any:
+    """A stand-in for a tracker, a sequence or an experiment with the given fields."""
+    from unittest.mock import MagicMock
+
+    mock = MagicMock(spec=spec)
+    for name, value in fields.items():
+        setattr(mock, name, value)
+    return mock
+
+
+def _toy_analyses() -> typing.Any:
+    """Small analyses over sequences that only have a ``weight``."""
+    from vot.analysis import SeparableAnalysis, SequenceAggregator, SequenceSeparableAnalysis, TrackerSeparableAnalysis
+
+    class Toy:
+        def compatible(self, experiment):
+            return True
+
+        def describe(self):
+            return (None,)
+
+        @property
+        def _title_default(self):
+            return type(self).__name__
+
+    class Weight(Toy, SeparableAnalysis):
+        """Per tracker and sequence."""
+        def subcompute(self, experiment, tracker: typing.Any, sequence: typing.Any, dependencies):
+            return (tracker.reference, sequence.weight)
+
+    class TotalWeight(Toy, SequenceAggregator):
+        """Per tracker, over all sequences."""
+        def dependencies(self):
+            return (Weight(),)
+
+        def aggregate(self, tracker, sequences, results: typing.Any):
+            return (sum(weight for _, weight in results),)
+
+    class Share(Toy, SeparableAnalysis):
+        """Per tracker and sequence, but of a total over all sequences."""
+        def dependencies(self):
+            return (TotalWeight(),)
+
+        def subcompute(self, experiment, tracker: typing.Any, sequence: typing.Any, dependencies):
+            return (sequence.weight / dependencies[0][0, 0][0],)
+
+    class Heaviest(Toy, TrackerSeparableAnalysis):
+        """Per tracker."""
+        def subcompute(self, experiment, tracker: typing.Any, sequence: typing.Any, dependencies):
+            return (tracker.reference, max(item.weight for item in sequence))
+
+    class Trackers(Toy, SequenceSeparableAnalysis):
+        """Per sequence."""
+        def subcompute(self, experiment, tracker: typing.Any, sequence: typing.Any, dependencies):
+            return ([item.reference for item in tracker], sequence.weight)
+
+    class HeaviestPerSequence(Toy, TrackerSeparableAnalysis):
+        """Per tracker, but wants results per sequence: not possible."""
+        def dependencies(self):
+            return (Trackers(),)
+
+        def subcompute(self, experiment, tracker: typing.Any, sequence: typing.Any, dependencies):
+            return (0,)
+
+    return Weight, TotalWeight, Share, Heaviest, Trackers, HeaviestPerSequence
+
+
+class TestSeparableAnalysis(unittest.TestCase):
+    """Splitting an analysis into parts and putting their results back together."""
+
+    def setUp(self):
+        from vot.dataset import Sequence
+        from vot.experiment import Experiment
+        from vot.tracker import Tracker
+
+        self.experiment = _named(Experiment, identifier="exp")
+        self.trackers = [_named(Tracker, reference="t0"), _named(Tracker, reference="t1")]
+        self.sequences = [_named(Sequence, name=name, weight=weight) for name, weight in (("a", 1.0), ("b", 3.0), ("c", 4.0))]
+
+    def test_parts_follow_the_axes(self):
+        Weight, _, _, Heaviest, Trackers, _ = _toy_analyses()
+
+        def cells(analysis):
+            return [(part.tid, part.sid) for part in analysis.separate(self.trackers, self.sequences)]
+
+        self.assertEqual(cells(Weight()), [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)])
+        self.assertEqual(cells(Heaviest()), [(0, None), (1, None)])
+        self.assertEqual(cells(Trackers()), [(None, 0), (None, 1), (None, 2)])
+
+        whole = Heaviest().separate(self.trackers, self.sequences)[1]
+        self.assertEqual((whole.trackers, whole.sequences), ([self.trackers[1]], self.sequences))
+
+    def test_results_land_in_the_cells_of_their_parts(self):
+        Weight, _, _, Heaviest, Trackers, _ = _toy_analyses()
+
+        both = Weight().compute(self.experiment, self.trackers, self.sequences, [])
+        self.assertEqual(both.size(), (2, 3))
+        self.assertEqual(both[1, 2], ("t1", 4.0))
+        self.assertEqual(both[0, 1], ("t0", 3.0))
+
+        per_tracker = Heaviest().compute(self.experiment, self.trackers, self.sequences, [])
+        self.assertEqual(per_tracker.size(), (2, 1))
+        self.assertEqual(per_tracker[1, 0], ("t1", 4.0))
+
+        per_sequence = Trackers().compute(self.experiment, self.trackers, self.sequences, [])
+        self.assertEqual(per_sequence.size(), (1, 3))
+        self.assertEqual(per_sequence[0, 1], (["t0", "t1"], 3.0))
+
+    def test_join_needs_a_result_for_every_part(self):
+        from vot.utilities.data import Grid
+
+        Weight, _, _, _, _, _ = _toy_analyses()
+        with self.assertRaises(ValueError):
+            Weight().join(self.trackers, self.sequences, [Grid.scalar((0,))])
+
+    def test_dependency_along_another_axis_is_refused(self):
+        _, _, _, _, _, HeaviestPerSequence = _toy_analyses()
+        with self.assertRaises(ValueError):
+            HeaviestPerSequence()
+
+    def test_independent_axes_follow_the_dependencies(self):
+        from vot.analysis import Axes
+        from vot.analysis.longterm import PrecisionRecallCurves
+        from vot.analysis.supervised import AccuracyRobustness
+
+        Weight, TotalWeight, Share, Heaviest, Trackers, _ = _toy_analyses()
+
+        self.assertEqual(Weight().independent, Axes.BOTH)
+        self.assertEqual(Heaviest().independent, Axes.TRACKERS)
+        self.assertEqual(Trackers().independent, Axes.SEQUENCES)
+        self.assertEqual(TotalWeight().independent, Axes.TRACKERS)
+        # A share of a total over all sequences depends on all of them.
+        self.assertEqual(Share().independent, Axes.TRACKERS)
+
+        self.assertEqual(AccuracyRobustness().independent, Axes.BOTH)
+        # The thresholds of the curves are taken over all sequences of a tracker.
+        self.assertEqual(PrecisionRecallCurves().independent, Axes.TRACKERS)
+
+    def test_cached_part_is_not_reused_among_other_sequences(self):
+        from cachetools import LRUCache
+
+        from vot.analysis import AnalysisProcessor
+
+        _, _, Share, _, _, _ = _toy_analyses()
+        first, second = self.sequences[0], self.sequences[1]
+        cache = LRUCache(100)
+
+        def share_of_first(sequences):
+            with AnalysisProcessor(cache=cache):
+                return Share().run(self.experiment, self.trackers[:1], sequences)[0, 0][0]
+
+        self.assertEqual(share_of_first([first, second]), 0.25)
+        self.assertEqual(share_of_first([first]), 1.0)
+        # The same sequences again are served from the cache.
+        size = len(cache)
+        self.assertEqual(share_of_first([first, second]), 0.25)
+        self.assertEqual(len(cache), size)
+
+    def test_part_keys_of_standalone_analyses_hold_no_scope(self):
+        from vot.analysis.processor import shared_scope
+
+        Weight, _, Share, Heaviest, _, _ = _toy_analyses()
+
+        self.assertEqual(shared_scope(Weight(), self.trackers, self.sequences), [])
+        self.assertEqual(shared_scope(Heaviest(), self.trackers, self.sequences), [])
+        self.assertEqual(shared_scope(Share(), self.trackers, self.sequences), [{"sequences": self.sequences}])

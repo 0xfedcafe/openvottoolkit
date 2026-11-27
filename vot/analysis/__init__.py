@@ -3,8 +3,8 @@
 The analysis is performed on the results of an experiment.
 """
 
-from collections import namedtuple
-from enum import Enum, auto
+from dataclasses import dataclass
+from enum import Enum, Flag, auto
 from typing import Generic, Iterable, Sequence as TSequence, Any, cast
 from typing_extensions import TypeVar
 from abc import ABC, abstractmethod
@@ -80,12 +80,13 @@ class Sorting(Enum):
     DESCENDING = auto()
     ASCENDING = auto()
 
-class Axes(Enum):
-    """Semantic information for axis in analysis grid."""
-    NONE = auto()
+class Axes(Flag):
+    """The axes of an analysis grid along which the results differ: a row per tracker,
+    a column per sequence, both or neither."""
+    NONE = 0
     TRACKERS = auto()
     SEQUENCES = auto()
-    BOTH = auto()
+    BOTH = TRACKERS | SEQUENCES
 
 class Result(ABC):
     """Abstract result object base.
@@ -416,6 +417,13 @@ class Analysis(Attributee):
         raise NotImplementedError()
 
     @property
+    def independent(self) -> Axes:
+        """The axes along which a result depends on its own tracker or sequence only,
+        not on the others it is computed with. None by default: a result may depend on
+        all trackers and sequences."""
+        return Axes.NONE
+
+    @property
     def cached(self) -> bool:
         """Returns whether the analysis should be cached."""
         return True
@@ -430,6 +438,35 @@ class Analysis(Attributee):
 
 _T_Tracker = TypeVar("_T_Tracker", default=Tracker)
 _T_Sequence = TypeVar("_T_Sequence", default=Sequence)
+_T_Item = TypeVar("_T_Item")
+
+
+@dataclass(frozen=True)
+class SeparablePart:
+    """A part of a separable analysis that is computed on its own."""
+
+    trackers: list[Tracker]
+    sequences: list[Sequence]
+
+    tid: int | None
+    """Row of the part in the result grid; ``None`` if the part covers all trackers."""
+
+    sid: int | None
+    """Column of the part in the result grid; ``None`` if the part covers all sequences."""
+
+    @property
+    def cell(self) -> tuple[int, int]:
+        """Where the result of the part goes in the grid of the whole analysis."""
+        return (self.tid or 0, self.sid or 0)
+
+
+def _slices(items: list[_T_Item], separated: bool) -> list[tuple[list[_T_Item], int | None]]:
+    """The items one by one with their positions if their axis is separated, otherwise
+    all of them together."""
+    if separated:
+        return [([item], position) for position, item in enumerate(items)]
+
+    return [(items, None)]
 
 
 class SeparableAnalysis(Analysis, Generic[_T_Tracker, _T_Sequence]):
@@ -440,8 +477,6 @@ class SeparableAnalysis(Analysis, Generic[_T_Tracker, _T_Sequence]):
     depending on ``axes``); see :class:`TrackerSeparableAnalysis` and
     :class:`SequenceSeparableAnalysis`.
     """
-
-    SeparablePart = namedtuple("SeparablePart", ["trackers", "sequences", "tid", "sid"])
 
     @abstractmethod
     def subcompute(self, experiment: Experiment, tracker: _T_Tracker, sequence: _T_Sequence, dependencies: list[Grid]) -> tuple[Any, ...]:
@@ -458,17 +493,26 @@ class SeparableAnalysis(Analysis, Generic[_T_Tracker, _T_Sequence]):
     def __init__(self, **kwargs: Any) -> None:
         """Initializes the analysis.
 
-        The axes semantic description is checked to be compatible with the dependencies.
+        :raises ValueError: If a dependency has results along an axis that the analysis
+            is not separated along: a part could not be given its share of them.
         """
         super().__init__(**kwargs)
 
-        # All dependencies should be mappable to individual parts. If parts contain
-        # separation only across trackers or sequences then we are unable to properly
-        # assign dependencies that contain individual
-        if self.axes != Axes.BOTH:
-            assert all([dependency.axes != Axes.BOTH for dependency in self.dependencies()])
+        for dependency in self.dependencies():
+            if dependency.axes not in self.axes:
+                raise ValueError("{} is separated along {} and cannot depend on {}, whose results are along {}".format(
+                    type(self).__name__, self.axes.name, type(dependency).__name__, dependency.axes.name))
 
-    def separate(self, trackers: list[Tracker], sequences: list[Sequence]) -> list["SeparableAnalysis.SeparablePart"]:
+    @property
+    def independent(self) -> Axes:
+        """A part sees only its own trackers and sequences, and of its dependencies only
+        what they in turn keep apart."""
+        independent = self.axes
+        for dependency in self.dependencies():
+            independent &= dependency.independent
+        return independent
+
+    def separate(self, trackers: list[Tracker], sequences: list[Sequence]) -> list[SeparablePart]:
         """Separates the analysis into parts that can be processed separately.
 
         :param trackers: List of trackers to compute the analysis for.
@@ -476,60 +520,40 @@ class SeparableAnalysis(Analysis, Generic[_T_Tracker, _T_Sequence]):
         :param sequences: List of sequences to compute the analysis for.
         :type sequences: list[Sequence]
 
-        :returns: List of parts of the analysis.
-        :rtype: list["SeparableAnalysis.SeparablePart"]
+        :returns: List of parts of the analysis, row by row of the result grid.
+        :rtype: list[SeparablePart]
         """
-        parts: list[SeparableAnalysis.SeparablePart] = []
         axes = self.axes
-        if axes == Axes.BOTH:
-            for i, tracker in enumerate(trackers):
-                for j, sequence in enumerate(sequences):
-                    parts.append(SeparableAnalysis.SeparablePart([tracker], [sequence], i, j))
-            return parts
-        if axes == Axes.TRACKERS:
-            for i, tracker in enumerate(trackers):
-                parts.append(SeparableAnalysis.SeparablePart([tracker], sequences, i, None))
-            return parts
-        if axes == Axes.SEQUENCES:
-            for j, sequence in enumerate(sequences):
-                parts.append(SeparableAnalysis.SeparablePart(trackers, [sequence], None, j))
-            return parts
-        raise ValueError(f"Cannot separate analysis with axes={axes!r}")
+        if axes == Axes.NONE:
+            raise ValueError(f"Cannot separate analysis with axes={axes!r}")
+
+        return [SeparablePart(part_trackers, part_sequences, tid, sid)
+                for part_trackers, tid in _slices(trackers, Axes.TRACKERS in axes)
+                for part_sequences, sid in _slices(sequences, Axes.SEQUENCES in axes)]
 
     def join(self, trackers: list[Tracker], sequences: list[Sequence], results: list[Grid]) -> Grid:
-        """Joins the results of the analysis into a single grid. The results are indexed
-        by trackers and sequences.
+        """Joins the results of the parts into a single grid, indexed by trackers and
+        sequences.
 
         :param trackers: List of trackers to compute the analysis for.
         :type trackers: list[Tracker]
         :param sequences: List of sequences to compute the analysis for.
         :type sequences: list[Sequence]
-        :param results: List of per-part result grids.
+        :param results: Result grids of the parts, in the order of :meth:`separate`.
         :type results: list[Grid]
 
         :returns: Grid with the results of the analysis.
         :rtype: Grid"""
+        parts = self.separate(trackers, sequences)
 
-        axes = self.axes
-        if axes == Axes.BOTH:
-            transformed_results = Grid(len(trackers), len(sequences))
-            k = 0
-            for i, _ in enumerate(trackers):
-                for j, _ in enumerate(sequences):
-                    transformed_results[i, j] = results[k][0, 0]
-                    k += 1
-            return transformed_results
-        if axes == Axes.TRACKERS:
-            transformed_results = Grid(len(trackers), 1)
-            for i, _ in enumerate(trackers):
-                transformed_results[i, 0] = results[i][0, 0]
-            return transformed_results
-        if axes == Axes.SEQUENCES:
-            transformed_results = Grid(1, len(sequences))
-            for i, _ in enumerate(sequences):
-                transformed_results[0, i] = results[i][0, 0]
-            return transformed_results
-        raise ValueError(f"Cannot join analysis with axes={axes!r}")
+        rows = len(trackers) if Axes.TRACKERS in self.axes else 1
+        columns = len(sequences) if Axes.SEQUENCES in self.axes else 1
+        joined = Grid(rows, columns)
+
+        for part, result in zip(parts, results, strict=True):
+            joined[part.cell] = result[0, 0]
+
+        return joined
 
     @staticmethod
     def select(meta: Analysis, data: Grid, tracker: int | None, sequence: int | None) -> Grid:
@@ -562,6 +586,15 @@ class SeparableAnalysis(Analysis, Generic[_T_Tracker, _T_Sequence]):
             return data.column(sequence)
         return data
 
+    def _subcompute_part(self, experiment: Experiment, part: SeparablePart, dependencies: list[Grid]) -> tuple[Any, ...]:
+        """Computes a part: a separated axis hands over its single item, the other one
+        the whole list."""
+        tracker = part.trackers[0] if part.tid is not None else part.trackers
+        sequence = part.sequences[0] if part.sid is not None else part.sequences
+
+        # The casts only tell the type checker which shape ``axes`` selects.
+        return self.subcompute(experiment, cast(_T_Tracker, tracker), cast(_T_Sequence, sequence), dependencies)
+
     def compute(self, experiment: Experiment, trackers: list[Tracker], sequences: list[Sequence], dependencies: list[Grid]) -> Grid:
         """The blocking non-parallel version of computation that can be called directly.
         Splits the job in parts and runs them sequentially. For parallel execution use
@@ -573,31 +606,19 @@ class SeparableAnalysis(Analysis, Generic[_T_Tracker, _T_Sequence]):
         :type trackers: list[Tracker]
         :param sequences: Sequences to run analysis on
         :type sequences: list[Sequence]
-        :param dependencies: Results from depndencies, if you override the class and add dependencies, you also have to override this function and handle them.
+        :param dependencies: Results of the dependencies for the given trackers and sequences.
         :type dependencies: list[Grid]
 
         :returns: Results in a data grid object
         :rtype: Grid"""
+        results = []
 
-        # The casts only tell the type checker which shape ``axes`` selects.
-        if self.axes == Axes.BOTH and len(trackers) == 1 and len(sequences) == 1:
-            both = cast("SeparableAnalysis[Tracker, Sequence]", self)
-            return Grid.scalar(both.subcompute(experiment, trackers[0], sequences[0], dependencies))
-        elif self.axes == Axes.TRACKERS and len(trackers) == 1:
-            per_tracker = cast("SeparableAnalysis[Tracker, list[Sequence]]", self)
-            return Grid.scalar(per_tracker.subcompute(experiment, trackers[0], sequences, dependencies))
-        elif self.axes == Axes.SEQUENCES and len(sequences) == 1:
-            per_sequence = cast("SeparableAnalysis[list[Tracker], Sequence]", self)
-            return Grid.scalar(per_sequence.subcompute(experiment, trackers, sequences[0], dependencies))
-        else:
-            parts = self.separate(trackers, sequences)
-            results = []
-            for part in parts:
-                partdependencies = [SeparableAnalysis.select(meta, data, part.tid, part.sid)
-                    for meta, data in zip(self.dependencies(), dependencies)]
-                results.append(self.compute(experiment, part.trackers, part.sequences, partdependencies))
+        for part in self.separate(trackers, sequences):
+            selected = [SeparableAnalysis.select(meta, data, part.tid, part.sid)
+                        for meta, data in zip(self.dependencies(), dependencies)]
+            results.append(Grid.scalar(self._subcompute_part(experiment, part, selected)))
 
-            return self.join(trackers, sequences, results)
+        return self.join(trackers, sequences, results)
 
     @property
     def axes(self) -> Axes:
@@ -666,6 +687,11 @@ class SequenceAggregator(Analysis): # pylint: disable=W0223
     def axes(self) -> Axes:
         """The analysis is separable in trackers."""
         return Axes.TRACKERS
+
+    @property
+    def independent(self) -> Axes:
+        """Every tracker is aggregated on its own, over all sequences."""
+        return Axes.TRACKERS & self.dependencies()[0].independent
 
 class TrackerSeparableAnalysis(SeparableAnalysis[Tracker, list[Sequence]]):
     """Per-tracker analysis: each part receives one tracker and the full
