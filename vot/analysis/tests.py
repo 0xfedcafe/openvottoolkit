@@ -293,6 +293,22 @@ class Tests(unittest.TestCase):
         self.assertEqual(failure_idxs, [3, 8])
         self.assertEqual(crash_idxs, [4])
 
+    def test_trajectory_is_split_into_runs(self):
+        """A run goes from a start to the next failure or crash; one that no run led to
+        is a failed run of a frame, and a trajectory without markers is one failed run."""
+        from vot.region import Rectangle, Special, SpecialCode
+
+        box = Rectangle(0, 0, 10, 10)
+        init, failure, crash = (Special(code) for code in (SpecialCode.INITIALIZATION, SpecialCode.FAILURE, SpecialCode.CRASH))
+
+        def runs(regions):
+            return [tuple(run) for run in self._make_trajectory(regions).runs()]
+
+        self.assertEqual(runs([init, box, failure, box, init, box, box]), [(0, 2, True), (4, 7, False)])
+        self.assertEqual(runs([crash, init, box, crash, failure]), [(0, 1, True), (1, 3, True), (4, 5, True)])
+        self.assertEqual(runs([box, box, box]), [(0, 3, True)])
+        self.assertEqual(runs([]), [(0, 0, True)])
+
     def test_eao_curve_handles_trajectory_with_no_inits(self):
         """A trajectory where every recovery attempt crashed (no INITIALIZATION
         markers at all) contributes one length-1 failed run per crash, like any other

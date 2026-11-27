@@ -3,7 +3,7 @@
 import os
 import fnmatch
 from collections.abc import Iterator
-from typing import IO, Any, TYPE_CHECKING, overload
+from typing import IO, Any, NamedTuple, TYPE_CHECKING, overload
 from copy import copy
 from vot.region import Region, Special, SpecialCode, calculate_overlap, is_special
 from vot.region.io import write_trajectory, read_trajectory
@@ -68,6 +68,19 @@ class Results(object):
 
         return fnmatch.filter(self._storage.documents(), pattern)
     
+class Run(NamedTuple):
+    """A stretch of a trajectory in which the tracker ran without being started again."""
+
+    start: int
+    """Frame of the initialization, or of a failure or crash that no run led to."""
+
+    end: int
+    """Frame that ended the run (not part of it), or the length of the trajectory."""
+
+    failed: bool
+    """Whether a failure or a crash ended the run."""
+
+
 class Trajectory(object):
     """Trajectory class for storing and retrieving tracker trajectories."""
 
@@ -226,6 +239,38 @@ class Trajectory(object):
             elif is_special(region, SpecialCode.CRASH):
                 crash_idxs.append(i)
         return init_idxs, failure_idxs, crash_idxs
+
+    def runs(self) -> list[Run]:
+        """Splits the trajectory into runs, as the expected average overlap needs them.
+
+        A run goes from an INITIALIZATION to the next FAILURE or CRASH that no earlier
+        run took, or to the end of the trajectory. A FAILURE or CRASH that no run led to
+        is a failed run of one frame, and a trajectory without any marker is one failed
+        run: the tracker never ran, but still counts.
+
+        :returns: The runs, in the order of their initializations."""
+        starts, failure_idxs, crash_idxs = self.markers()
+        ends = sorted(failure_idxs + crash_idxs)
+
+        if not starts and not ends:
+            return [Run(0, len(self), True)]
+
+        runs: list[Run] = []
+        taken = 0   # ends that have a run already
+
+        for start in starts:
+            while taken < len(ends) and ends[taken] < start:
+                runs.append(Run(ends[taken], ends[taken] + 1, True))
+                taken += 1
+
+            if taken < len(ends):
+                runs.append(Run(start, ends[taken], True))
+                taken += 1
+            else:
+                runs.append(Run(start, len(self), False))
+
+        runs.extend(Run(end, end + 1, True) for end in ends[taken:])
+        return runs
 
     def failures(self) -> list[int]:
         """Returns the frame indices of counted tracking failures.

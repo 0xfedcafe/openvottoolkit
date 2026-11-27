@@ -270,7 +270,6 @@ class EAOCurve(TrackerSeparableAnalysis):
         assert isinstance(experiment, SupervisedExperiment)
 
         overlaps_all: list[list[float]] = []
-        weights_all: list[float] = []
         success_all: list[bool] = []
 
         for one_sequence in sequence:
@@ -285,48 +284,13 @@ class EAOCurve(TrackerSeparableAnalysis):
                 raise MissingResultsException(f"Missing groundtruth for sequence {one_sequence.name}")
 
             for trajectory in trajectories:
-
                 overlaps = calculate_overlaps(trajectory.regions(), groundtruth, one_sequence.size if self.bounded else None)
-                init_idxs, fail_idxs, crash_idxs = trajectory.markers()
-                # FAILURE and CRASH both end a run. An orphan marker (no open init before it)
-                # becomes a failed run of length 1.
-                terminator_idxs = sorted(fail_idxs + crash_idxs)
 
-                if not init_idxs and not terminator_idxs:
-                    # No marker at all (the tracker was never run): a single failed run, so the
-                    # trajectory still contributes to the curve.
-                    overlaps_all.append(overlaps)
-                    success_all.append(False)
-                    weights_all.append(1.0)
-                    continue
+                for run in trajectory.runs():
+                    overlaps_all.append(overlaps[run.start:run.end])
+                    success_all.append(not run.failed)
 
-                term_pos = 0
-                for start in init_idxs:
-                    # Orphan terminators before this init: one failed run of length 1 each.
-                    while term_pos < len(terminator_idxs) and terminator_idxs[term_pos] < start:
-                        t = terminator_idxs[term_pos]
-                        overlaps_all.append(overlaps[t:t + 1])
-                        success_all.append(False)
-                        weights_all.append(1.0)
-                        term_pos += 1
-                    if term_pos < len(terminator_idxs):
-                        overlaps_all.append(overlaps[start:terminator_idxs[term_pos]])
-                        success_all.append(False)
-                        weights_all.append(1.0)
-                        term_pos += 1
-                    else:
-                        # tracker was initialized, but it has not failed until the end of the sequence
-                        overlaps_all.append(overlaps[start:])
-                        success_all.append(True)
-                        weights_all.append(1.0)
-
-                # Same for orphan terminators after the last init.
-                while term_pos < len(terminator_idxs):
-                    t = terminator_idxs[term_pos]
-                    overlaps_all.append(overlaps[t:t + 1])
-                    success_all.append(False)
-                    weights_all.append(1.0)
-                    term_pos += 1
+        weights_all = [1.0] * len(overlaps_all)
 
         # Extend to the longest sequence, so every tracker is averaged over the same columns.
         min_length = max(len(s) for s in sequence)
