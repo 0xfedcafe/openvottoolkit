@@ -338,7 +338,6 @@ class AverageSuccessPlot(SequenceAggregator):
     Computes the average success plot of the tracker.
     """
 
-    resolution = Integer(default=100, val_min=2)
     analysis = Include(SuccessPlot)
 
     @property
@@ -357,7 +356,7 @@ class AverageSuccessPlot(SequenceAggregator):
         :returns: Tuple of results.
         :rtype: tuple[Any, ...]"""
 
-        axis_x = np.linspace(0, 1, self.resolution)
+        axis_x = np.linspace(0, 1, self.analysis.resolution)
         axis_y = np.zeros_like(axis_x)
 
         for i, _ in enumerate(sequences):
