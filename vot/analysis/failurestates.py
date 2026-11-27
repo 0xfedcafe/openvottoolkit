@@ -8,7 +8,7 @@ and the motion of the target, so failure *rates* can be compared.
 
 import dataclasses
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import NamedTuple, Sequence as TSequence, Any
 
 import numpy as np
@@ -117,20 +117,28 @@ class TargetState:
                 for frame in range(len(self.diagonal))]
 
 
+def _histogram(*axes: str) -> Any:
+    """A field of :class:`StateCounts` with a bin per size, per motion or per both."""
+    return field(metadata={"axes": axes})
+
+
 @dataclass
 class StateCounts:
     """What :class:`FailureStates` counts for a tracker on a sequence. Every count is
     added with a weight, which averages over repetitions and objects. Counts of several
-    sequences add up."""
+    sequences add up.
 
-    tracked_size: np.ndarray
-    failed_size: np.ndarray
-    started_size: np.ndarray
-    crashed_size: np.ndarray
-    tracked_motion: np.ndarray
-    failed_motion: np.ndarray
-    tracked_both: np.ndarray
-    failed_both: np.ndarray
+    The fields are in the order of the result of the analysis: the histograms, then
+    the totals."""
+
+    tracked_size: np.ndarray = _histogram("size")
+    failed_size: np.ndarray = _histogram("size")
+    started_size: np.ndarray = _histogram("size")
+    crashed_size: np.ndarray = _histogram("size")
+    tracked_motion: np.ndarray = _histogram("motion")
+    failed_motion: np.ndarray = _histogram("motion")
+    tracked_both: np.ndarray = _histogram("size", "motion")
+    failed_both: np.ndarray = _histogram("size", "motion")
 
     failures: float = 0.0
     unseen_failures: float = 0.0        # with the target out of view
@@ -139,29 +147,36 @@ class StateCounts:
     tracked: float = 0.0
 
     @classmethod
+    def _histograms(cls) -> list[dataclasses.Field]:
+        return [counted for counted in dataclasses.fields(cls) if "axes" in counted.metadata]
+
+    @classmethod
+    def _totals(cls) -> list[dataclasses.Field]:
+        return [counted for counted in dataclasses.fields(cls) if "axes" not in counted.metadata]
+
+    @classmethod
     def empty(cls, sizes: int, motions: int) -> "StateCounts":
         """Counts of nothing, for the given numbers of size and motion bins."""
-        return cls(tracked_size=np.zeros(sizes), failed_size=np.zeros(sizes),
-                   started_size=np.zeros(sizes), crashed_size=np.zeros(sizes),
-                   tracked_motion=np.zeros(motions), failed_motion=np.zeros(motions),
-                   tracked_both=np.zeros((sizes, motions)), failed_both=np.zeros((sizes, motions)))
+        bins = {"size": sizes, "motion": motions}
+
+        histograms: dict[str, Any] = {
+            histogram.name: np.zeros([bins[axis] for axis in histogram.metadata["axes"]])
+            for histogram in cls._histograms()}
+
+        return cls(**histograms)
 
     @classmethod
     def from_result(cls, result: tuple[Any, ...]) -> "StateCounts":
         """The counts from a result of :class:`FailureStates`: the reverse of :meth:`result`."""
-        (tracked_size, failed_size, started_size, crashed_size, tracked_motion, failed_motion,
-         tracked_both, failed_both, totals, _) = result
-        failures, unseen_failures, crashes, tracking_crashes, tracked = totals
+        *histograms, totals, _ = result
 
-        def array(values: Any) -> np.ndarray:
-            return np.asarray(values, dtype=float)
+        counts: dict[str, Any] = {}
+        for histogram, values in zip(cls._histograms(), histograms, strict=True):
+            counts[histogram.name] = np.asarray(values, dtype=float)
+        for total, value in zip(cls._totals(), totals, strict=True):
+            counts[total.name] = value
 
-        return cls(tracked_size=array(tracked_size), failed_size=array(failed_size),
-                   started_size=array(started_size), crashed_size=array(crashed_size),
-                   tracked_motion=array(tracked_motion), failed_motion=array(failed_motion),
-                   tracked_both=array(tracked_both), failed_both=array(failed_both),
-                   failures=failures, unseen_failures=unseen_failures, crashes=crashes,
-                   tracking_crashes=tracking_crashes, tracked=tracked)
+        return cls(**counts)
 
     @classmethod
     def summed(cls, results: Iterable[tuple[Any, ...] | None], sizes: int, motions: int) -> "StateCounts":
@@ -224,11 +239,10 @@ class StateCounts:
 
     def result(self, length: int) -> tuple[Any, ...]:
         """The counts in the order that :class:`FailureStates` documents."""
-        totals = [self.failures, self.unseen_failures, self.crashes, self.tracking_crashes, self.tracked]
+        histograms = [getattr(self, histogram.name).tolist() for histogram in self._histograms()]
+        totals = [getattr(self, total.name) for total in self._totals()]
 
-        return (self.tracked_size.tolist(), self.failed_size.tolist(), self.started_size.tolist(),
-                self.crashed_size.tolist(), self.tracked_motion.tolist(), self.failed_motion.tolist(),
-                self.tracked_both.tolist(), self.failed_both.tolist(), totals, length)
+        return (*histograms, totals, length)
 
 
 class FailureStates(SupervisedRunAnalysis):
