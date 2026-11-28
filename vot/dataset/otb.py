@@ -163,25 +163,30 @@ def _load_sequence(metadata: dict) -> SequenceData:
     return SequenceData(channels, objects, {}, {}, len(groundtruth)) 
 
 def read_sequence(path: str) -> Sequence | None:
-    """Reads a sequence from OTB dataset. The sequence is identified by the name of the
-    folder and the groundtruth_rect.txt file is expected to be present in the folder.
+    """Reads a sequence from OTB dataset. The last part of the path is the name of the
+    sequence. Two sequences can share a folder (Jogging1 and Jogging2 are both in
+    ``Jogging``), so the folder is looked up next to the path.
 
-    :param path: Path to the sequence folder.
+    :param path: Path of the sequence, its folder for most sequences.
     :type path: str
 
     :returns: The sequence object.
     :rtype: Sequence"""
-
-    if not os.path.isfile(os.path.join(path, 'groundtruth_rect.txt')):
-        return None
 
     name = os.path.basename(path)
 
     if name not in _SEQUENCES:
         return None
 
-    metadata =  {"attributes": _SEQUENCES[name], "path": path}
-    return BasedSequence(name.strip(), _load_sequence, metadata)
+    attributes = _SEQUENCES[name]
+    folder = os.path.join(os.path.dirname(path), attributes.get("base", name))
+    groundtruth = attributes.get("groundtruth", "groundtruth_rect.txt")
+
+    if not os.path.isfile(os.path.join(folder, groundtruth)):
+        return None
+
+    metadata = {"attributes": attributes, "path": folder}
+    return BasedSequence(name, _load_sequence, metadata)
 
 def download_otb50(path: str) -> None:
     """Downloads OTB50 dataset to the given path.
@@ -212,16 +217,22 @@ def _download_dataset(path: str, dataset: dict) -> None:
     """
 
     from vot.utilities.net import download_uncompress, join_url, NetworkException
+    from vot.dataset.layout import SequenceList
 
     with Progress("Downloading", len(dataset)) as progress:
         for name, metadata in dataset.items():
-            name = metadata.get("base", name)
-            if not os.path.isdir(os.path.join(path, name)):
+            folder = metadata.get("base", name)
+            if not os.path.isdir(os.path.join(path, folder)):
+                url = join_url(_BASE_URL, "%s.zip" % folder)
                 try:
-                    download_uncompress(join_url(_BASE_URL, "%s.zip" % name), path)
+                    download_uncompress(url, path)
                 except NetworkException as ex:
-                    raise DatasetException("Unable do download sequence data") from ex
+                    raise DatasetException("Unable to download {} from {}. If it is not available there, "
+                        "copy the folder {} of OTB into {} and try again".format(name, url, folder, path)) from ex
                 except IOError as ex:
                     raise DatasetException("Unable to extract sequence data, is the target directory writable and do you have enough space?") from ex
 
             progress.relative(1)
+
+    # The sequences are listed by name, so the two that share a folder are both found.
+    SequenceList(path).write(dataset.keys())

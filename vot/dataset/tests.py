@@ -946,5 +946,52 @@ class TestDavis(_TempCase):
         self.assertIsNone(read_sequence(str(self.tmp)))
 
 
+class TestOtb(_TempCase):
+    """Tests for the OTB adapter (``vot.dataset.otb``) on a synthetic dataset root."""
+
+    def _make_folder(self, folder: str, groundtruth: dict[str, list[str]], frames: int = 3) -> None:
+        """Writes the images of one OTB folder and its groundtruth files."""
+        for index in range(1, frames + 1):
+            _write_frame(self.tmp / folder / "img" / ("%04d.jpg" % index), 16, 12, index)
+
+        for filename, lines in groundtruth.items():
+            (self.tmp / folder / filename).write_text("\n".join(lines) + "\n")
+
+    def test_sequences_load_from_present_folders_including_shared_ones(self) -> None:
+        from vot.dataset import load_dataset
+        from vot.dataset.otb import _SEQUENCES, _download_dataset
+
+        self._make_folder("Basketball", {"groundtruth_rect.txt": ["1,2,3,4"] * 3})
+        self._make_folder("Jogging", {"groundtruth_rect.1.txt": ["1,1,2,2"] * 3,
+                                      "groundtruth_rect.2.txt": ["5\t5\t2\t2"] * 3})
+        names = ["Basketball", "Jogging1", "Jogging2"]
+
+        # Every folder is there, so nothing is downloaded, and the list is written.
+        _download_dataset(str(self.tmp), {name: _SEQUENCES[name] for name in names})
+        dataset = load_dataset(str(self.tmp))
+
+        self.assertEqual(list(dataset.keys()), names)
+        self.assertEqual(len(dataset["Jogging2"]), 3)
+        self.assertEqual(dataset["Jogging2"].size, (16, 12))
+
+        second = dataset["Jogging2"].groundtruth(0)
+        assert isinstance(second, Rectangle)
+        self.assertEqual((second.x, second.y), (5, 5))
+
+    def test_failed_download_names_the_folder_to_copy(self) -> None:
+        from unittest.mock import patch
+
+        from vot.dataset import DatasetException
+        from vot.dataset.otb import _SEQUENCES, _download_dataset
+        from vot.utilities.net import NetworkException
+
+        with patch("vot.utilities.net.download_uncompress", side_effect=NetworkException("HTTP 404")):
+            with self.assertRaises(DatasetException) as context:
+                _download_dataset(str(self.tmp), {"Jogging1": _SEQUENCES["Jogging1"]})
+
+        self.assertIn("copy the folder Jogging of OTB into", str(context.exception))
+        self.assertFalse((self.tmp / LIST_FILE).exists())
+
+
 if __name__ == "__main__":
     unittest.main()
