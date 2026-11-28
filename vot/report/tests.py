@@ -40,6 +40,30 @@ class TestExtractPlots(unittest.TestCase):
         self.assertEqual(extract_plots([], {}), {})
 
 
+class TestMeasuresTableColumns(unittest.TestCase):
+    """An analysis without results adds no columns to the measures table."""
+
+    def test_missing_results_add_no_header(self) -> None:
+        from unittest.mock import MagicMock
+
+        from vot.analysis import Axes, Measure, Sorting
+        from vot.report.common import extract_measures_table
+
+        def analysis():
+            mock = MagicMock()
+            mock.axes = Axes.TRACKERS
+            mock.describe.return_value = (Measure("Score", "S", minimal=0, maximal=1, direction=Sorting.DESCENDING),)
+            return mock
+
+        present, absent = analysis(), analysis()
+        table = extract_measures_table(typing.cast(typing.Any, ["a", "b"]),
+                                       {"baseline": {present: [(0.5,), (0.7,)], absent: None}})
+
+        self.assertEqual(table.header[1], [present])
+        self.assertEqual(table.data, {"a": [0.5], "b": [0.7]})
+        self.assertEqual(len(table.order), 1)
+
+
 class TestMeasuresTable(unittest.TestCase):
     """Tests for the ranks of :func:`vot.report.common.extract_measures_table`."""
 

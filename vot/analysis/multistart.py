@@ -208,9 +208,11 @@ class AverageAccuracyRobustness(SequenceAggregator):
             weight_accuracy += accuracy_w
             weight_robustness += robustness_w
 
-        ar = (total_robustness / weight_robustness, total_accuracy / weight_accuracy)
+        # No tracked frame or no sequence at all leaves nothing to average: 0, as per sequence.
+        accuracy = total_accuracy / weight_accuracy if weight_accuracy > 0 else 0.0
+        robustness = total_robustness / weight_robustness if weight_robustness > 0 else 0.0
 
-        return total_accuracy / weight_accuracy, total_robustness / weight_robustness, ar, weight_accuracy, weight_robustness
+        return accuracy, robustness, (robustness, accuracy), weight_accuracy, weight_robustness
 
 class MultiStartFragments(_AnchorAnalysis):
     """This analysis computes per-fragment success and accuracy curves for the

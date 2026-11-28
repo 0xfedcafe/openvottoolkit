@@ -754,6 +754,18 @@ class Tests(unittest.TestCase):
             curve, active = compute_eao_partial([[1.0]], [False], 4)
         self.assertEqual((curve, active), ([0.0, 0.0, 0.0, 0.0], [0, 1, 1, 1]))
 
+    def test_multistart_average_ar_without_tracked_frames_is_zero(self):
+        from vot.analysis.multistart import AverageAccuracyRobustness
+        from vot.utilities.data import Grid
+
+        # Two sequences on which the tracker failed at once: no tracked frame, so no weight for the accuracy.
+        results = Grid(2, 1)
+        results[0, 0] = (0.0, 0.0, (0.0, 0.0), 0, 100)
+        results[1, 0] = (0.0, 0.0, (0.0, 0.0), 0, 50)
+
+        self.assertEqual(AverageAccuracyRobustness().aggregate([], results), (0.0, 0.0, (0.0, 0.0), 0, 150))
+        self.assertEqual(AverageAccuracyRobustness().aggregate([], Grid(0, 1)), (0.0, 0.0, (0.0, 0.0), 0, 0))
+
     def test_multistart_grace_of_zero_is_rejected(self):
         from attributee import AttributeException
 
