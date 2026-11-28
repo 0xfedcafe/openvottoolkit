@@ -1,0 +1,31 @@
+# To do
+
+Changes that are kept out of this release so that results stay comparable. What each
+one does today is described in `docs/details/limitations.rst`.
+
+## After the paper
+
+- **Overlap of regions that span one pixel.** Fix `_calculate_overlap` in
+  `vot/region/raster.py`. Changing its two `>=` to `>` is not enough: an empty mask, no
+  region and a single pixel at the origin all have the bounds `(0, 0, 0, 0)`, so the
+  function needs an explicit empty region. List the change in
+  `docs/details/differences.rst`.
+- **Referral accuracy on the shared overlap.** Once the overlap is fixed, replace
+  `_render_mask` and `_per_frame_iou` in `vot/analysis/referral.py` with
+  `calculate_overlaps`, but only if the results on the VOTS2026 referral data stay
+  identical to the official ones.
+- **Supervised experiment and a target that leaves the view.** End the run without a
+  failure when the groundtruth is missing, and reinitialize when it returns.
+- **Supervised accuracy.** Compute it with `gather_overlaps` and drop `compute_accuracy`,
+  so that frames with an unknown groundtruth are left out as in the other accuracy
+  analyses.
+- **`threshold` of the long-term frame counts.** The option is declared but never passed
+  to `count_frames`.
+
+## Report to the official toolkit
+
+- The two one-pixel overlap cases.
+- Multistart expected average overlap: padded columns are divided by `j - 1`, the score
+  leaves out column `high`, and `grace: 0` disables failure detection.
+
+Follow the official toolkit if it changes any of these.
