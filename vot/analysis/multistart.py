@@ -21,12 +21,16 @@ from vot.analysis.eao import EAOScoreBase
 from vot.utilities.data import Grid
 
 def compute_eao_partial(overlaps: list[list[float]], success: list[bool], curve_length: int) -> tuple[list[float], list[float]]:
-    """Compute the EAO curve for a single sequence. The curve is computed as the average
-    overlap at each frame.
+    """Compute the EAO curve for a single sequence. Column ``j`` is the mean over the runs
+    of their average overlap in the first ``j`` frames after the anchor. A run that is
+    shorter counts only if it failed, with zero overlap from its end on.
 
-    :param overlaps: List of overlaps for each frame.
+    As in the official toolkit, such a padded column is divided by ``j - 1`` and not by
+    ``j`` (see ``docs/details/limitations.rst``).
+
+    :param overlaps: Overlaps of every run, one list per run.
     :type overlaps: list[list[float]]
-    :param success: List of success flags for each frame.
+    :param success: Whether each run ended without a failure.
     :type success: list[bool]
     :param curve_length: Length of the curve.
     :type curve_length: int
@@ -46,7 +50,9 @@ def compute_eao_partial(overlaps: list[list[float]], success: list[bool], curve_
                 phi[j] += float(np.mean(o_array[1:j+1]))
                 active[j] += 1
             elif not succeeded:
-                phi[j] += float(np.sum(o_array[1:len(o)]) / (j - 1))
+                # A run of one frame has nothing to sum, and j - 1 is zero for its first column.
+                if j > 1:
+                    phi[j] += float(np.sum(o_array[1:len(o)]) / (j - 1))
                 active[j] += 1
 
     phi = [p / a if a > 0 else 0.0 for p, a in zip(phi, active)]
@@ -81,7 +87,7 @@ class _AnchorAnalysis(SeparableAnalysis):
     experiment_type = MultiStartExperiment
 
     burnin = Integer(default=10, val_min=0)
-    grace = Integer(default=10, val_min=0)
+    grace = Integer(default=10, val_min=1)   # with 0 no run would ever fail
     bounded = Boolean(default=True)
     threshold = Float(default=0.1, val_min=0, val_max=1)
     ignore_masks = String(default="_ignore", description="Object ID used to get ignore masks.")

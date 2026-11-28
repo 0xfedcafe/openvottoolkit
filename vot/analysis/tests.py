@@ -733,6 +733,36 @@ class Tests(unittest.TestCase):
         with self.assertRaises(MissingResultsException):
             MeanJ().subcompute(experiment, MagicMock(), [sequence], [])
 
+    def test_multistart_eao_matches_the_official_toolkit(self):
+        """A failed run is padded as the official toolkit pads it: one frame short of
+        the zero padding of the definition (``docs/details/limitations.rst``)."""
+        from vot.analysis.multistart import compute_eao_partial
+
+        curve, active = compute_eao_partial([[1.0, 0.8, 0.0]], [False], 6)
+        self.assertEqual([round(value, 3) for value in curve], [0.0, 0.8, 0.4, 0.4, 0.267, 0.2])
+        self.assertEqual(active, [0, 1, 1, 1, 1, 1])
+        # A run that did not fail counts only as far as it goes.
+        self.assertEqual(compute_eao_partial([[1.0, 0.8, 0.0]], [True], 6)[1], [0, 1, 1, 0, 0, 0])
+
+    def test_multistart_eao_of_a_failed_one_frame_run_is_zero(self):
+        import warnings
+
+        from vot.analysis.multistart import compute_eao_partial
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            curve, active = compute_eao_partial([[1.0]], [False], 4)
+        self.assertEqual((curve, active), ([0.0, 0.0, 0.0, 0.0], [0, 1, 1, 1]))
+
+    def test_multistart_grace_of_zero_is_rejected(self):
+        from attributee import AttributeException
+
+        from vot.analysis.multistart import EAOCurve
+
+        with self.assertRaises(AttributeException):
+            EAOCurve(high=10, grace=0)
+        self.assertEqual(EAOCurve(high=10, grace=1).curves.grace, 1)
+
     def test_eao_curve_min_length_pads_failed_runs(self):
         """``compute_eao_curve`` extends failed runs as ``sum/N_s`` (VOT2015 zero padding)
         out to ``min_length`` instead of ending at the longest run."""

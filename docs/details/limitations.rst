@@ -30,3 +30,20 @@ annotated are not affected.
 
 For sequences with absent targets use the unsupervised experiment with the long-term
 measures, which are defined for this case.
+
+Multistart expected average overlap
+-----------------------------------
+
+The expected average overlap of the multistart experiment (``multistart_eao_curve``,
+``multistart_eao_score``) computes exactly what the official toolkit computes, so its
+values can be compared with the published VOT2020 to VOT2022 results. It differs from
+the definition in two small ways:
+
+* A run that failed counts with zero overlap after its end. Where the run is shorter
+  than the curve, column ``j`` should be the sum of its overlaps divided by ``j``; it is
+  divided by ``j - 1``. This raises the padded columns of failed runs by a factor of
+  ``j / (j - 1)``, which is below 0.9 % in the interval of the VOT2020 stack
+  (115 to 755). Only runs whose anchor is fewer than ``high`` frames from the end of
+  the sequence are affected.
+* The curve has the columns ``0`` to ``high - 1``, so the score, the mean of the columns
+  ``low`` to ``high``, leaves out column ``high``.
