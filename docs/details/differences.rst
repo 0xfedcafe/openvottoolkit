@@ -83,7 +83,9 @@ there. With ``recover`` (the default) this fork restarts the tracker and continu
 
 Set ``recover: false`` on the experiment to get the official behaviour. Recovery applies
 to the TraX and Python runtimes; an error of a tracker run through a folder of files still
-aborts the sequence.
+aborts the sequence. Such an error is a tracker error like any other, so
+``vot evaluate --persist`` goes on with the next sequence and the output of the tracker is
+written to a log file. In 0.9.0 it ended the evaluation.
 
 **Python trackers.** The ``python`` protocol differs in these ways:
 
@@ -261,6 +263,8 @@ defaults (``bounded: true``, ``burnin: 10``) and are not affected.
   same.
 * With no sequences selected the average accuracy is zero. 0.9.0 stopped with a
   ``ZeroDivisionError``.
+* The multistart average accuracy of a tracker without a single tracked frame is zero.
+  0.9.0 stopped with a ``ZeroDivisionError``.
 
 
 Running analyses
@@ -314,7 +318,9 @@ restarted. Trackers without stored frame times get empty plots.
 
 **Table ranks.** A cell without a value (``None`` or ``NaN``) is not ranked, in HTML and
 LaTeX tables alike. In 0.9.0 a missing value was sorted as the best one in either
-direction, so it was marked first, and a ``NaN`` value could be marked anywhere.
+direction, so it was marked first, and a ``NaN`` value could be marked anywhere. An
+analysis without results adds no columns; in 0.9.0 its columns had a header and no
+values, which shifted the columns after it.
 
 **LaTeX reports.** Figures are placed where they are in the text (``[H]`` with the
 ``float`` package) instead of floating (``[htbp]``). 0.9.0 also wrote a copy of every plot
@@ -380,6 +386,10 @@ Code written against the 0.9.0 modules needs these changes:
 * ``count_failures`` and ``locate_failures_inits`` are gone; use
   ``Trajectory.failures()``, ``crashes()`` and ``runs()``.
 * The video writers are in ``vot.report.videowriter``.
+* ``run_tracker_test``, the check behind ``vot test``, is in ``vot.tracker.testing``; it
+  was in the test module ``vot.tracker.tests``.
+* ``Registry.items()`` gives every key with its own class. In 0.9.0 the keys and the
+  classes were paired in two different orders.
 * Two trackers are equal when their references are equal. In 0.9.0 the comparison mixed a
   reference with an identifier and was not symmetric.
 

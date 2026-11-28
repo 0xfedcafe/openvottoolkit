@@ -63,3 +63,17 @@ uses to detect a failure. It is wrong in two cases, as it is in the official too
 
 Regions that span two or more pixels in both directions inside the image are not
 affected. The referral accuracy computes its own overlap and has neither problem.
+
+Masks that are one pixel wide or high
+-------------------------------------
+
+A mask is stored cut to its bounding box, and two checks take a box that ends in its
+first column or row for no box at all. Both are in the official toolkit as well:
+
+* ``Mask.is_empty()`` is true for a mask that is one pixel wide or one pixel high, however
+  many pixels it has. Analyses that ask whether a region is empty, such as the long-term
+  frame counts and ``ignore_invisible``, treat such a target as absent.
+* A mask that is one pixel wide is lost when it is read from a file: it comes back
+  without any pixels. A mask that is one pixel high is read correctly.
+
+Rectangles and polygons are not affected.

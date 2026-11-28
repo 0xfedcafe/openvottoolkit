@@ -10,6 +10,11 @@ one does today is described in `docs/details/limitations.rst`.
   region and a single pixel at the origin all have the bounds `(0, 0, 0, 0)`, so the
   function needs an explicit empty region. List the change in
   `docs/details/differences.rst`.
+- **Masks that are one pixel wide or high.** `Mask.is_empty` and `Mask._optimize` in
+  `vot/region/shapes.py` test the right or bottom bound against zero, so such a mask counts
+  as empty and a one-pixel-wide one is erased when read. Test for set pixels instead. Do
+  it together with the overlap: a mask that stops being empty runs into the overlap check
+  above.
 - **Referral accuracy on the shared overlap.** Once the overlap is fixed, replace
   `_render_mask` and `_per_frame_iou` in `vot/analysis/referral.py` with
   `calculate_overlaps`, but only if the results on the VOTS2026 referral data stay
