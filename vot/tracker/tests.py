@@ -222,6 +222,35 @@ def run_tracker_test(runtime: TrackerRuntime, visualize: bool = False, sequence:
             runtime.stop()
 
 
+class TestFolderRuntimeErrors(unittest.TestCase):
+    """A folder tracker that fails raises a tracker error, which ``--persist`` and the
+    crash recovery of the experiments handle."""
+
+    def _run(self, command: str, timeout: int = 30):
+        from vot.tracker import TrackerException
+        from vot.tracker.folder import TrackerFolderRuntime
+
+        tracker = Tracker("failing", __file__, command, "folder")
+        sequence = generate_dummy(4)
+        groundtruth = sequence.groundtruth(0)
+        assert groundtruth is not None
+
+        runtime = TrackerFolderRuntime(tracker, command, timeout=timeout)
+        with self.assertRaises(TrackerException) as raised:
+            runtime.run(sequence, queries=[ObjectQuery(groundtruth, {}, 0)])
+        self.assertIs(raised.exception.tracker, tracker)
+        self.assertIsNone(runtime.folder)
+        return raised.exception
+
+    def test_exit_code_and_output_are_reported(self) -> None:
+        error = self._run("sh -c 'echo broken; exit 3'")
+        self.assertIn("code 3", str(error))
+        self.assertIn("broken", error.log or "")
+
+    def test_missing_output_is_reported(self) -> None:
+        self.assertIn("Failed to parse tracker output", str(self._run("true")))
+
+
 class TestTrackerAdapters(unittest.TestCase):
     """Tests for the Matlab and Octave tracker adapters: command and script generation
     only, no Matlab or Octave needed (the runtime is replaced by

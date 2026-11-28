@@ -11,7 +11,7 @@ from types import TracebackType
 from vot import log_debug
 from vot.region import Region, Mask, Rectangle, Point, Polygon
 from vot.region.io import parse_region
-from vot.tracker import Tracker, TrackerRuntime, ObjectQuery, ObjectStatus, RunQueries, RunResult
+from vot.tracker import Tracker, TrackerException, TrackerRuntime, ObjectQuery, ObjectStatus, RunQueries, RunResult
 from vot.dataset import Frame
 from vot.tracker.helpers import convert_region, spawn_process
 
@@ -188,7 +188,7 @@ class TrackerFolderRuntime(TrackerRuntime):
             process.kill()
             process.communicate()
             self.stop()
-            raise RuntimeError("Tracker process timed out") from te
+            raise TrackerException("Tracker process timed out", tracker=self.tracker) from te
         
         if process.returncode != 0:
             output_data = output_data.decode("utf-8") if output_data is not None else ""
@@ -196,7 +196,8 @@ class TrackerFolderRuntime(TrackerRuntime):
             log_debug(f"Tracker process output:\n{output_data}")
             self.stop()
             
-            raise RuntimeError(f"Tracker process exited with code {process.returncode}. Output:\n{output_data}")
+            raise TrackerException(f"Tracker process exited with code {process.returncode}",
+                                   tracker=self.tracker, tracker_log=output_data)
         
         try:
             
@@ -213,7 +214,7 @@ class TrackerFolderRuntime(TrackerRuntime):
             return RunResult(objects, [frame_time] * len(frames_list))
         except Exception as e:
             self.stop()
-            raise RuntimeError("Failed to parse tracker output") from e
+            raise TrackerException("Failed to parse tracker output: {}".format(e), tracker=self.tracker) from e
     
     @property      
     def multiobject(self) -> bool:
