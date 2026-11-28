@@ -312,9 +312,19 @@ class FScoreCurve(TrackerSeparableAnalysis):
         pr_curve, thresholds = dependencies[0][0, 0]
 
         beta2 = (self.beta * self.beta)
-        f_curve = [((1 + beta2) * pr_ * re_) / (beta2 * pr_ + re_) for pr_, re_ in pr_curve]
+        f_curve = [_f_score(pr_, re_, beta2) for pr_, re_ in pr_curve]
 
         return f_curve, thresholds
+
+
+def _f_score(pr_: float, re_: float, beta2: float) -> float:
+    """F-score of one point of the curve, NaN where it is 0/0, as in the official toolkit."""
+    denominator = beta2 * pr_ + re_
+    if denominator == 0:
+        return math.nan
+
+    return ((1 + beta2) * pr_ * re_) / denominator
+
 
 class PrecisionRecall(TrackerSeparableAnalysis):
     """Computes the average precision/recall for a tracker."""

@@ -1158,6 +1158,33 @@ class Tests(unittest.TestCase):
         idle.compatible_analyses.return_value = []
         require_results([(idle, sequences)], trackers)
 
+    def test_f_score_is_nan_where_precision_and_recall_are_zero(self):
+        """A point of the curve with zero precision and recall has no F-score (0/0), as in
+        the official toolkit, and the best F-score comes from the other points."""
+        import math
+        from unittest.mock import MagicMock
+
+        from vot.analysis.longterm import FScoreCurve, PrecisionRecall
+        from vot.utilities.data import Grid
+
+        # Points are (recall, precision).
+        curve = [(0.0, 1.0), (0.0, 0.0), (0.5, 0.5)]
+        thresholds = [3.0, 2.0, 1.0]
+        curves = Grid(1, 1)
+        curves[0, 0] = (curve, thresholds)
+
+        f_curve, _ = FScoreCurve().subcompute(MagicMock(), MagicMock(), [], [curves])
+
+        self.assertEqual(f_curve[0], 0.0)
+        self.assertTrue(math.isnan(f_curve[1]))
+        self.assertAlmostEqual(f_curve[2], 0.5)
+
+        scores = Grid(1, 1)
+        scores[0, 0] = (f_curve, thresholds)
+        precision, recall, f_score = PrecisionRecall().subcompute(MagicMock(), MagicMock(), [], [curves, scores])
+
+        self.assertEqual((precision, recall, f_score), (0.5, 0.5, 0.5))
+
 
 class TestFailureStates(unittest.TestCase):
     """Failures, crashes and tracked frames by the state of the target."""
