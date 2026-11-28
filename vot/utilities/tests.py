@@ -96,6 +96,21 @@ class TestParentWatchdog(unittest.TestCase):
         return False
 
 
+class TestRegistryItems(unittest.TestCase):
+    """:meth:`vot.utilities.Registry.items` pairs every key with its own class."""
+
+    def test_items_pair_keys_with_their_classes(self) -> None:
+        from vot.analysis import analysis_registry
+
+        items = list(analysis_registry.items())
+
+        self.assertEqual({key for key, _ in items}, analysis_registry.keys())
+        for key, registered in items:
+            self.assertIs(registered, analysis_registry.get_class(key), key)
+        # The sequence readers are tried in the order of the classes, which has to stay.
+        self.assertEqual([registered for _, registered in items], list(analysis_registry.classes()))
+
+
 class TestFileHash(unittest.TestCase):
     """:func:`vot.utilities.file_hash` hashes raw bytes, so the file is opened in
     binary mode (which takes no text encoding)."""

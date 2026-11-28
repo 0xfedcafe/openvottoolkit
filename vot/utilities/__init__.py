@@ -637,25 +637,30 @@ class Registry(ClassRegistry):
 
         return items
  
+    def _registered(self) -> dict[typing.Any, type]:
+        """Every registered key with its class, the entry points first."""
+        items: dict[typing.Any, type] = {}
+        for key in self._entry_point.keys():
+            items[key] = self._entry_point.get_class(key)
+
+        inherited_keys = super().keys()
+        for key in inherited_keys:
+            if key not in items:
+                items[key] = super().get_class(key)
+
+        return items
+
     def classes(self) -> typing.Iterator[type]:
         """Returns an iterator over the registered classes.
 
         :returns: Iterator over the registered classes
         :rtype: Iterator"""
-
-        items: dict[typing.Any, type] = {}
-        for key in self._entry_point.keys():
-            items[key] = self._entry_point.get_class(key)
-            
-        inherited_keys = super().keys()
-        for key in inherited_keys:
-            if key not in items:
-                items[key] = super().get_class(key)
-     
-        return iter(items.values())
+        return iter(self._registered().values())
 
     def items(self) -> typing.Iterator[tuple[typing.Any, type]]:
-        return zip(self.keys(), self.classes())
+        """Returns an iterator over the registered keys, each with its class, in the
+        order of :meth:`classes`."""
+        return iter(self._registered().items())
 
 class ObjectResolver(object):
     """Resolves objects from a registry by name, instantiating them with optional checks.
