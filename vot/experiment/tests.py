@@ -1,5 +1,6 @@
 """Unit tests for the experiment module: the multi-object helper, the sequence
-transformers, the :class:`UnsupervisedExperiment` run loop and the referral experiment."""
+transformers, the run loops of the :class:`UnsupervisedExperiment` and the
+:class:`SupervisedExperiment`, and the referral experiment."""
 
 import shutil
 import tempfile
@@ -398,6 +399,149 @@ class TestUnsupervisedExperiment(_ExperimentTempCase):
         self.assertEqual(len(context.exception.partial.times), 3)
         self.assertEqual(self._stored_runs(experiment, tracker, sequence), 0)
         self.assertEqual(restarts, [])
+
+
+class TestSupervisedExperiment(_ExperimentTempCase):
+    """What a supervised run stores when the tracker fails or crashes, on twelve frames.
+
+    A stored run is spelled with a letter per frame: ``I`` initialization, ``t`` a
+    tracked frame, ``F`` failure, ``C`` crash and ``.`` nothing stored."""
+
+    def setUp(self) -> None:
+        import logging
+
+        super().setUp()
+        # Every recovered crash is a warning; keep them out of the test output.
+        logger = logging.getLogger("vot")
+        self.addCleanup(logger.setLevel, logger.level)
+        logger.setLevel(logging.CRITICAL)
+
+    def _run(self, sequence=None, crash_initialize=(), crash_update=(), miss=(), **options):
+        """Runs one repetition with a tracker that crashes or misses in the given frames
+        (``crash_initialize=True`` crashes every initialization).
+
+        :returns: The stored run, the number of restarts of the runtime, and a function
+            that tells whether a run was stored (for a run that raised)."""
+        from vot.dataset.dummy import generate_dummy
+        from vot.experiment.multirun import SupervisedExperiment
+        from vot.region import Rectangle, Special
+        from vot.tracker import ObjectStatus, OnlineTrackerRuntime, Tracker, TrackerException, Trajectory
+        from vot.workspace.storage import LocalStorage
+
+        sequence = sequence or generate_dummy(length=12, objects=1)
+        restarts: list[int] = []
+
+        class Runtime(OnlineTrackerRuntime):
+
+            def stop(self) -> None:
+                pass
+
+            def restart(self) -> None:
+                restarts.append(1)
+
+            def initialize(self, frame, new=None):
+                if crash_initialize is True or frame.index in crash_initialize:
+                    raise TrackerException("tracker process died", tracker=self.tracker, tracker_log="output")
+                return ObjectStatus(self._truth(frame), {}), 0.5
+
+            @staticmethod
+            def _truth(frame):
+                truth = frame.groundtruth()
+                assert truth is not None
+                return truth
+
+            def update(self, frame, new=None):
+                if frame.index in crash_update:
+                    raise TrackerException("tracker process died", tracker=self.tracker, tracker_log="output")
+                region = Rectangle(0, 0, 1, 1) if frame.index in miss else self._truth(frame)
+                return ObjectStatus(region, {}), 0.5
+
+        class FakeTracker:
+
+            identifier = "fake"
+            reference = "fake"
+            storage = None
+
+            def runtime(self, log: bool = False):
+                return Runtime(cast(Tracker, self))
+
+        tracker = cast(Tracker, FakeTracker())
+        # Every run gets a storage of its own, so a test can compare two runs.
+        self.runs = getattr(self, "runs", 0) + 1
+        storage = LocalStorage(str(self.tmp / "workspace{}".format(self.runs)))
+        experiment = SupervisedExperiment("supervised", storage, repetitions=1, **options)
+        name = "{}_001".format(sequence.name)
+        self.stored = lambda: Trajectory.exists(experiment.results(tracker, sequence), name)
+        self.restarts = restarts
+
+        experiment.execute(tracker, sequence)
+
+        letters = {0: ".", 1: "I", 2: "F", 3: "C"}
+        trajectory = Trajectory.read(experiment.results(tracker, sequence), name)
+        return "".join(letters[int(region.code)] if isinstance(region, Special) else "t" for region in trajectory)
+
+    def test_a_failure_restarts_the_tracker_after_the_skipped_frames(self):
+        self.assertEqual(self._run(miss={4}, skip_initialize=3), "ItttF..Itttt")
+        self.assertEqual(self.restarts, [])
+
+    def test_a_failure_near_the_end_is_the_last_stored_frame(self):
+        self.assertEqual(self._run(miss={10}, skip_initialize=5), "ItttttttttF.")
+
+    def test_frames_with_a_skip_tag_are_not_started_on(self):
+        from vot.dataset.dummy import generate_dummy
+        from vot.dataset.proxy import ProxySequence
+
+        class Tagged(ProxySequence):
+            def tags(self, index=None):
+                return ["occlusion"] if index in (5, 6) else []
+
+        tagged = Tagged(generate_dummy(length=12, objects=1))
+        self.assertEqual(self._run(tagged, miss={4}, skip_initialize=1, skip_tags=["occlusion"]), "ItttF..Itttt")
+        # Without the option the tracker is started on the frame after the failure.
+        self.assertEqual(self._run(tagged, miss={4}, skip_initialize=1), "ItttFItttttt")
+
+    def test_a_crash_is_marked_and_the_tracker_restarted(self):
+        self.assertEqual(self._run(crash_update={4}, skip_initialize=3), "ItttC..Itttt")
+        self.assertEqual(len(self.restarts), 1)
+
+    def test_a_crash_while_initializing_is_marked_on_that_frame(self):
+        self.assertEqual(self._run(crash_initialize={0}, skip_initialize=3), "C..Itttttttt")
+
+    def test_a_crash_on_the_last_frame_is_stored(self):
+        self.assertEqual(self._run(crash_update={11}, skip_initialize=3), "IttttttttttC")
+
+    def test_without_a_limit_every_start_is_tried(self):
+        self.assertEqual(self._run(crash_initialize=True, skip_initialize=2), "C.C.C.C.C.C.")
+        self.assertEqual(len(self.restarts), 6)
+
+    def test_a_handled_frame_resets_the_count_of_errors(self):
+        # Two crashes with a tracked frame between them never exceed a limit of one.
+        self.assertEqual(self._run(crash_update={3, 6}, skip_initialize=1, recover_limit=1), "IttCItCItttt")
+
+    def test_the_limit_of_consecutive_errors_gives_the_run_up(self):
+        from vot.tracker import TrackerException
+
+        with self.assertLogs("vot", level="WARNING") as logged, self.assertRaises(TrackerException) as raised:
+            self._run(crash_initialize=True, skip_initialize=2, recover_limit=2)
+
+        error = raised.exception
+        self.assertEqual(str(error), "Tracker exceeded the recovery limit of 2 consecutive errors: tracker process died")
+        self.assertIsInstance(error.__cause__, TrackerException)
+        self.assertEqual(error.log, "output")
+        self.assertFalse(self.stored())
+        # The two errors within the limit are recovered from; the third is not announced as such.
+        self.assertEqual(len(self.restarts), 2)
+        self.assertEqual(sum("recovering" in message for message in logged.output), 2)
+
+    def test_without_recovery_a_crash_is_raised(self):
+        from vot.tracker import TrackerException
+
+        with self.assertRaises(TrackerException) as raised:
+            self._run(crash_update={4}, recover=False)
+
+        self.assertEqual(str(raised.exception), "tracker process died")
+        self.assertEqual(self.restarts, [])
+        self.assertFalse(self.stored())
 
 
 class TestReferralExperiment(_ExperimentTempCase):

@@ -385,22 +385,22 @@ class SupervisedExperiment(MultiRunExperiment):
                 consecutive_errors = 0
 
                 def recover_from_error(frame: int, te: TrackerException, phase: str) -> int:
-                    """Handle a tracker error: restart the runtime, mark a failure and
+                    """Handle a tracker error: restart the runtime, mark a crash and
                     return the frame index to continue from. Re-raises when recovery is
                     disabled or the consecutive-error bound is exceeded."""
                     nonlocal consecutive_errors
                     if not self.recover:
                         raise te
                     consecutive_errors += 1
+                    if self.recover_limit and consecutive_errors > self.recover_limit:
+                        raise TrackerException(
+                            f"Tracker exceeded the recovery limit of {self.recover_limit} consecutive errors: {te}",
+                            tracker=tracker, tracker_log=te.log
+                        ) from te
                     logger.warning(
                         "Tracker %s error while %s sequence %s at frame %d: %s; recovering after %d frames",
                         tracker.identifier, phase, sequence.name, frame, te, self.skip_initialize
                     )
-                    if self.recover_limit and consecutive_errors > self.recover_limit:
-                        raise TrackerException(
-                            f"Tracker exceeded the recovery limit of {self.recover_limit} consecutive errors",
-                            te, tracker=tracker
-                        )
                     runtime.restart()
                     trajectory.set(frame, Special(SpecialCode.CRASH), {"time": 0})
                     return advance_after_failure(frame)
