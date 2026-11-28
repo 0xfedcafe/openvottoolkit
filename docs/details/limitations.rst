@@ -47,3 +47,19 @@ the definition in two small ways:
   the sequence are affected.
 * The curve has the columns ``0`` to ``high - 1``, so the score, the mean of the columns
   ``low`` to ``high``, leaves out column ``high``.
+
+Overlap of regions that span one pixel
+--------------------------------------
+
+The overlap of two regions (``vot.region.calculate_overlap``) is what the accuracy,
+robustness and expected average overlap analyses use, and what the supervised experiment
+uses to detect a failure. It is wrong in two cases, as it is in the official toolkit:
+
+* If the two regions together span a single column or a single row of pixels, they are
+  taken for empty and the overlap is 1, whatever the regions are. Two boxes of 1 x 4 and
+  1 x 7 pixels in the same column overlap 1 instead of 0.57.
+* If only one column or one row of the two regions lies inside the image, the overlap is
+  0. Two identical boxes that reach one pixel into the image overlap 0 instead of 1.
+
+Regions that span two or more pixels in both directions inside the image are not
+affected. The referral accuracy computes its own overlap and has neither problem.

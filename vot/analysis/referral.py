@@ -1,17 +1,16 @@
 """Referral tracking accuracy analysis.
 
-Computes mean IoU between each prompt's predicted masks and the single GT
-object, averaged across prompts and then across sequences.
+The accuracy of a sequence is the mean overlap (IoU) over all prompts and all annotated
+frames; the accuracy of a tracker is the mean over its sequences.
 
-Per-frame IoU semantics (matches the participant's evaluation pipeline):
-  - "0" line in groundtruth_object1.txt -> frame has no annotation (6fps gap):
-    SKIP (does not contribute to the average).
-  - "m..." line whose mask is empty -> frame is annotated and the GT mask is
-    empty (e.g. the referenced object disappeared): COUNT.
-        * if prediction is also empty -> IoU = 1
-        * if prediction is non-empty  -> IoU = 0
-  - "m..." line whose mask is non-empty -> standard IoU vs prediction
-    (with ignore mask applied if present).
+How a frame counts:
+  - unknown groundtruth (the frame is not annotated): left out;
+  - empty groundtruth mask (the object is annotated as absent): overlap 1 if the
+    prediction is empty too, otherwise 0;
+  - otherwise: the overlap of the two masks, without the pixels of the ignore mask.
+
+Only masks are compared: a prediction that is not a mask counts as empty, and a frame
+whose groundtruth is not a mask is left out.
 """
 
 from typing import Any
@@ -33,11 +32,9 @@ from vot.utilities.data import Grid
 
 
 def _render_mask(region: Region | None, height: int, width: int) -> npt.NDArray | None:
-    """Render a Region into a (H, W) bool numpy array. Returns None if the
-    region cannot be interpreted as a mask (unknown / non-mask shape).
+    """Render a region into a (H, W) bool numpy array, cut to the image. Returns None
+    if the region is not a mask.
     """
-    if region is None:
-        return None
     if not isinstance(region, Mask):
         return None
     m = region.mask
@@ -55,9 +52,9 @@ def _render_mask(region: Region | None, height: int, width: int) -> npt.NDArray 
 
 def _per_frame_iou(gt_mask: npt.NDArray, pred_mask: npt.NDArray,
                    ignore_mask: npt.NDArray | None = None) -> float:
-    """IoU between two (H, W) bool arrays, applying ignore mask.
+    """IoU between two (H, W) bool arrays, without the pixels of the ignore mask.
 
-    Empty-mask convention:
+    Empty-mask convention, for what is left of the masks:
       both empty -> 1.0
       gt empty, pred non-empty -> 0.0
       gt non-empty, pred empty -> 0.0
@@ -76,16 +73,14 @@ def _per_frame_iou(gt_mask: npt.NDArray, pred_mask: npt.NDArray,
         return 0.0
     inter = np.logical_and(gt_mask, pred_mask).sum()
     union = np.logical_or(gt_mask, pred_mask).sum()
-    return float(inter) / float(union) if union > 0 else 1.0
+    return float(inter) / float(union)
 
 
 class ReferralSequenceAccuracy(SeparableAnalysis):
     """Per-sequence accuracy for referral experiments.
 
-    Collects IoU values for every (prompt, frame) pair that has an annotation
-    (skipping the 6fps gaps where groundtruth_object1.txt has "0"). For
-    annotated frames whose GT mask is empty (e.g. the object disappeared)
-    the IoU is 1 if the prediction is also empty, else 0.
+    The mean IoU over every (prompt, frame) pair with an annotated frame; the module
+    docstring says how a frame counts. 0 if there is no such pair.
     """
 
     experiment_type = ReferralExperiment
@@ -144,15 +139,14 @@ class ReferralSequenceAccuracy(SeparableAnalysis):
         all_overlaps: list[float] = []
 
         for trajectory in trajectories:
-            # Skip ``None`` placeholders of prompts without stored trajectories.
-            if trajectory is None:
-                continue
+            assert trajectory is not None   # gather leaves a missing prompt out unless asked to pad
             pred_regions = trajectory.regions()
             for i in range(len(groundtruth)):
                 if not annotated[i]:
                     continue
                 gm = gt_arrays[i]
                 assert gm is not None
+                # A trajectory that ends early has no prediction for the rest.
                 pred_region = pred_regions[i] if i < len(pred_regions) else None
                 pm = _render_mask(pred_region, H, W)
                 if pm is None:
@@ -165,15 +159,14 @@ class ReferralSequenceAccuracy(SeparableAnalysis):
 class ReferralAverageAccuracy(SequenceAggregator):
     """Average referral accuracy across sequences.
 
-    Reports the mean IoU over every evaluated (sequence, prompt, frame) triple,
-    weighted by the number of evaluated frames per sequence (i.e. true mean
-    IoU per predicted frame). Frames without GT (6fps gaps, empty GT masks)
-    are excluded by ReferralSequenceAccuracy.
+    The mean of the sequence accuracies. With ``weighted`` a sequence weighs as much as
+    it has frames, annotated or not and whatever the number of its prompts, as in the
+    official toolkit. Sequences without results are left out.
     """
 
     analysis = Include(ReferralSequenceAccuracy)
     weighted = Boolean(default=True,
-        description="Weight by sequence length (proportional to number of evaluated frames).")
+        description="Weight a sequence by its number of frames.")
 
     @property
     def _title_default(self) -> str:
