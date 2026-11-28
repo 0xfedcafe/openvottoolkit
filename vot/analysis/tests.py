@@ -952,13 +952,13 @@ class Tests(unittest.TestCase):
 
     def test_extend_crash_to_end_marks_every_frame_after_the_crash(self):
         from vot.region import Rectangle, Special, SpecialCode, is_special
-        from vot.analysis.accuracy import extend_crash_to_end
+        from vot.analysis.accuracy import _extend_crash_to_end
 
         box = Rectangle(0, 0, 10, 10)
         unknown = Special(SpecialCode.UNKNOWN)
         regions = [Special(SpecialCode.INITIALIZATION), box, unknown, box, Special(SpecialCode.CRASH), unknown, unknown]
 
-        extended = extend_crash_to_end(regions)
+        extended = _extend_crash_to_end(regions)
 
         crashed = [i for i, region in enumerate(extended) if is_special(region, SpecialCode.CRASH)]
         self.assertEqual(crashed, [4, 5, 6])
@@ -968,9 +968,21 @@ class Tests(unittest.TestCase):
         self.assertTrue(is_special(regions[5], SpecialCode.UNKNOWN))
 
         # A run without a crash, and one that crashed while starting.
-        self.assertEqual(extend_crash_to_end(regions[:4]), regions[:4])
-        started = extend_crash_to_end([Special(SpecialCode.CRASH), unknown, unknown])
+        self.assertEqual(_extend_crash_to_end(regions[:4]), regions[:4])
+        started = _extend_crash_to_end([Special(SpecialCode.CRASH), unknown, unknown])
         self.assertTrue(all(is_special(region, SpecialCode.CRASH) for region in started))
+
+    def test_extend_crash_to_end_refuses_a_run_that_went_on(self):
+        """A supervised run is started again after a crash, so its later frames are not lost."""
+        from vot.region import Rectangle, Special, SpecialCode
+        from vot.analysis.accuracy import _extend_crash_to_end
+
+        unknown = Special(SpecialCode.UNKNOWN)
+        regions = [Special(SpecialCode.INITIALIZATION), Special(SpecialCode.CRASH), unknown,
+                   Special(SpecialCode.INITIALIZATION), Rectangle(0, 0, 10, 10)]
+
+        with self.assertRaises(ValueError):
+            _extend_crash_to_end(regions)
 
     def test_gather_overlaps_scores_crashed_frames_as_zero(self):
         """In a one-pass experiment a crash at frame 3 of 6 leaves three frames
@@ -979,7 +991,7 @@ class Tests(unittest.TestCase):
         import numpy as np
 
         from vot.region import Rectangle, Region, Special, SpecialCode
-        from vot.analysis.accuracy import extend_crash_to_end, gather_overlaps
+        from vot.analysis.accuracy import _extend_crash_to_end, gather_overlaps
 
         box = Rectangle(0, 0, 10, 10)
         groundtruth: list[Region] = [box] * 6
@@ -990,7 +1002,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(frames, [1, 2])
         self.assertAlmostEqual(float(np.mean(ignored)), 1.0)
 
-        scored, frames = gather_overlaps(extend_crash_to_end(trajectory), groundtruth, burnin=1, score_crashes=True)
+        scored, frames = gather_overlaps(_extend_crash_to_end(trajectory), groundtruth, burnin=1, score_crashes=True)
         self.assertEqual(frames, [1, 2, 3, 4, 5])
         self.assertAlmostEqual(float(np.mean(scored)), 2 / 5)
 
@@ -998,7 +1010,7 @@ class Tests(unittest.TestCase):
         """A lost frame is only scored where the object is annotated, and not inside
         the burn-in period."""
         from vot.region import Rectangle, Region, Special, SpecialCode
-        from vot.analysis.accuracy import extend_crash_to_end, gather_overlaps
+        from vot.analysis.accuracy import _extend_crash_to_end, gather_overlaps
 
         box = Rectangle(0, 0, 10, 10)
         groundtruth: list[Region] = [box, box, box, Special(SpecialCode.UNKNOWN), box]
@@ -1006,7 +1018,7 @@ class Tests(unittest.TestCase):
                                     Special(SpecialCode.UNKNOWN), Special(SpecialCode.UNKNOWN),
                                     Special(SpecialCode.UNKNOWN)]
 
-        _, frames = gather_overlaps(extend_crash_to_end(trajectory), groundtruth, burnin=2, score_crashes=True)
+        _, frames = gather_overlaps(_extend_crash_to_end(trajectory), groundtruth, burnin=2, score_crashes=True)
 
         # Frame 1 is in the burn-in period, frame 3 has no groundtruth.
         self.assertEqual(frames, [2, 4])
