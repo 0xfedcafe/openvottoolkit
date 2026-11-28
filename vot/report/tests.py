@@ -313,7 +313,8 @@ class TestFailureRateHeatmap(unittest.TestCase):
     def _all(self, counts, **settings):
         """Everything the report emits for the counts, in order."""
         trackers = [_FakeTracker(reference, reference.upper(), "Cat") for reference in counts]
-        return self._report(**settings)._items("exp", [("Cat", trackers)], counts, 3)
+        report = self._report(**settings)
+        return report._items("exp", [("Cat", trackers)], counts, report._bins([]), 3)
 
     def _items(self, counts, **settings):
         """The matplotlib figures, by identifier."""
@@ -357,12 +358,45 @@ class TestFailureRateHeatmap(unittest.TestCase):
     def test_joint_rows_merge_size_bins(self):
         from vot.report.heatmap import FailureRateHeatmap
 
-        labels, groups = FailureRateHeatmap()._bins().joint_rows()
+        report = FailureRateHeatmap(size_bins=[4, 6, 8, 10, 12, 16, 20, 28, 40, 60], motion_bins=[0.5],
+                                    joint_size_bins=[6, 8, 12, 20, 40])
+        labels, groups = report._bins([]).joint_rows()
         self.assertEqual(labels, ["<6", "6-8", "8-12", "12-20", "20-40", "40+"])
         self.assertEqual(groups, [[0, 1], [2], [3, 4], [5, 6], [7, 8], [9, 10]])
         # Edges that are not size edges are dropped.
-        labels, groups = FailureRateHeatmap(size_bins=[4, 8], joint_size_bins=[5, 8])._bins().joint_rows()
-        self.assertEqual((labels, groups), (["<8", "8+"], [[0, 1], [2]]))
+        report = FailureRateHeatmap(size_bins=[4, 8], motion_bins=[0.5], joint_size_bins=[5, 8])
+        self.assertEqual(report._bins([]).joint_rows(), (["<8", "8+"], [[0, 1], [2]]))
+        # Without joint edges every second size edge starts a row.
+        report = FailureRateHeatmap(size_bins=[4, 6, 8, 10], motion_bins=[0.5])
+        self.assertEqual(report._bins([]).joint_rows(), (["<6", "6-10", "10+"], [[0, 1], [2, 3], [4]]))
+
+    def test_bins_that_are_not_set_come_from_the_sequences(self):
+        from unittest.mock import MagicMock
+
+        from vot.region import Rectangle
+        from vot.report.heatmap import FailureRateHeatmap
+
+        def sequence(diagonals):
+            # 3:4 boxes that move right by one diagonal per frame.
+            boxes = [Rectangle(frame * 100, 0, 0.6 * diagonal, 0.8 * diagonal) for frame, diagonal in enumerate(diagonals)]
+            mock = MagicMock()
+            mock.objects.return_value = ["target"]
+            mock.object.side_effect = lambda _object, frame: boxes[frame]
+            mock.__len__ = lambda self: len(boxes)
+            return mock
+
+        sequences = [sequence([10, 10, 20, 20]), sequence([30, 30, 40, 40])]
+
+        bins = FailureRateHeatmap(size_bin_count=4, motion_bin_count=2)._bins(typing.cast(typing.Any, sequences))
+        # Two frames of the eight in each of the four size bins.
+        self.assertEqual(bins.size, [18.0, 25.0, 32.0])
+        self.assertEqual(bins.joint_size, [25.0])
+        self.assertEqual(len(bins.motion), 1)
+
+        # Edges that are set stay as they are.
+        bins = FailureRateHeatmap(size_bins=[12], size_bin_count=4, motion_bin_count=2)._bins(typing.cast(typing.Any, sequences))
+        self.assertEqual(bins.size, [12.0])
+        self.assertEqual(len(bins.motion), 1)
 
     def test_rates_are_failures_per_thousand_evaluated_frames(self):
         items = self._items({"a": self._counts(tracked=[950, 9990], failed=[50, 10])})
@@ -553,7 +587,8 @@ class TestFailureRateHeatmap(unittest.TestCase):
         unable = self._counts(tracked=[950, 9990], failed=[50, 10], started=[0, 40], crashed=[40, 0])
         trackers = {"a": _FakeTracker("a", "A", "First"), "b": _FakeTracker("b", "B", "First"), "c": _FakeTracker("c", "C", "Second")}
         categories = [("First", [trackers["a"], trackers["b"]]), ("Second", [trackers["c"]])]
-        items = self._report()._items("exp", categories, {"a": able, "b": unable, "c": unable}, 3)
+        report = self._report()
+        items = report._items("exp", categories, {"a": able, "b": unable, "c": unable}, report._bins([]), 3)
         spec = next(item.spec for item in items if isinstance(item, VegaSpec) and item.identifier == "failure_rate_size_motion_exp")
 
         self.assertEqual([view["title"]["text"] for view in spec["concat"]], ["First", "Second"])
@@ -1231,7 +1266,7 @@ class TestFailureRateReports(_ThreeTrackerWorkspace):
         for tracker in self.trackers:
             total = 0.0
             for sequence in sequences:
-                states = FailureStates().subcompute(experiment, tracker, sequence, [])
+                states = FailureStates(size_bins=[10, 100], motion_bins=[0.1]).subcompute(experiment, tracker, sequence, [])
                 counted = FailureCount().subcompute(experiment, tracker, sequence, [])[0]
                 crashed = CrashCount().subcompute(experiment, tracker, sequence, [])[0]
                 self.assertEqual(states[8][0], counted)

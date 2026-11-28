@@ -22,7 +22,7 @@ import numpy as np
 from attributee import String, Integer, Boolean, Float, List
 from matplotlib.figure import Figure
 
-from vot.analysis.failurestates import MOTION_BINS, MOTION_WINDOW, SIZE_BINS, StateCounts
+from vot.analysis.failurestates import MOTION_WINDOW, StateCounts, StateEdges, TargetState
 from vot.dataset import Sequence
 from vot.experiment import Experiment
 from vot.region.shapes import region_extent
@@ -302,6 +302,11 @@ class FailureRateHeatmap(_TrackerHeatmap):
     * the share of start attempts that crashed, by target size (only if some cell is
       above zero).
 
+    Bins that are not set are taken from the sequences of the experiment, with about
+    the same number of frames in every bin
+    (:meth:`vot.analysis.failurestates.StateEdges.balanced`). Set them to
+    compare datasets.
+
     Cells without a rate:
 
     * *cannot start*: at least ``cannot_start`` of the start attempts at this size
@@ -315,14 +320,17 @@ class FailureRateHeatmap(_TrackerHeatmap):
     :class:`vot.report.failurerates.RateCharts`.
     """
 
-    size_bins = List(Float(val_min=0), default=list(SIZE_BINS),
-                     description="Edges of the size bins: diagonal of the target in pixels, ascending.")
-    motion_bins = List(Float(val_min=0), default=list(MOTION_BINS), description="Edges of the "
-                       "motion bins: shift per frame as a fraction of the diagonal, ascending.")
+    size_bins = List(Float(val_min=0), default=[], description="Edges of the size bins: diagonal of the target "
+                     "in pixels, ascending. Empty: size_bin_count bins with about the same number of frames.")
+    size_bin_count = Integer(default=10, val_min=2, description="Number of size bins if size_bins is empty.")
+    motion_bins = List(Float(val_min=0), default=[], description="Edges of the motion bins: shift per frame as a "
+                       "fraction of the diagonal, ascending. Empty: motion_bin_count bins with about the same "
+                       "number of frames.")
+    motion_bin_count = Integer(default=6, val_min=2, description="Number of motion bins if motion_bins is empty.")
     window = Integer(default=MOTION_WINDOW, val_min=1, description="Frames over which the largest shift is taken.")
     joint = Boolean(default=True, description="Also draw the failure rate by size and motion per tracker category.")
-    joint_size_bins = List(Float(val_min=0), default=[6, 8, 12, 20, 40], description="Edges of the size rows of the "
-                           "size-by-motion heatmap; each has to be one of size_bins.")
+    joint_size_bins = List(Float(val_min=0), default=[], description="Edges of the size rows of the size-by-motion "
+                           "heatmap; each has to be one of size_bins. Empty: every second one of them.")
     minimum = Integer(default=1000, val_min=1, description="Evaluated frames (per tracker) a cell needs to show "
                       "a rate.")
     attempts = Integer(default=30, val_min=1, description="Start attempts a cell needs to show a crash share, "
@@ -335,10 +343,21 @@ class FailureRateHeatmap(_TrackerHeatmap):
     RATES = "Failure rate heatmap"
     CRASHES = "Crash rate heatmap"
 
-    def _bins(self) -> Bins:
-        return Bins(size=[float(edge) for edge in self.size_bins],
-                    motion=[float(edge) for edge in self.motion_bins],
-                    joint_size=[float(edge) for edge in self.joint_size_bins])
+    def _bins(self, sequences: list[Sequence]) -> Bins:
+        """The bins of the heatmaps. Edges that are not set are taken from the targets of
+        the sequences."""
+        size = [float(edge) for edge in self.size_bins]
+        motion = [float(edge) for edge in self.motion_bins]
+
+        if not size or not motion:
+            targets = (TargetState.of_object(sequence, obj, self.window)
+                       for sequence in sequences for obj in sequence.objects())
+            balanced = StateEdges.balanced(targets, self.size_bin_count, self.motion_bin_count)
+            size = size or balanced.size
+            motion = motion or balanced.motion
+
+        joint_size = [float(edge) for edge in self.joint_size_bins] or size[1::2]
+        return Bins(size=size, motion=motion, joint_size=joint_size)
 
     def _rules(self) -> RateRules:
         return RateRules(minimum=self.minimum, attempts=self.attempts, cannot_start=self.cannot_start)
@@ -354,7 +373,7 @@ class FailureRateHeatmap(_TrackerHeatmap):
         if not kept:
             return []
 
-        bins = self._bins()
+        bins = self._bins(kept)
         analysis = FailureStates(size_bins=bins.size, motion_bins=bins.motion, window=self.window)
         results = await self._single_result(analysis, experiment, trackers, kept)
         if results is None:
@@ -366,13 +385,13 @@ class FailureRateHeatmap(_TrackerHeatmap):
             per_sequence = [results[row, column] for column in range(len(kept))]
             counts[tracker.reference] = StateCounts.summed(per_sequence, sizes, motions)
 
-        items = self._items(experiment.identifier, self._ordered_categories(trackers), counts, len(kept))
+        items = self._items(experiment.identifier, self._ordered_categories(trackers), counts, bins, len(kept))
         return items + [self._coverage(experiment, kept)]
 
-    def _items(self, experiment: str, categories: Categories, counts: dict[str, StateCounts],
+    def _items(self, experiment: str, categories: Categories, counts: dict[str, StateCounts], bins: Bins,
                sequences: int) -> list:
         """All heatmaps of an experiment, each as a Vega-Lite spec plus its matplotlib twin."""
-        charts = RateCharts(categories, counts, self._bins(), self._rules(), self.filled, self.window, sequences)
+        charts = RateCharts(categories, counts, bins, self._rules(), self.filled, self.window, sequences)
 
         heatmaps = [("failure_rate_size", self.RATES, charts.by_size()),
                     ("failure_rate_motion", self.RATES, charts.by_motion())]

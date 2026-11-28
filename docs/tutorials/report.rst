@@ -396,16 +396,20 @@ All report elements are specified under ``report.index`` in ``config.yaml`` usin
 
   Parameters:
 
-  * ``size_bins`` *(list of numbers, default ``[4, 6, 8, 10, 12, 16, 20, 28, 40, 60]``)* —
-    edges of the size bins, in pixels. ``n`` edges give ``n + 1`` bins: one below the
-    first edge, one from the last edge up.
-  * ``motion_bins`` *(list of numbers, default ``[0.02, 0.05, 0.1, 0.2, 0.4, 0.8]``)* —
-    edges of the motion bins, as fractions of the diagonal per frame.
+  * ``size_bins`` *(list of numbers, default: from the data)* — edges of the size bins,
+    in pixels. ``n`` edges give ``n + 1`` bins: one below the first edge, one from the
+    last edge up.
+  * ``size_bin_count`` *(integer, default ``10``)* — number of size bins if ``size_bins``
+    is not set.
+  * ``motion_bins`` *(list of numbers, default: from the data)* — edges of the motion
+    bins, as fractions of the diagonal per frame.
+  * ``motion_bin_count`` *(integer, default ``6``)* — number of motion bins if
+    ``motion_bins`` is not set.
   * ``window`` *(integer, default ``5``)* — frames over which the largest shift is taken.
   * ``joint`` *(boolean, default ``true``)* — also draw the heatmap by size and motion.
-  * ``joint_size_bins`` *(list of numbers, default ``[6, 8, 12, 20, 40]``)* — edges of
-    the size rows of that heatmap. Each has to be one of ``size_bins``; others are
-    left out.
+  * ``joint_size_bins`` *(list of numbers, default: every second edge of ``size_bins``)* —
+    edges of the size rows of that heatmap. Each has to be one of ``size_bins``; others
+    are left out.
   * ``minimum`` *(integer, default ``1000``)* — evaluated frames a cell needs to show a
     rate.
   * ``attempts`` *(integer, default ``30``)* — start attempts a cell needs to show a
@@ -424,6 +428,13 @@ All report elements are specified under ``report.index`` in ``config.yaml`` usin
     and 300 for size, 0.3 and 1000 for motion), so the figures of different datasets
     can be compared.
 
+  Bins that are not set are taken from the groundtruth of the sequences of the
+  experiment: the edges are chosen so that every bin holds about the same number of
+  frames, and rounded to two significant digits. They do not depend on the trackers.
+  Every dataset gets its own edges this way, so set the edges to compare the figures of
+  different datasets or to keep a figure reproducible. The edges of a figure can be read
+  from its axis labels.
+
   The counts behind the figures come from the analysis
   ``vot.analysis.failurestates.FailureStates``; its results are cached like those of any
   other analysis, so a second report with the same bins is quick.
@@ -440,6 +451,16 @@ All report elements are specified under ``report.index`` in ``config.yaml`` usin
   	  size_bins: [6, 12, 24, 48]
   	  joint_size_bins: [12, 24]
   	  category_order: Siamese Networks, Correlation Filters
+
+  The edges below suit targets of a few pixels to a few dozen. They were the defaults
+  before the bins were taken from the data:
+
+  .. code-block:: yaml
+
+  	- type: failure_rate_heatmap
+  	  size_bins: [4, 6, 8, 10, 12, 16, 20, 28, 40, 60]
+  	  motion_bins: [0.02, 0.05, 0.1, 0.2, 0.4, 0.8]
+  	  joint_size_bins: [6, 8, 12, 20, 40]
 
 Where outputs are stored
 ------------------------

@@ -3,7 +3,7 @@
 :class:`FailureStates` bins the failures, crashes and tracked frames of a run by the size
 and the motion of the target, so failure *rates* can be compared.
 :class:`TargetState` is the size and motion of the target per frame,
-:class:`StateCounts` what the analysis counts.
+:class:`StateEdges` the edges of the bins and :class:`StateCounts` what the analysis counts.
 """
 
 import dataclasses
@@ -26,10 +26,7 @@ from vot.tracker import Tracker
 from vot.tracker.results import Trajectory
 from vot.utilities.data import Grid
 
-#: Default bin edges of :class:`FailureStates`: box diagonals in pixels, and shifts per
-#: frame as a fraction of the diagonal, taken over the last ``MOTION_WINDOW`` frames.
-SIZE_BINS = (4, 6, 8, 10, 12, 16, 20, 28, 40, 60)
-MOTION_BINS = (0.02, 0.05, 0.1, 0.2, 0.4, 0.8)
+#: Default number of frames over which the motion of a target is taken.
 MOTION_WINDOW = 5
 
 
@@ -79,6 +76,11 @@ class TargetState:
         shift = cls._shifts(centre, diagonal)
         return cls(diagonal, cls._largest_recent(shift, window))
 
+    @classmethod
+    def of_object(cls, sequence: Sequence, obj: str, window: int) -> "TargetState":
+        """The state of one object of a sequence."""
+        return cls.of([sequence.object(obj, frame) for frame in range(len(sequence))], window)
+
     @staticmethod
     def _shifts(centre: np.ndarray, diagonal: np.ndarray) -> np.ndarray:
         """Shift of the centre from the previous frame, as a fraction of the diagonal
@@ -115,6 +117,43 @@ class TargetState:
 
         return [FrameState(bool(visible[frame]), bool(moving[frame]), int(size[frame]), int(motion[frame]))
                 for frame in range(len(self.diagonal))]
+
+
+@dataclass(frozen=True)
+class StateEdges:
+    """Bin edges for the size and for the motion of a target."""
+
+    size: list[float]
+    motion: list[float]
+
+    @classmethod
+    def balanced(cls, targets: Iterable[TargetState], sizes: int, motions: int) -> "StateEdges":
+        """Edges that put about the same number of frames into every bin.
+
+        :param targets: The targets the bins are for, e.g. of all sequences of a dataset.
+        :param sizes: Number of size bins.
+        :param motions: Number of motion bins."""
+        diagonals, shifts = [], []
+
+        for target in targets:
+            visible = ~np.isnan(target.diagonal)
+            diagonals.append(target.diagonal[visible])
+            shifts.append(target.motion[visible])
+
+        return cls(cls._quantiles(diagonals, sizes), cls._quantiles(shifts, motions))
+
+    @staticmethod
+    def _quantiles(values: list[np.ndarray], bins: int) -> list[float]:
+        """Edges that cut the known values into ``bins`` parts of equal count, rounded to
+        two significant digits. Fewer edges if values repeat, none without values."""
+        known = np.concatenate(values) if values else np.empty(0)
+        known = known[~np.isnan(known)]
+        if not known.size:
+            return []
+
+        cuts = np.quantile(known, np.arange(1, bins) / bins)
+        return sorted({float(np.format_float_positional(cut, precision=2, fractional=False))
+                       for cut in cuts if cut > 0})
 
 
 def _histogram(*axes: str) -> Any:
@@ -249,7 +288,8 @@ class FailureStates(SupervisedRunAnalysis):
     Every failure of a supervised run is attributed to the size (box diagonal, pixels)
     and motion (see :class:`TargetState`) of the target in the frame where it happened.
     Tracked frames are counted the same way, which gives failure rates per state.
-    ``n`` bin edges give ``n + 1`` bins.
+    ``n`` bin edges give ``n + 1`` bins. The edges have to be given: the same ones for
+    all sequences that are compared (:meth:`StateEdges.balanced` proposes some).
 
     Result per tracker and sequence, averaged over repetitions and objects:
 
@@ -270,9 +310,9 @@ class FailureStates(SupervisedRunAnalysis):
     the target out of view are in the totals only.
     """
 
-    size_bins = List(Float(val_min=0), default=list(SIZE_BINS),
+    size_bins = List(Float(val_min=0),
                      description="Edges of the size bins: diagonal of the target, in pixels, ascending.")
-    motion_bins = List(Float(val_min=0), default=list(MOTION_BINS),
+    motion_bins = List(Float(val_min=0),
                        description="Edges of the motion bins: shift per frame as a fraction of the diagonal, ascending.")
     window = Integer(default=MOTION_WINDOW, val_min=1, description="Frames over which the largest shift is taken.")
 
@@ -317,8 +357,7 @@ class FailureStates(SupervisedRunAnalysis):
         counts = StateCounts.empty(len(self.size_bins) + 1, len(self.motion_bins) + 1)
 
         for obj, trajectories in self._object_trajectories(experiment, tracker, sequence):
-            groundtruth = [sequence.object(obj, frame) for frame in range(length)]
-            state = TargetState.of(groundtruth, self.window)
+            state = TargetState.of_object(sequence, obj, self.window)
             targets = state.binned(list(self.size_bins), list(self.motion_bins))
             weight = 1.0 / (len(trajectories) * len(objects))
 

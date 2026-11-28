@@ -1155,6 +1155,35 @@ class TestFailureStates(unittest.TestCase):
         self.assertEqual([target.size for target in targets if target.visible], [0, 0, 0, 0, 0, 1])
         self.assertEqual([target.motion for target in targets if target.moving], [0, 1, 1, 0])
 
+    def test_balanced_edges_put_the_same_number_of_frames_into_every_bin(self):
+        import numpy as np
+
+        from vot.analysis.failurestates import StateEdges, TargetState
+
+        nan = np.nan
+        targets = [TargetState(np.array([1.0, 2.0, 3.0, nan]), np.array([nan, 0.0, 0.5, 9.0])),
+                   TargetState(np.array([4.0, 5.0, 6.0, 7.0, 8.0]), np.array([0.0, 0.0, 0.5, 1.0, 1.0]))]
+
+        edges = StateEdges.balanced(targets, sizes=4, motions=2)
+        # Eight visible frames, two per size bin; edges fall between the values.
+        self.assertEqual(edges.size, [2.8, 4.5, 6.2])
+        self.assertEqual(np.histogram([1, 2, 3, 4, 5, 6, 7, 8], bins=[0] + edges.size + [np.inf])[0].tolist(), [2, 2, 2, 2])
+        # The motion of a frame without the target does not count; the median of the rest is 0.5.
+        self.assertEqual(edges.motion, [0.5])
+
+        # Repeated values give fewer edges, edges at zero are left out, no targets give none.
+        still = [TargetState(np.array([5.0] * 6), np.array([0.0] * 6))]
+        self.assertEqual(StateEdges.balanced(still, sizes=4, motions=4), StateEdges([5.0], []))
+        self.assertEqual(StateEdges.balanced([], sizes=4, motions=4), StateEdges([], []))
+
+    def test_edges_have_to_be_given(self):
+        from attributee import AttributeException
+
+        from vot.analysis.failurestates import FailureStates
+
+        with self.assertRaises(AttributeException):
+            FailureStates()
+
     @staticmethod
     def _sequence(groundtruth):
         from unittest.mock import MagicMock
@@ -1172,6 +1201,7 @@ class TestFailureStates(unittest.TestCase):
         from vot.analysis.failurestates import FailureStates
         from vot.experiment.multirun import SupervisedExperiment
 
+        settings = {"size_bins": [10], "motion_bins": [0.5], **settings}
         experiment = MagicMock(spec=SupervisedExperiment)
         experiment.gather.return_value = trajectories
         return FailureStates(**settings).subcompute(experiment, MagicMock(), TestFailureStates._sequence(groundtruth), [])
@@ -1270,8 +1300,9 @@ class TestFailureStates(unittest.TestCase):
 
     def test_bins_follow_the_edges(self):
         trajectory, groundtruth = self._run()
-        result = self._states([trajectory], groundtruth)
-        # Ten size edges and six motion edges by default.
+        result = self._states([trajectory], groundtruth, size_bins=[4, 6, 8, 10, 12, 16, 20, 28, 40, 60],
+                              motion_bins=[0.02, 0.05, 0.1, 0.2, 0.4, 0.8])
+        # Ten size edges and six motion edges cut eleven and seven bins.
         self.assertEqual((len(result[0]), len(result[4])), (11, 7))
         self.assertEqual((len(result[6]), len(result[6][0])), (11, 7))
         # Diagonal 5 falls into bin 4-6, diagonal 50 into 40-60.

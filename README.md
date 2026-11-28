@@ -32,7 +32,7 @@ report:
     - type: failure_rate_heatmap
 ```
 
-The parameters of both are described in the [report tutorial](docs/tutorials/report.rst).
+The parameters of both are described in the [report tutorial](docs/tutorials/report.rst). The size and motion bins of the heatmaps are taken from the data unless they are set; set them to compare datasets or to reproduce a figure.
 
 Differences from the official toolkit
 -------------------------------------
