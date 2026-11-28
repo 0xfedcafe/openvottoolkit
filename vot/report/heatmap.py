@@ -114,7 +114,7 @@ class _TrackerHeatmap(SeparableReport):
         return [live, static]
 
     def _pairs(self, heatmaps: list[tuple[str, str, Chart]]) -> list:
-        """Every ``(identifier, kind, chart)`` as its Vega-Lite spec and its matplotlib twin."""
+        """Builds both versions of every chart: the Vega-Lite spec and the matplotlib figure."""
         items: list = []
         for identifier, kind, chart in heatmaps:
             items += self._pair(identifier, kind, chart)

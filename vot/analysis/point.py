@@ -23,8 +23,10 @@ MEASURES = len(THRESHOLDS) + 1
 
 
 def mean_scores(scores: Iterable[tuple[float, ...]], weights: Iterable[int]) -> tuple[float, ...]:
-    """The mean of the measures of several scores with the given weights, followed by
-    the sum of the weights. All zero if the weights are."""
+    """Weighted mean of several scores, measure by measure.
+
+    :returns: The mean of every measure, followed by the sum of the weights. All zeros
+        if the weights sum to zero."""
     sums = np.zeros(MEASURES, dtype=np.float64)
     total = 0
 

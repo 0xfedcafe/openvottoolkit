@@ -222,8 +222,8 @@ def _object_scores(metric: Metric, predictions: Sequence[dict[str, Region]], seq
 
 
 class _VOSMeasure:
-    """What the VOS analyses share: the measure they compute for an object and the
-    way they describe it."""
+    """Mixin of the VOS analyses: names the measure they compute for one object and
+    describes their result."""
 
     #: Short name of the measure.
     abbreviation = ""

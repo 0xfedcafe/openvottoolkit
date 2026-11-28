@@ -71,10 +71,12 @@ def unwrap(arg: Any) -> Any:
 
 
 def shared_scope(analysis: SeparableAnalysis[Any, Any], trackers: list[Tracker], sequences: list[Sequence]) -> list[Any]:
-    """What the key of every part of a separable analysis holds besides the trackers and
-    sequences of the part: the whole lists of the axes it is separated along but not
-    independent along. Its dependencies are computed over those, so a cached part is
-    only valid among the same ones. Empty for an analysis whose parts stand alone."""
+    """The extra entry in the cache key of every part of a separable analysis.
+
+    A part is keyed by its own trackers and sequences. If its result can also depend on
+    the other trackers (or sequences) it is computed with, because a dependency is
+    computed over all of them, the whole list is added to the key. A cached part is
+    then only reused for the same list. Empty if the parts do not depend on each other."""
     shared = analysis.axes & ~analysis.independent
 
     scope: dict[str, Any] = {}

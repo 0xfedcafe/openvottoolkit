@@ -28,7 +28,7 @@ from vot.utilities.data import Grid
 
 
 class SupervisedRunAnalysis(MultiRunAnalysis):
-    """Base of the analyses that read the runs of a supervised experiment for one
+    """Base class for analyses that read the runs of a supervised experiment for one
     tracker and one sequence."""
 
     experiment_type = SupervisedExperiment
@@ -77,7 +77,8 @@ class FailureCount(_MarkerCount):
         return trajectory.failures()
 
 class _MarkerTotal(SequenceAggregator):
-    """Sums a count over all sequences. Subclasses include the count as ``analysis``."""
+    """Sums a per-sequence count over all sequences. A subclass names the count with
+    ``analysis = Include(...)``."""
 
     def aggregate(self, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
         """Sum the counts of the sequences.
@@ -149,7 +150,7 @@ class SequenceFailureCurve(SupervisedRunAnalysis):
 
     @staticmethod
     def _marks_per_frame(marked: list[int], length: int) -> np.ndarray:
-        """How many of the marked frames fall on each of the first ``length`` frames."""
+        """The number of marks on each of the first ``length`` frames."""
         marks = np.zeros(length, dtype=float)
         for frame in marked:
             if frame < length:

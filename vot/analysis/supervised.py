@@ -305,6 +305,6 @@ class EAOScore(EAOScoreBase):
     eaocurve = Include(EAOCurve)
 
     def _mean(self, interval: Any) -> float:
-        """The mean over the defined part of the curve. NaN columns mean the definition
-        removed all segments there (a never-failing tracker past its longest success)."""
+        """The mean of the curve, skipping NaN. The curve is NaN at lengths that no run
+        contributes to: past the longest run of a tracker that never failed."""
         return float(np.nanmean(interval))

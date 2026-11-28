@@ -1,4 +1,4 @@
-"""What the expected average overlap analyses of different experiments share."""
+"""Base class of the expected average overlap (EAO) scores."""
 
 from typing import Sequence as TSequence, Any
 
@@ -14,9 +14,12 @@ from vot.utilities.data import Grid
 
 
 class EAOScoreBase(TrackerSeparableAnalysis):
-    """Expected average overlap score of a tracker: the mean of its EAO curve over the
-    interval from ``low`` to ``high``. A subclass includes the analysis of the curve as
-    ``eaocurve`` and accepts the experiments which that analysis accepts."""
+    """Expected average overlap (EAO) of a tracker: the mean of its EAO curve between
+    the run lengths ``low`` and ``high``, in frames.
+
+    The supervised and the multistart experiments each compute the curve their own way.
+    A subclass names its curve analysis with ``eaocurve = Include(...)``; the score then
+    works with the same experiments as that curve."""
 
     low = Integer()
     high = Integer()

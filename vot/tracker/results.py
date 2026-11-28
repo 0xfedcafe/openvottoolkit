@@ -243,10 +243,12 @@ class Trajectory(object):
     def runs(self) -> list[Run]:
         """Splits the trajectory into runs, as the expected average overlap needs them.
 
-        A run goes from an INITIALIZATION to the next FAILURE or CRASH that no earlier
-        run took, or to the end of the trajectory. A FAILURE or CRASH that no run led to
-        is a failed run of one frame, and a trajectory without any marker is one failed
-        run: the tracker never ran, but still counts.
+        Every INITIALIZATION starts a run. The run ends at the next FAILURE or CRASH
+        that has not ended an earlier run, and has then failed. Otherwise it lasts to
+        the end of the trajectory and has not failed.
+
+        A FAILURE or CRASH that ends no run (the tracker did not start) is a failed run
+        of one frame. A trajectory without any marker is one failed run over all frames.
 
         :returns: The runs, in the order of their initializations."""
         starts, failure_idxs, crash_idxs = self.markers()

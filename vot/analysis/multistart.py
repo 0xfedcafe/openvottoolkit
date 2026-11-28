@@ -75,8 +75,8 @@ class AnchorRun:
 
 
 class _AnchorAnalysis(SeparableAnalysis):
-    """Base of the analyses of the runs of a multistart experiment on one sequence.
-    Holds their options and reads the runs."""
+    """Base class for analyses of the runs of a multistart experiment on one sequence.
+    Declares their shared options and reads the runs."""
 
     experiment_type = MultiStartExperiment
 

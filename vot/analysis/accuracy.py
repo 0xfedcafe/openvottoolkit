@@ -135,8 +135,8 @@ def gather_overlaps(trajectory: list[Region], groundtruth: list[Region], burnin:
     return overlaps[mask], [i for i in range(len(overlaps)) if mask[i]]
 
 class _OverlapAnalysis(MultiRunAnalysis):
-    """Base of the analyses of the overlaps of a tracker with the groundtruth on one
-    sequence. Holds their options and computes the overlaps of every run."""
+    """Base class for analyses of the overlap between a tracker and the groundtruth on
+    one sequence. Declares their shared options and computes the overlaps of every run."""
 
     burnin = Integer(default=10, val_min=0, description="Number of frames to skip after the initialization.")
     ignore_unknown = Boolean(default=True, description="Ignore unknown regions in the groundtruth.")

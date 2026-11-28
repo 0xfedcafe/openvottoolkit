@@ -403,7 +403,7 @@ TIMESTAMP_FORMAT = "{:%Y-%m-%dT%H-%M-%S.%f%z}"
 
 
 def timestamp(moment: datetime | None = None) -> str:
-    """A time stamp that can be part of a file name; of now if no moment is given."""
+    """Formats a moment (now by default) as a time stamp that is safe in a file name."""
     return TIMESTAMP_FORMAT.format(moment or datetime.now())
 
 

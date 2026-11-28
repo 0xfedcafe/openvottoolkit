@@ -37,8 +37,10 @@ def filter_by_mask(items: Iterable[_T] | None, mask: list[bool] | None) -> list[
     return [item for item, keep in zip(items, mask) if keep]
 
 class Counts:
-    """Base of dataclasses of named counts, which are numbers or arrays of them. Counts
-    add up and scale field by field, in the order in which the fields are declared."""
+    """Base class for a dataclass whose fields are all counts (numbers or arrays).
+
+    Two instances add up field by field, and an instance is divided by a number the
+    same way."""
 
     def __add__(self, other: Any) -> Any:
         return type(self)(*(mine + theirs for mine, theirs in zip(self.as_tuple(), other.as_tuple())))
@@ -52,8 +54,8 @@ class Counts:
 
     @classmethod
     def mean(cls, counts: TSequence[Any]) -> Any:
-        """Field-wise mean of counts, of which there has to be at least one. The class
-        needs a default for every field."""
+        """The mean of several instances, field by field. Needs at least one instance
+        and a class whose fields all have defaults."""
         return sum(counts, cls()) / len(counts)
 
 class MissingResultsException(ToolkitException):
@@ -446,9 +448,11 @@ class Analysis(Attributee):
 
     @property
     def independent(self) -> Axes:
-        """The axes along which a result depends on its own tracker or sequence only,
-        not on the others it is computed with. None by default: a result may depend on
-        all trackers and sequences."""
+        """The axes along which every result stands alone.
+
+        ``TRACKERS`` means that the result for a tracker does not change when other
+        trackers are computed with it; ``SEQUENCES`` means the same for sequences. The
+        default is ``NONE``: a result may depend on all trackers and sequences."""
         return Axes.NONE
 
     @property
@@ -489,8 +493,8 @@ class SeparablePart:
 
 
 def _slices(items: list[_T_Item], separated: bool) -> list[tuple[list[_T_Item], int | None]]:
-    """The items one by one with their positions if their axis is separated, otherwise
-    all of them together."""
+    """Splits the items of one axis. If the axis is separated, every item is a slice of
+    its own, with its position. Otherwise all items are one slice, without a position."""
     if separated:
         return [([item], position) for position, item in enumerate(items)]
 
@@ -520,8 +524,8 @@ class SeparableAnalysis(Analysis, Generic[_T_Tracker, _T_Sequence]):
 
     @property
     def independent(self) -> Axes:
-        """A part sees only its own trackers and sequences, and of its dependencies only
-        what they in turn keep apart."""
+        """The axes the analysis is separated along, without those along which one of
+        its dependencies is not independent."""
         independent = self.axes
         for dependency in self.dependencies():
             independent &= dependency.independent
@@ -572,9 +576,11 @@ class SeparableAnalysis(Analysis, Generic[_T_Tracker, _T_Sequence]):
 
     @staticmethod
     def select(meta: Analysis, data: Grid, tracker: int | None, sequence: int | None) -> Grid:
-        """Selects the share of a dependency's results that a part needs. Along every
-        axis of the dependency this is the tracker or the sequence of the part, if it
-        has a single one, and all of them otherwise.
+        """Selects the results of a dependency that a part needs.
+
+        If the dependency has a row per tracker and the part has a single tracker, only
+        that row is selected, otherwise all rows. The same holds for sequences and
+        columns.
 
         :param meta: Description of the dependency analysis
         :type meta: Analysis
@@ -599,13 +605,15 @@ class SeparableAnalysis(Analysis, Generic[_T_Tracker, _T_Sequence]):
         return data
 
     def select_all(self, part: SeparablePart, dependencies: list[Grid]) -> list[Grid]:
-        """The share of every dependency that a part needs, see :meth:`select`."""
+        """Applies :meth:`select` to every dependency of a part."""
         return [SeparableAnalysis.select(meta, data, part.tid, part.sid)
                 for meta, data in zip(self.dependencies(), dependencies)]
 
     def compute_part(self, experiment: Experiment, part: SeparablePart, dependencies: list[Grid]) -> Grid:
-        """Computes a part from its share of the dependencies. A separated axis hands
-        over its single item, the other one the whole list.
+        """Computes one part by calling :meth:`subcompute`.
+
+        A part with a single tracker passes that tracker, otherwise the list of all
+        trackers. The same holds for sequences.
 
         :param experiment: Experiment from which to take results
         :param part: The part to compute, one of :meth:`separate`.
@@ -679,10 +687,12 @@ class SequenceSeparableAnalysis(SeparableAnalysis[list[Tracker], Sequence]):
 class SequenceAggregator(TrackerSeparableAnalysis):
     """Base class for sequence aggregators.
 
-    Sequence aggregators take the results of an analysis for a tracker and aggregate
-    them over sequences. That analysis is the only dependency: by default the one a
-    subclass includes as ``analysis``. Unless a subclass says otherwise, the aggregate
-    accepts the same experiments and has the title and the description of the analysis.
+    A sequence aggregator turns the per-sequence results of one analysis into a single
+    result per tracker. A subclass names that analysis with ``analysis = Include(...)``
+    and implements :meth:`aggregate`.
+
+    By default the aggregator works with the same experiments as its analysis and has
+    the same title and description. A subclass can override any of these.
     """
 
     analysis: Any
@@ -690,8 +700,8 @@ class SequenceAggregator(TrackerSeparableAnalysis):
     def __init__(self, **kwargs: Any) -> None:
         """Base constructor.
 
-        :raises ValueError: Unless there is exactly one dependency, with a result per
-            tracker and sequence."""
+        :raises ValueError: If there is not exactly one dependency, or if it does not
+            give a result for every tracker and sequence."""
         super().__init__(**kwargs)
 
         dependencies = self.dependencies()
@@ -734,9 +744,10 @@ class SequenceAggregator(TrackerSeparableAnalysis):
 
     @staticmethod
     def _mean_column(sequences: list[Sequence], results: Grid, column: int, weighted: bool) -> float:
-        """Mean of the ``column``-th element of the per-sequence result tuples; sequences
-        without a result are left out. If ``weighted``, a sequence weighs as much as it
-        has frames. 0 if no sequence has a result."""
+        """Mean over the sequences of the ``column``-th element of their result tuples.
+
+        Sequences without a result are skipped. With ``weighted`` a sequence counts in
+        proportion to its number of frames. Returns 0 if no sequence has a result."""
         total: float = 0.0
         weights: int = 0
 
@@ -751,7 +762,7 @@ class SequenceAggregator(TrackerSeparableAnalysis):
         return total / weights if weights > 0 else 0.0
 
     def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: list[Sequence], dependencies: list[Grid]) -> tuple[Any, ...]:
-        """Aggregates the results of a tracker, its row of the dependency."""
+        """Aggregates the per-sequence results of one tracker."""
         return self.aggregate(sequence, dependencies[0])
 
 analysis_registry = Registry("analysis")

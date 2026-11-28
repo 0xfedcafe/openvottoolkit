@@ -1,4 +1,4 @@
-"""Base of the analyses of multi-run experiments."""
+"""Base class for analyses of multi-run experiments."""
 
 from collections.abc import Iterator
 
@@ -10,8 +10,8 @@ from vot.tracker.results import Trajectory
 
 
 class MultiRunAnalysis(SeparableAnalysis):
-    """Base of the analyses that read the runs of a multi-run experiment for one tracker
-    and one sequence."""
+    """Base class for analyses that read the runs of a multi-run experiment for one
+    tracker and one sequence."""
 
     experiment_type = MultiRunExperiment
 

@@ -118,17 +118,19 @@ class TargetState:
 
 
 def _histogram(*axes: str) -> Any:
-    """A field of :class:`StateCounts` with a bin per size, per motion or per both."""
+    """Declares a histogram field of :class:`StateCounts` with bins along the given
+    axes: size, motion or both."""
     return field(metadata={"axes": axes})
 
 
 @dataclass
 class StateCounts(Counts):
-    """What :class:`FailureStates` counts for a tracker on a sequence. Every count is
-    added with a weight, which averages over repetitions and objects. Counts of several
-    sequences add up.
+    """The counts of :class:`FailureStates` for one tracker on one sequence.
 
-    The fields are in the order of the result of the analysis: the histograms, then
+    Every event is added with a weight, so that the counts are means over repetitions
+    and objects. The counts of several sequences can be added up.
+
+    The fields are declared in the order of the analysis result: the histograms, then
     the totals."""
 
     tracked_size: np.ndarray = _histogram("size")
@@ -156,7 +158,7 @@ class StateCounts(Counts):
 
     @classmethod
     def empty(cls, sizes: int, motions: int) -> "StateCounts":
-        """Counts of nothing, for the given numbers of size and motion bins."""
+        """All-zero counts with the given numbers of size and motion bins."""
         bins = {"size": sizes, "motion": motions}
 
         histograms: dict[str, Any] = {

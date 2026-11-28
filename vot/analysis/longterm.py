@@ -483,8 +483,8 @@ class SafeAverage(object):
         return self._count == 0
 
 class _FrameCountAnalysis(MultiRunAnalysis):
-    """Base of the analyses of the frame counts of a tracker on one sequence. Holds their
-    options and counts the frames of every object."""
+    """Base class for analyses of the frame counts of a tracker on one sequence.
+    Declares their shared options and counts the frames of every object."""
 
     threshold = Float(default=0.0, val_min=0, val_max=1)
     bounded = Boolean(default=True)
@@ -623,9 +623,10 @@ class AccuracyRobustness(TrackerSeparableAnalysis):
                 maximal=(1, 1), labels=("Robustness", "Accuracy"), trait="ar")
 
     def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: list[Sequence], dependencies: list[Grid]) -> tuple[Any, ...]:
-        """Averages the accuracy and the robustness of a tracker over the sequences. The
-        robustness of a sequence is the mean share of tracked frames among those that
-        show the object, over its objects.
+        """Averages the accuracy and the robustness of a tracker over the sequences.
+
+        The robustness of an object is the share of the frames showing it in which it
+        was tracked. The robustness of a sequence is the mean over its objects.
 
         :returns: ``(accuracy, robustness, (robustness, accuracy))``."""
         frame_counts, accuracies = dependencies
