@@ -38,6 +38,26 @@ class TestStacks(unittest.TestCase):
             for i in range(1, len(sequence)):
                 runtime.update(sequence.frame(i))
 
+    def test_trax_tracker_gets_an_empty_rectangle_for_an_unknown_region(self) -> None:
+        """A referral query has no region. TraX cannot send an unknown one, so the tracker
+        gets an empty rectangle, and the prompt in the properties."""
+        from vot.region import Rectangle, Special, SpecialCode
+        from vot.tracker.dummy import DummyTraxTracker
+
+        sequence = generate_dummy(3)
+        query = ObjectStatus(Special(SpecialCode.UNKNOWN), {"prompt": "the red car"})
+
+        with DummyTraxTracker.runtime(log=False) as runtime:
+            assert isinstance(runtime, OnlineTrackerRuntime)
+            # The dummy tracker answers with the objects it was initialized with.
+            status, _ = runtime.initialize(sequence.frame(0), [query])
+            runtime.update(sequence.frame(1))
+
+        assert isinstance(status, list)
+        region = status[0].region
+        assert isinstance(region, Rectangle)
+        self.assertEqual((region.x, region.y, region.width, region.height), (0, 0, 0, 0))
+
     def test_folder_tracker_test(self) -> None:
         """Test folder tracker with dummy sequence and dummy tracker."""
         from vot.tracker.dummy import DummyFolderTracker
@@ -347,6 +367,17 @@ class TestRegionCodec(unittest.TestCase):
         self.assertIsInstance(decoded, Rectangle)
         assert isinstance(decoded, Rectangle)
         self.assertEqual((decoded.x, decoded.y, decoded.width, decoded.height), (10, 20, 30, 40))
+
+    def test_unknown_region_is_sent_as_none(self) -> None:
+        """The unknown region of a referral query is sent as ``None``, also when the
+        tracker asks for a conversion."""
+        from vot.region import Special, SpecialCode
+        from vot.tracker.helpers import convert_region, encode_region
+
+        unknown = Special(SpecialCode.UNKNOWN)
+
+        self.assertIsNone(encode_region(unknown))
+        self.assertIsNone(encode_region(convert_region(unknown, "rectangle")))
 
     def test_point_roundtrip(self) -> None:
         """A point survives encode/decode unchanged."""

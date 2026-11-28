@@ -1,5 +1,5 @@
 """Unit tests for the experiment module: the multi-object helper, the sequence
-transformers and the :class:`UnsupervisedExperiment` run loop."""
+transformers, the :class:`UnsupervisedExperiment` run loop and the referral experiment."""
 
 import shutil
 import tempfile
@@ -398,6 +398,32 @@ class TestUnsupervisedExperiment(_ExperimentTempCase):
         self.assertEqual(len(context.exception.partial.times), 3)
         self.assertEqual(self._stored_runs(experiment, tracker, sequence), 0)
         self.assertEqual(restarts, [])
+
+
+class TestReferralExperiment(_ExperimentTempCase):
+    """Tests for :class:`vot.experiment.referral.ReferralExperiment`."""
+
+    def test_stores_a_run_per_prompt_with_a_runtime_that_is_not_online(self):
+        """The experiment runs the tracker over the whole sequence once per prompt, so a
+        runtime without online communication, such as a folder tracker, can take part."""
+        from unittest.mock import patch
+
+        from vot.dataset.dummy import generate_dummy
+        from vot.experiment.referral import ReferralExperiment
+        from vot.tracker import Tracker
+        from vot.workspace.storage import LocalStorage
+
+        sequence = generate_dummy(length=4, objects=1)
+        tracker = cast(Tracker, _StubTracker())
+        experiment = ReferralExperiment("referral", LocalStorage(str(self.tmp / "workspace")))
+        metadata = {"prompts": "the red car;the car on the left"}
+
+        with patch.object(sequence, "metadata", side_effect=lambda name, default=None: metadata.get(name, default)):
+            experiment.execute(tracker, sequence)
+            stored = experiment.gather(tracker, sequence)
+
+        self.assertEqual(len(stored), 2)
+        self.assertTrue(all(trajectory is not None and len(trajectory) == len(sequence) for trajectory in stored))
 
 
 if __name__ == "__main__":

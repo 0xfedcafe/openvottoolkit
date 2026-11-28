@@ -6,7 +6,7 @@ from typing import Any, Callable
 from attributee import String
 
 from vot.experiment import Experiment
-from vot.tracker import OnlineTrackerRuntime, Tracker, Trajectory, ObjectQuery
+from vot.tracker import Tracker, Trajectory, ObjectQuery
 from vot.dataset import Sequence
 from vot.region import Special, SpecialCode
 
@@ -17,6 +17,10 @@ class ReferralExperiment(Experiment):
     The experiment does not provide an initialization region, but a text prompt that
     describes the object to be tracked. The tracker is then expected to use this prompt
     to find the object in the sequence.
+
+    The prompt is the ``prompt`` property of the initialization. Its region is unknown:
+    a Python tracker gets ``None``, a TraX tracker an empty rectangle, as TraX has no
+    unknown region, and a folder tracker the state ``0``.
     """
 
     prompt_name = String(default="prompts")
@@ -115,9 +119,6 @@ class ReferralExperiment(Experiment):
         results = self.results(tracker, sequence)
 
         with self._get_runtime(tracker, sequence) as runtime:
-
-            if not isinstance(runtime, OnlineTrackerRuntime):
-                raise ValueError("ReferralExperiment requires an online tracker runtime.")
 
             for prompt_index, prompt in enumerate(prompts):
 

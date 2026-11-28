@@ -18,19 +18,22 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import numpy.typing as npt
 
-from vot.region import Region, Mask, Rectangle, Point, Polygon
+from vot.region import Region, Mask, Rectangle, Point, Polygon, SpecialCode, is_special
 from vot.utilities import normalize_path
 
 if TYPE_CHECKING:
     from vot.tracker import Tracker
 
 #: Wire form of a region: a 4-tuple (rectangle), a 2-tuple (point), a list of
-#: point pairs (polygon) or a ``{"mask", "offset"}`` dict (mask).
+#: point pairs (polygon) or a ``{"mask", "offset"}`` dict (mask). ``None`` is an
+#: unknown region, such as the query of the referral experiment.
 EncodedRegion = dict | tuple | list
 
 
-def encode_region(region: Region) -> EncodedRegion:
+def encode_region(region: Region) -> EncodedRegion | None:
     """Encode a :class:`~vot.region.Region` into its plain serializable wire form."""
+    if is_special(region, SpecialCode.UNKNOWN):
+        return None
     if isinstance(region, Mask):
         # A mask needs both its bitmap and its offset.
         return {"mask": region.mask.tolist(), "offset": list(region.offset)}
@@ -71,7 +74,7 @@ def convert_region(region: Region, target: str | None) -> Region:
     :param target: One of ``"mask"``, ``"rectangle"``, ``"point"`` or
         ``"polygon"``; ``None`` returns ``region`` unchanged.
     """
-    if target is None:
+    if target is None or is_special(region):
         return region
     target = target.lower()
     if target == "mask":

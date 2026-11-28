@@ -31,7 +31,7 @@ from trax.region import Mask as TraxMask
 from trax.region import Rectangle as TraxRectangle
 
 from vot.dataset import Frame, DatasetException
-from vot.region import Region, Polygon, Rectangle, Mask
+from vot.region import Region, Polygon, Rectangle, Mask, SpecialCode, is_special
 from vot.tracker import Tracker, TrackerException, TrackerRuntime, FrameObjects, ObjectStatus, OnlineTrackerRuntime
 from vot.utilities import to_logical, to_number
 from vot.tracker.helpers import normalize_paths, spawn_process
@@ -124,6 +124,10 @@ def convert_region(region: Region) -> TraxRegion:
         return TraxPolygon.create([region[i] for i in range(region.size)])
     if isinstance(region, Mask):
         return TraxMask.create(region.mask, x=region.offset[0], y=region.offset[1])
+    if is_special(region, SpecialCode.UNKNOWN):
+        # TraX has no unknown region (a special one crashes libtrax), so an empty
+        # rectangle stands in, as for the query of the referral experiment.
+        return TraxRectangle.create(0, 0, 0, 0)
     raise TraxException("Unknown region type {}".format(type(region)))
 
 
