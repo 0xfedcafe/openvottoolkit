@@ -40,6 +40,43 @@ class TestExtractPlots(unittest.TestCase):
         self.assertEqual(extract_plots([], {}), {})
 
 
+class TestMeasuresTable(unittest.TestCase):
+    """Tests for the ranks of :func:`vot.report.common.extract_measures_table`."""
+
+    TRACKERS = ["a", "b", "c", "d"]
+
+    def _ranks(self, values: list, direction: typing.Any) -> list:
+        """Ranks of one measure column with the given value per tracker."""
+        from unittest.mock import MagicMock
+
+        from vot.analysis import Axes, Measure
+        from vot.report.common import extract_measures_table
+
+        analysis = MagicMock()
+        analysis.axes = Axes.TRACKERS
+        analysis.describe.return_value = (Measure("Score", "S", minimal=0, maximal=1, direction=direction),)
+        results = {"baseline": {analysis: [(value,) for value in values]}}
+
+        table = extract_measures_table(typing.cast(typing.Any, self.TRACKERS), results)
+        return [table.order[0][tracker] for tracker in self.TRACKERS]
+
+    def test_cells_without_a_value_get_no_rank(self):
+        """A missing or NaN value is never marked as one of the best, in either direction."""
+        import math
+
+        from vot.analysis import Sorting
+
+        values = [0.5, None, 0.7, math.nan]
+
+        self.assertEqual(self._ranks(values, Sorting.DESCENDING), [2, None, 1, None])
+        self.assertEqual(self._ranks(values, Sorting.ASCENDING), [1, None, 2, None])
+
+    def test_equal_values_share_a_rank(self):
+        from vot.analysis import Sorting
+
+        self.assertEqual(self._ranks([0.5, 0.7, 0.5, 0.1], Sorting.DESCENDING), [2, 1, 2, 4])
+
+
 def _duck(cls: type) -> typing.Any:
     """Marks a test double as untyped so it can stand in for the toolkit class it mimics."""
     return cls

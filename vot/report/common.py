@@ -50,9 +50,6 @@ def extract_measures_table(trackers: list[Tracker], results: dict) -> Table:
     table_data = dict()
     column_order = []
 
-    def safe(value: Any, default: Any) -> Any:
-        return value if not value is None else default
-
     for experiment, eresults in results.items():
         for analysis, aresults in eresults.items():
             descriptions = analysis.describe()
@@ -80,27 +77,33 @@ def extract_measures_table(trackers: list[Tracker], results: dict) -> Table:
     table_order = []
 
     for i, order in enumerate(column_order):
-        values = [(v[i], k) for k, v in table_data.items()]
-        if order == Sorting.ASCENDING:
-            values = sorted(values, key=lambda x: safe(x[0], -math.inf), reverse=False)
-        elif order == Sorting.DESCENDING:
-            values = sorted(values, key=lambda x: safe(x[0], math.inf), reverse=True)
-        else:
+        if order not in (Sorting.ASCENDING, Sorting.DESCENDING):
             table_order.append(None)
             continue
-        
-        order = dict()
+
+        # A cell without a value gets no rank, so it is never marked as one of the best.
+        values = [(v[i], k) for k, v in table_data.items() if _has_value(v[i])]
+        values = sorted(values, key=lambda x: x[0], reverse=(order == Sorting.DESCENDING))
+
+        ranks: dict = {tracker: None for tracker in table_data}
         j = 0
         value = None
-    
+
         # Take into account that some values are the same
         for k, v in enumerate(values):
             j = j if value == v[0] else k + 1
             value = v[0]
-            order[v[1]] = j
-        table_order.append(order)
- 
+            ranks[v[1]] = j
+        table_order.append(ranks)
+
     return Table(table_header, table_data, table_order)
+
+
+def _has_value(value: Any) -> bool:
+    """Whether a table cell holds a number that can be ranked (not ``None`` or NaN)."""
+    if value is None:
+        return False
+    return not (isinstance(value, float) and math.isnan(value))
 
 def extract_plots(trackers: list[Tracker], results: dict, order: list[int] | None = None) -> dict:
     """Extracts plots from the results, grouped by experiment.
