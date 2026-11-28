@@ -1445,6 +1445,140 @@ def _toy_analyses() -> typing.Any:
     return Weight, TotalWeight, Share, Heaviest, Trackers, HeaviestPerSequence
 
 
+class TestMultiStartRuns(unittest.TestCase):
+    """The runs of the multistart experiment, as they are stored and as the analyses read them."""
+
+    #: Settings of the analyses: a run fails after three frames at an overlap of 0.1 or less.
+    SETTINGS = {"grace": 3, "threshold": 0.1}
+
+    def setUp(self):
+        import tempfile
+        from unittest.mock import MagicMock
+
+        from vot.experiment.multistart import MultiStartExperiment
+        from vot.workspace.storage import LocalStorage
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.experiment = MultiStartExperiment("multistart", LocalStorage(directory.name))
+        self.tracker = MagicMock(storage=None, reference="tracker")
+
+    @staticmethod
+    def _sequence(length: int, anchors: dict[int, int], unknown: tuple[int, ...] = ()) -> typing.Any:
+        """A box that moves 20 pixels per frame, so a run read in the wrong order misses it.
+        ``anchors`` maps frames to anchor values; frames in ``unknown`` have no groundtruth."""
+        import numpy as np
+
+        from vot.dataset import InMemorySequence
+        from vot.region import Rectangle, Special, SpecialCode
+
+        sequence = InMemorySequence("runs", ["color"])
+        image = np.zeros((20, 20 * length, 3), dtype=np.uint8)
+        for frame in range(length):
+            region = Special(SpecialCode.UNKNOWN) if frame in unknown else Rectangle(20 * frame, 0, 10, 10)
+            sequence.append({"color": image}, region, values={"anchor": anchors.get(frame, 0)})
+        return sequence
+
+    def _store(self, sequence, anchor: int, reverse: bool = False, misses: tuple[int, ...] = ()) -> None:
+        """Stores the run from an anchor. It follows the box, except in the frames of the
+        run (counted from the anchor) in ``misses``."""
+        from vot.region import Rectangle, Special, SpecialCode
+        from vot.tracker import Trajectory
+
+        frames = range(anchor, -1, -1) if reverse else range(anchor, len(sequence))
+        trajectory = Trajectory(len(frames))
+        trajectory.set(0, Special(SpecialCode.INITIALIZATION))
+        for step, frame in enumerate(frames[1:], start=1):
+            trajectory.set(step, Rectangle(20 * frame, 10 if step in misses else 0, 10, 10))
+        trajectory.write(self.experiment.results(self.tracker, sequence), "runs_%08d" % anchor)
+
+    def _success(self, sequence) -> list[float]:
+        """The share of every run before it failed."""
+        from vot.analysis.multistart import MultiStartFragments
+
+        success, _ = MultiStartFragments(**self.SETTINGS).subcompute(self.experiment, self.tracker, sequence, [])
+        return [value for _, value in success]
+
+    def _accuracy_robustness(self, sequence) -> tuple:
+        from vot.analysis.multistart import AccuracyRobustness
+
+        return AccuracyRobustness(**self.SETTINGS).subcompute(self.experiment, self.tracker, sequence, [])
+
+    def test_spans_go_forward_then_backward(self):
+        sequence = self._sequence(10, {2: 1, 7: -1, 4: 1})
+        spans = self.experiment.spans(sequence)
+
+        self.assertEqual([(span.anchor, span.reverse, span.name) for span in spans],
+                         [(2, False, "runs_00000002"), (4, False, "runs_00000004"), (7, True, "runs_00000007")])
+
+        forward, backward = spans[1].proxy(sequence), spans[2].proxy(sequence)
+        self.assertEqual((len(forward), len(backward)), (6, 8))
+        self.assertEqual(forward.groundtruth(1), sequence.groundtruth(5))
+        self.assertEqual(backward.groundtruth(1), sequence.groundtruth(6))
+
+    def test_a_sequence_without_anchors_has_no_spans(self):
+        sequence = self._sequence(5, {})
+
+        self.assertEqual(self.experiment.spans(sequence), [])
+        with self.assertRaises(RuntimeError):
+            self.experiment.validated_spans(sequence)
+
+    def test_a_dip_shorter_than_grace_is_no_failure(self):
+        sequence = self._sequence(16, {0: 1})
+        self._store(sequence, 0, misses=(5, 6))
+
+        self.assertEqual(self._success(sequence), [1.0])
+
+    def test_a_dip_of_grace_frames_fails_at_its_first_frame(self):
+        sequence = self._sequence(16, {0: 1})
+        self._store(sequence, 0, misses=(5, 6, 7))
+
+        self.assertEqual(self._success(sequence), [5 / 16])
+        self.assertEqual(self._accuracy_robustness(sequence)[3], 5)
+
+    def test_the_anchor_frame_counts_with_overlap_zero(self):
+        """See ``docs/details/limitations.rst``: the accuracy includes the anchor frame,
+        and two misses after it make three frames in a row."""
+        sequence = self._sequence(16, {0: 1, 8: 1})
+        self._store(sequence, 0)
+        self._store(sequence, 8, misses=(1, 2))
+
+        self.assertEqual(self._success(sequence), [1.0, 0.0])
+        accuracy, robustness, _, tracked, _ = self._accuracy_robustness(sequence)
+        self.assertEqual((accuracy, robustness, tracked), (15 / 16, 16 / 24, 16))
+
+    def test_a_frame_without_groundtruth_ends_a_dip(self):
+        sequence = self._sequence(16, {0: 1}, unknown=(6,))
+        self._store(sequence, 0, misses=(5, 6, 7))
+
+        self.assertEqual(self._success(sequence), [1.0])
+
+    def test_a_backward_run_is_read_from_its_anchor_down(self):
+        sequence = self._sequence(12, {6: -1, 9: -1})
+        self._store(sequence, 6, reverse=True, misses=(2, 3, 4))
+        self._store(sequence, 9, reverse=True)
+
+        self.assertEqual(self._success(sequence), [2 / 7, 1.0])
+        self.assertEqual(self._accuracy_robustness(sequence)[3], 2 + 10)
+
+    def test_runs_without_anchors_or_results_are_refused(self):
+        from vot.analysis import MissingResultsException
+
+        with self.assertRaises(RuntimeError):
+            self._success(self._sequence(5, {}))
+
+        sequence = self._sequence(16, {0: 1, 8: 1})
+        self._store(sequence, 0)
+        with self.assertRaises(MissingResultsException):
+            self._success(sequence)
+
+    def test_a_run_has_failed_if_it_ended_early(self):
+        from vot.analysis.multistart import AnchorRun
+
+        self.assertFalse(AnchorRun(anchor=0, length=3, overlaps=[0.0, 1.0, 1.0], progress=3).failed)
+        self.assertTrue(AnchorRun(anchor=0, length=3, overlaps=[0.0, 1.0, 0.0], progress=2).failed)
+
+
 class TestSeparableAnalysis(unittest.TestCase):
     """Splitting an analysis into parts and putting their results back together."""
 

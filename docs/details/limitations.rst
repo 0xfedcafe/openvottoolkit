@@ -48,6 +48,19 @@ the definition in two small ways:
 * The curve has the columns ``0`` to ``high - 1``, so the score, the mean of the columns
   ``low`` to ``high``, leaves out column ``high``.
 
+Multistart accuracy and failures
+--------------------------------
+
+Frame 0 of every multistart run is the anchor, where the tracker is initialized and
+reports no region, so its overlap is 0. As in the official toolkit, the frame is counted:
+
+* The accuracy (``multistart_ar``, ``multistart_fragments``) includes it, which lowers the
+  accuracy of a run with ``n`` counted frames by a factor of ``(n - 1) / n``.
+* It counts towards ``grace``: a tracker that misses the ``grace - 1`` frames after the
+  anchor fails at the anchor. With ``grace: 1`` every run fails at its anchor.
+
+The expected average overlap leaves the frame out.
+
 Overlap of regions that span one pixel
 --------------------------------------
 
@@ -73,7 +86,8 @@ first column or row for no box at all. Both are in the official toolkit as well:
 * ``Mask.is_empty()`` is true for a mask that is one pixel wide or one pixel high, however
   many pixels it has. Analyses that ask whether a region is empty, such as the long-term
   frame counts and ``ignore_invisible``, treat such a target as absent.
-* A mask that is one pixel wide is lost when it is read from a file: it comes back
-  without any pixels. A mask that is one pixel high is read correctly.
+* A mask that is one pixel wide loses all its pixels when it is read from a text file,
+  such as the groundtruth, and when a TraX tracker sends it cut to its bounding box. A
+  binary results file keeps it. A mask that is one pixel high is always kept.
 
 Rectangles and polygons are not affected.

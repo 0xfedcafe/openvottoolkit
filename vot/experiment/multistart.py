@@ -1,6 +1,6 @@
 """This module implements the multistart experiment."""
 
-from typing import Callable
+from typing import Callable, NamedTuple
 
 from attributee import String
 
@@ -30,6 +30,31 @@ def find_anchors(sequence: Sequence, anchor: str = "anchor") -> tuple[list[int],
                 backward.append(frame)
     return forward, backward
 
+
+class AnchorSpan(NamedTuple):
+    """A run of the experiment as it is made and stored: where it starts, which way it
+    goes and the name of its trajectory."""
+
+    anchor: int
+    """Frame of the sequence the run starts at."""
+
+    reverse: bool
+    """The run goes backward, to the first frame of the sequence."""
+
+    name: str
+    """Name of the stored trajectory of the run."""
+
+    def indices(self, sequence: Sequence) -> list[int]:
+        """The frames of the sequence that the run covers, in the order it covers them."""
+        if self.reverse:
+            return list(range(self.anchor, -1, -1))
+        return list(range(self.anchor, len(sequence)))
+
+    def proxy(self, sequence: Sequence) -> Sequence:
+        """The run as a sequence of its own, whose frame 0 is the anchor."""
+        return FrameMapSequence(sequence, self.indices(sequence))
+
+
 class MultiStartExperiment(Experiment):
     """The multistart experiment. The experiment works by utilizing anchor frames in the
     sequence. Anchor frames are frames where the given object is visible and can be used
@@ -47,12 +72,21 @@ class MultiStartExperiment(Experiment):
 
     anchor = String(default="anchor")
 
-    def _find_validated_anchors(self, sequence: Sequence) -> tuple[list[int], list[int]]:
-        """Forward and backward anchor frames, raising if the sequence has none."""
+    def spans(self, sequence: Sequence) -> list[AnchorSpan]:
+        """The runs on a sequence: forward from every forward anchor, then backward from
+        every backward one. Empty if the sequence has no anchors."""
         forward, backward = find_anchors(sequence, self.anchor)
-        if len(forward) == 0 and len(backward) == 0:
+        anchors = [(anchor, False) for anchor in forward] + [(anchor, True) for anchor in backward]
+        return [AnchorSpan(anchor, reverse, f"{sequence.name}_{anchor:08d}") for anchor, reverse in anchors]
+
+    def validated_spans(self, sequence: Sequence) -> list[AnchorSpan]:
+        """The runs on a sequence, as :meth:`spans`.
+
+        :raises RuntimeError: If the sequence has no anchors."""
+        spans = self.spans(sequence)
+        if not spans:
             raise RuntimeError("Sequence does not contain any anchors")
-        return forward, backward
+        return spans
 
     def scan(self, tracker: Tracker, sequence: Sequence) -> tuple:
         """Scan the results of the experiment for the given tracker and sequence.
@@ -70,12 +104,9 @@ class MultiStartExperiment(Experiment):
 
         results = self.results(tracker, sequence)
 
-        forward, backward = self._find_validated_anchors(sequence)
-
-        for i in forward + backward:
-            name = f"{sequence.name}_{i:08d}"
-            if Trajectory.exists(results, name):
-                files.extend(Trajectory.gather(results, name))
+        for span in self.validated_spans(sequence):
+            if Trajectory.exists(results, span.name):
+                files.extend(Trajectory.gather(results, span.name))
             else:
                 complete = False
 
@@ -98,24 +129,19 @@ class MultiStartExperiment(Experiment):
         del objects
 
         results = self.results(tracker, sequence)
-        forward, backward = find_anchors(sequence, self.anchor)
 
         trajectories: list[Trajectory | None] = []
 
-        for anchor, reverse in [(f, False) for f in forward] + [(b, True) for b in backward]:
-            name = f"{sequence.name}_{anchor:08d}"
-            if not Trajectory.exists(results, name):
+        for span in self.spans(sequence):
+            if not Trajectory.exists(results, span.name):
                 if pad:
                     trajectories.append(None)
                 continue
 
-            source = Trajectory.read(results, name)
+            source = Trajectory.read(results, span.name)
             mapped = Trajectory(len(sequence))
-            for frame in range(len(source)):
-                # Proxy frame 0 is the anchor; forward runs advance, backward runs rewind.
-                target = anchor - frame if reverse else anchor + frame
-                if target < 0 or target >= len(sequence):
-                    continue
+            # Frame ``frame`` of the run is frame ``target`` of the sequence.
+            for frame, target in enumerate(span.indices(sequence)[:len(source)]):
                 mapped.set(target, source.region(frame), source.properties(frame))
             trajectories.append(mapped)
 
@@ -141,23 +167,16 @@ class MultiStartExperiment(Experiment):
 
         results = self.results(tracker, sequence)
 
-        forward, backward = self._find_validated_anchors(sequence)
-
-        total = len(forward) + len(backward)
+        spans = self.validated_spans(sequence)
         current = 0
 
         with self._get_runtime(tracker, sequence) as runtime:
 
-            for i, reverse in [(f, False) for f in forward] + [(b, True) for b in backward]:
-                name = f"{sequence.name}_{i:08d}"
-
-                if Trajectory.exists(results, name) and not force:
+            for span in spans:
+                if Trajectory.exists(results, span.name) and not force:
                     continue
 
-                if reverse:
-                    proxy = FrameMapSequence(sequence, list(reversed(range(0, i + 1))))
-                else:
-                    proxy = FrameMapSequence(sequence, list(range(i, len(sequence))))
+                proxy = span.proxy(sequence)
 
                 # Frame 0 of the proxy is the anchor, so the query offset is 0 (not ``i``), and
                 # ``ObjectQuery.state`` is the region itself, as in ``MultiRunExperiment``.
@@ -178,8 +197,8 @@ class MultiStartExperiment(Experiment):
                     frame_properties["time"] = status.times[frame]
                     trajectory.set(frame, frame_status.region, frame_properties)
 
-                trajectory.write(results, name)
+                trajectory.write(results, span.name)
 
                 current = current + 1
                 if  callback:
-                    callback(current / total)
+                    callback(current / len(spans))

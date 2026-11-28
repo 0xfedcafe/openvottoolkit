@@ -18,7 +18,7 @@ from vot.dataset import Sequence
 from vot.dataset.layout import DEFAULT_FPS
 from vot.dataset.proxy import FrameMapSequence
 from vot.experiment.multirun import MultiRunExperiment, Experiment
-from vot.experiment.multistart import MultiStartExperiment, find_anchors
+from vot.experiment.multistart import AnchorSpan, MultiStartExperiment
 from vot.region import Region, SpecialCode, is_special
 from vot.region.shapes import Mask
 from vot.report import SeparableReport, Video
@@ -86,16 +86,12 @@ class PreviewRun:
         return cls(suffix="", label=None, frames=None, index=None)
 
     @classmethod
-    def forward(cls, anchor: int, last: int, index: int) -> "PreviewRun":
-        """A run from an anchor to the end of the sequence."""
-        return cls(suffix="_anchor{:08d}_forward".format(anchor), label="forward from anchor {}".format(anchor),
-                   frames=tuple(range(anchor, last + 1)), index=index)
-
-    @classmethod
-    def backward(cls, anchor: int, index: int) -> "PreviewRun":
-        """A run from an anchor back to the start of the sequence."""
-        return cls(suffix="_anchor{:08d}_backward".format(anchor), label="backward from anchor {}".format(anchor),
-                   frames=tuple(range(anchor, -1, -1)), index=index)
+    def anchored(cls, span: AnchorSpan, sequence: Sequence, index: int) -> "PreviewRun":
+        """A run from an anchor to one end of the sequence."""
+        direction = "backward" if span.reverse else "forward"
+        return cls(suffix="_anchor{:08d}_{}".format(span.anchor, direction),
+                   label="{} from anchor {}".format(direction, span.anchor),
+                   frames=tuple(span.indices(sequence)), index=index)
 
     @classmethod
     def of(cls, experiment: Experiment, sequence: Sequence) -> list["PreviewRun"]:
@@ -104,12 +100,7 @@ class PreviewRun:
         if not isinstance(experiment, MultiStartExperiment):
             return [cls.whole()]
 
-        forward, backward = find_anchors(sequence, experiment.anchor)
-        last = len(sequence) - 1
-
-        runs = [cls.forward(anchor, last, index) for index, anchor in enumerate(forward)]
-        runs += [cls.backward(anchor, len(forward) + index) for index, anchor in enumerate(backward)]
-        return runs
+        return [cls.anchored(span, sequence, index) for index, span in enumerate(experiment.spans(sequence))]
 
     def title(self, name: str) -> str:
         """Title of the video of this run for a tracker or a sequence of the given name."""

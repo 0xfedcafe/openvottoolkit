@@ -26,11 +26,17 @@ one does today is described in `docs/details/limitations.rst`.
   analyses.
 - **`threshold` of the long-term frame counts.** The option is declared but never passed
   to `count_frames`.
+- **Length of the multistart EAO curve.** `EAOCurves` in `vot/analysis/multistart.py` has
+  its own `high`, the length of the curve, which the stacks set to the `high` of the score.
+  The curve then ends at column `high - 1`, so the score leaves out column `high`. Take
+  the length from the score and include column `high`; the official toolkit marks `high`
+  with `TODO: remove high`.
 
 ## Report to the official toolkit
 
 - The two one-pixel overlap cases.
 - Multistart expected average overlap: padded columns are divided by `j - 1`, the score
   leaves out column `high`, and `grace: 0` disables failure detection.
+- Multistart accuracy and failures count the anchor frame with overlap 0.
 
 Follow the official toolkit if it changes any of these.
