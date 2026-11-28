@@ -31,6 +31,14 @@ one does today is described in `docs/details/limitations.rst`.
   The curve then ends at column `high - 1`, so the score leaves out column `high`. Take
   the length from the score and include column `high`; the official toolkit marks `high`
   with `TODO: remove high`.
+- **One return type per sequence method.** `Sequence.groundtruth`, `object` and `values`
+  return the whole sequence without an index and one frame with it, so every sequence
+  class repeats the same `@overload` block (34 such lines in `vot/dataset`). Keep only the
+  whole-sequence form on `Sequence` and read a single frame through `Frame`, which already
+  has the three methods. This breaks the interface of the official toolkit, so it goes
+  into the "Python interface" list of `docs/details/differences.rst`. Until then the list
+  form could be typed as `list[Region | None]`, which is what it holds; that removes the
+  two `type: ignore` comments in `vot/dataset/proxy.py`.
 
 ## Report to the official toolkit
 
