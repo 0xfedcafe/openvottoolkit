@@ -52,7 +52,7 @@ class TestCommand(Command):
     def run(self, args: argparse.Namespace) -> None:
         from vot import config as global_config
         from vot.tracker import Registry
-        from vot.tracker.tests import run_tracker_test
+        from vot.tracker.testing import run_tracker_test
 
         trackers = Registry(global_config.registry)
 
