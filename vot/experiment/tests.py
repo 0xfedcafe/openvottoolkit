@@ -160,6 +160,75 @@ class TestTransformers(_ExperimentTempCase):
         again = transformer(source)[0]
         self.assertEqual((len(again), again.size), (30, result.size))
 
+    def _make_bright_target(self, groundtruth: tuple[int, int, int, int], size=(64, 48)):
+        """Builds an on-disk sequence of dark frames with a bright target in the groundtruth box."""
+        import cv2
+
+        from vot.dataset import load_sequence
+        from vot.utilities import write_properties
+
+        width, height = size
+        left, top, target_width, target_height = groundtruth
+        out = self.tmp / "target"
+        (out / "color").mkdir(parents=True)
+
+        frame = np.zeros((height, width, 3), dtype=np.uint8)
+        frame[top:top + target_height, left:left + target_width] = 255
+        cv2.imwrite(str(out / "color" / "00000001.jpg"), frame)
+
+        (out / "groundtruth.txt").write_text(",".join(str(value) for value in groundtruth) + "\n")
+        write_properties(str(out / "sequence"), {
+            "channels.color": "color/%08d.jpg", "width": width, "height": height, "length": 1,
+            "fps": 30, "format": "default", "channel.default": "color",
+        })
+        return load_sequence(str(out))
+
+    def _bright_box(self, image: np.ndarray) -> tuple[int, int, int, int]:
+        """The box of the bright pixels of an image, as left, top, width, height."""
+        rows, columns = np.nonzero(image[..., 0] > 128)
+        left, top = int(columns.min()), int(rows.min())
+        return left, top, int(columns.max()) - left + 1, int(rows.max()) - top + 1
+
+    def test_redetection_groundtruth_lands_on_the_moved_target(self):
+        """The groundtruth of the moved frames is where the target was pasted. The second
+        box has a centre between pixels, so the cut is rounded."""
+        from vot.experiment.transformer import Redetection
+        from vot.region.shapes import Rectangle
+        from vot.workspace.storage import LocalStorage
+
+        for groundtruth in ((20, 12, 8, 8), (20, 12, 9, 7)):
+            with self.subTest(groundtruth=groundtruth):
+                shutil.rmtree(self.tmp / "target", ignore_errors=True)
+                source = self._make_bright_target(groundtruth)
+                cache = LocalStorage(str(self.tmp / "cache-{}x{}".format(*groundtruth[2:])))
+
+                result = Redetection(cache=cache, length=10, initialization=4, scaling=2)(source)[0]
+
+                for index in (0, 9):
+                    region, image = result.groundtruth(index), result.frame(index).image("color")
+                    assert isinstance(region, Rectangle) and image is not None
+                    box = (region.x, region.y, region.width, region.height)
+                    self.assertEqual(box, self._bright_box(image), "frame {}".format(index))
+
+    def test_redetection_generates_again_for_a_new_version(self):
+        """Sequences stored by an earlier version of the transformer are not used."""
+        from unittest import mock
+
+        from vot.experiment.transformer import Redetection
+        from vot.workspace.storage import LocalStorage
+
+        source = self._make_rgb_multichannel()
+        cache = LocalStorage(str(self.tmp / "cache"))
+        stored = self.tmp / "cache" / "vot.experiment.transformer.Redetection"
+
+        Redetection(cache=cache)(source)
+        Redetection(cache=cache)(source)
+        self.assertEqual(len(list(stored.iterdir())), 1)
+
+        with mock.patch.object(Redetection, "GENERATION", Redetection.GENERATION + 1):
+            Redetection(cache=cache)(source)
+        self.assertEqual(len(list(stored.iterdir())), 2)
+
     def test_single_object_splits_multi_object_sequence(self):
         from vot.experiment.transformer import SingleObject
         from vot.dataset.dummy import generate_dummy

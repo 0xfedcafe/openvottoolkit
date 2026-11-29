@@ -86,6 +86,9 @@ class Redetection(Transformer):
     padding = Float(default=2, val_min=0)
     scaling = Float(default=1, val_min=0.1, val_max=10)
 
+    #: Version of the generated sequences; a new one makes workspaces generate them again.
+    GENERATION = 2
+
     def __call__(self, sequence: Sequence) -> list[Sequence]:
         """Generate a list of sequences from the given sequence.
 
@@ -98,7 +101,7 @@ class Redetection(Transformer):
 
         assert len(sequence.objects()) == 1, "Redetection transformer can only be used with single-object sequences."
 
-        cache_dir = self._cache.directory(self, arg_hash(sequence.name, **self.dump()))
+        cache_dir = self._cache.directory(self, arg_hash(sequence.name, self.GENERATION, **self.dump()))
 
         if not os.path.isfile(os.path.join(cache_dir, "sequence")):
             channels_list = list(sequence.channels())
@@ -113,6 +116,7 @@ class Redetection(Transformer):
             redetect_images: dict[str, Image.Image] = dict()
             # Needed after the loop to compute the offset of the moved target.
             template: Image.Image | None = None
+            corner = (0, 0)
             for channel in channels_list:
                 frame = sequence.frame(0)
                 frame_img = frame.image(channel)
@@ -131,6 +135,8 @@ class Redetection(Transformer):
                 image = Image.fromarray(frame_img)
                 box = (x - halfsize, y - halfsize, x + halfsize, y + halfsize)
                 template = image.crop(box)
+                # Pillow cuts at whole pixels, rounding the box the same way.
+                corner = (round(box[0]), round(box[1]))
 
                 initial = Image.new(image.mode, size)
                 initial.paste(image, (0, 0))
@@ -148,7 +154,9 @@ class Redetection(Transformer):
                 raise RuntimeError(f"Sequence {sequence.name} is missing groundtruth in the first frame.")
             base_gt = Rectangle.convert(base_gt_region)
             generated.append(initial_images, base_gt)
-            generated.append(redetect_images, base_gt.move(size[0] - template.width, size[1] - template.height))
+
+            pasted = (size[0] - template.width, size[1] - template.height)
+            generated.append(redetect_images, base_gt.move(pasted[0] - corner[0], pasted[1] - corner[1]))
 
             write_sequence(cache_dir, generated)
 
