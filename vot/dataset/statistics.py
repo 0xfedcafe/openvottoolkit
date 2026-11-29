@@ -5,7 +5,7 @@ and the ``sequence`` metadata file."""
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence as TypingSequence
+from typing import Sequence as TypingSequence, TypedDict
 
 import numpy as np
 import numpy.typing as npt
@@ -15,6 +15,50 @@ from vot.region.io import read_trajectory
 from vot.region.shapes import Rectangle
 
 logger = logging.getLogger("vot")
+
+#: A value for every frame of the sequence, or of the range asked for.
+PerFrame = npt.NDArray[np.float64]
+
+
+class SizeWindow(TypedDict):
+    """A window of frames in which the target stays in a size range, as
+    :func:`find_size_range_windows` finds and ranks it."""
+
+    start_frame: int
+    end_frame: int
+    bbox_movements: float
+    avg_velocity: float
+    avg_size: float
+    initial_size: float
+    total_distance: float
+    quality_score: float
+    speed_up_needed: int
+    meets_criteria: bool
+
+
+class SizeAvailability(TypedDict):
+    """How many windows match one size range, as :func:`analyze_size_availability`
+    counts them; ``min_speedup_needed`` is None without any window."""
+
+    total_candidates: int
+    good_without_speedup: int
+    best_quality: float
+    min_speedup_needed: int | None
+
+
+class SliceCheck(TypedDict):
+    """The metrics of a generated slice and whether it stayed in its size range, as
+    :func:`verify_slice` computes them."""
+
+    length: int
+    size_min: float
+    size_max: float
+    size_avg: float
+    size_at_init: float
+    bbox_movements: float
+    avg_velocity: float
+    size_in_range: bool
+
 
 
 def _read_rectangles(sequence_dir: str | Path) -> list[Rectangle]:
@@ -62,16 +106,16 @@ class MovementStats:
     :ivar area_change_rate: Bounding-box area derivative in square pixels per second.
     """
 
-    time_seconds: npt.NDArray
-    centers_x: npt.NDArray
-    centers_y: npt.NDArray
-    areas: npt.NDArray
-    widths: npt.NDArray
-    heights: npt.NDArray
-    velocity_x: npt.NDArray
-    velocity_y: npt.NDArray
-    velocity_mag: npt.NDArray
-    area_change_rate: npt.NDArray
+    time_seconds: PerFrame
+    centers_x: PerFrame
+    centers_y: PerFrame
+    areas: PerFrame
+    widths: PerFrame
+    heights: PerFrame
+    velocity_x: PerFrame
+    velocity_y: PerFrame
+    velocity_mag: PerFrame
+    area_change_rate: PerFrame
 
     def summary(self) -> dict[str, float]:
         """Returns high-level aggregates over the frames.
@@ -149,7 +193,7 @@ def compute_movement_stats(sequence_dir: str | Path,
 
 def find_size_range_windows(sequence_dir: str | Path, size_min: float, size_max: float,
                             target_frames: int, min_bbox_movements: float = 1.5,
-                            check_initial_size_only: bool = False, stride: int = 5) -> list[dict]:
+                            check_initial_size_only: bool = False, stride: int = 5) -> list[SizeWindow]:
     """Finds fixed-length windows where the object diagonal lies in a given size range with good motion.
 
     Candidates are ranked so windows requiring no speed-up come first, then by descending quality score.
@@ -180,7 +224,7 @@ def find_size_range_windows(sequence_dir: str | Path, size_min: float, size_max:
     sizes = np.array([np.sqrt(r.width ** 2 + r.height ** 2) for r in rectangles])
     count = len(rectangles)
 
-    candidates: list[dict] = []
+    candidates: list[SizeWindow] = []
     for start_idx in range(0, count - target_frames + 1, stride):
         end_idx = start_idx + target_frames - 1
         if check_initial_size_only:
@@ -221,7 +265,7 @@ def find_size_range_windows(sequence_dir: str | Path, size_min: float, size_max:
 def analyze_size_availability(sequence_dir: str | Path,
                               size_ranges: TypingSequence[tuple[float, float, str]],
                               target_frames: int, min_bbox_movements: float = 1.5,
-                              check_initial_size_only: bool = False) -> dict[str, dict]:
+                              check_initial_size_only: bool = False) -> dict[str, SizeAvailability]:
     """Summarizes how many candidate windows match each ``(min, max, label)`` size range.
 
     Useful for tuning size and movement thresholds before generating slices.
@@ -240,7 +284,7 @@ def analyze_size_availability(sequence_dir: str | Path,
     :returns: A per-label dict with candidate counts, best quality and minimum speed-up required.
     :rtype: dict[str, dict]
     """
-    results: dict[str, dict] = {}
+    results: dict[str, SizeAvailability] = {}
     for size_min, size_max, label in size_ranges:
         candidates = find_size_range_windows(sequence_dir, size_min, size_max, target_frames,
                                              min_bbox_movements, check_initial_size_only)
@@ -255,7 +299,7 @@ def analyze_size_availability(sequence_dir: str | Path,
 
 
 def verify_slice(slice_dir: str | Path, size_min: float, size_max: float,
-                 check_initial_size_only: bool) -> dict[str, float]:
+                 check_initial_size_only: bool) -> SliceCheck:
     """Computes summary metrics for a generated slice and checks whether it stayed in the size range.
 
     :param slice_dir: The slice directory to inspect.

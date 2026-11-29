@@ -11,8 +11,10 @@ from typing import TypedDict
 import six
 
 from vot import get_logger
-from vot.dataset import BasedSequence, DatasetException, PatternFileListChannel, Sequence, SequenceData
+from vot.dataset import (BasedSequence, DatasetException, PatternFileListChannel, Sequence, SequenceData,
+                         SequenceMetadata)
 from vot.utilities import Progress
+from vot.region import Region
 from vot.region.io import parse_region
 
 logger = get_logger()
@@ -142,15 +144,15 @@ _SEQUENCES: dict[str, _Entry] = {
     "Vase": {"attributes": ["SV", "FM", "IPR"]},
 }
 
-def _load_sequence(metadata: dict) -> SequenceData:
+def _load_sequence(metadata: SequenceMetadata) -> SequenceData:
     """Load a sequence from the OTB dataset.
 
     :param metadata: Sequence metadata.
     :type metadata: dict
     """
 
-    channels: dict = {}
-    groundtruth: list = []
+    channels: dict[str, PatternFileListChannel] = {}
+    groundtruth: list[Region] = []
 
     attributes = metadata.get("attributes", {})
 
@@ -221,7 +223,7 @@ def download_otb100(path: str) -> None:
     dataset = _SEQUENCES
     _download_dataset(path, dataset)
 
-def _download_dataset(path: str, dataset: dict) -> None:
+def _download_dataset(path: str, dataset: dict[str, _Entry]) -> None:
     """Downloads the given dataset to the given path.
 
     :param path: Path to the dataset folder.

@@ -12,7 +12,7 @@ from vot.utilities import write_properties
 from PIL import Image
 import numpy as np
 
-def _generate(base: str, length: int, size: tuple, objects: int) -> None:
+def _generate(base: str, length: int, size: tuple[int, int], objects: int) -> None:
     """Generate a new dummy sequence.
 
     :param base: The base directory for the sequence.
@@ -83,7 +83,7 @@ def _generate(base: str, length: int, size: tuple, objects: int) -> None:
                         "channel.default": "color"}
     write_properties(os.path.join(base, "sequence"), metadata)
 
-def generate_dummy(length: int = 100, size: tuple = (640, 480), objects: int = 1) -> Sequence:
+def generate_dummy(length: int = 100, size: tuple[int, int] = (640, 480), objects: int = 1) -> Sequence:
         """Create a new dummy sequence.
 
         :param length: The length of the sequence. Defaults to 100.

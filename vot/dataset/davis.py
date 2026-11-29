@@ -19,12 +19,12 @@ import os
 import glob
 from collections import defaultdict
 from collections.abc import Collection, Iterable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 if TYPE_CHECKING:
-    from vot.dataset import Sequence, SequenceData
+    from vot.dataset import Sequence, SequenceData, SequenceMetadata
     from vot.region import Region
 
 # Preference order when a dataset root supports several variants.
@@ -41,7 +41,7 @@ def _find_choice(candidates: Iterable[str], available: Collection[str]) -> str |
             return candidate
     return None
 
-def _read_data(metadata: dict[str, Any]) -> "SequenceData":
+def _read_data(metadata: "SequenceMetadata") -> "SequenceData":
     """Reads the sequence data (channels and per-object masks) for a DAVIS sequence.
 
     :param metadata: Sequence metadata.
@@ -59,7 +59,7 @@ def _read_data(metadata: dict[str, Any]) -> "SequenceData":
     images = metadata["images"]
     annotations = metadata["annotations"]
 
-    channels = {}
+    channels: dict[str, PatternFileListChannel] = {}
     # DAVIS frames are numbered starting from 0 (00000.jpg, 00001.jpg, ...)
     channels["color"] = PatternFileListChannel(os.path.join(images, "%05d.jpg"), start=0)
     metadata["channel.default"] = "color"
@@ -119,7 +119,7 @@ def read_sequence(path: str) -> "Sequence | None":
     if not os.path.isdir(annotations) or not os.path.isdir(images):
         return None
 
-    metadata: dict[str, Any] = dict(fps=24, format="davis")
+    metadata: SequenceMetadata = dict(fps=24, format="davis")
     metadata["name"] = name
     metadata["root"] = root
     metadata["images"] = images

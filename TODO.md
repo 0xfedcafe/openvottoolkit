@@ -57,9 +57,9 @@ one does today is described in `docs/details/limitations.rst`.
   neither gives it; `Channel.size` is then `tuple[int, int]`. A missing size is then an
   error when the sequence is loaded, not when its width is first read.
 - **Sequence metadata.** `SequenceMetadata` in `vot/dataset/__init__.py` is
-  `dict[str, Any]`: text from the metadata file, ints for the sizes, `None` where they are
-  unknown, and what each loader adds (DAVIS file lists, the OTB table entry). Type the
-  common keys as `str | int | None` and give DAVIS and OTB fields of their own instead.
+  `dict[str, Any]`: text from the metadata file and the paths each loader adds, ints for
+  the sizes, `None` where they are unknown, and the OTB table entry. Type the values as
+  `str | int | None` and give OTB a field of its own for the table entry.
 
 ## Report to the official toolkit
 

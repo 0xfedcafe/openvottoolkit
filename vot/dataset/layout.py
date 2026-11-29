@@ -10,10 +10,16 @@ sequences it creates. Depends only on :mod:`vot.utilities` and ``cv2``, never on
 import logging
 from collections.abc import Iterable, Mapping
 from pathlib import Path
+from typing import Any
 
 from vot.utilities import read_properties, write_properties
 
 logger = logging.getLogger("vot")
+
+#: The metadata of a sequence, typed per key: the properties of its metadata file and the
+#: paths its loader adds as text, the sizes, the length and the frame rate as int (None
+#: where unknown), and the OTB table entry. The keys of the channels are built at runtime.
+SequenceMetadata = dict[str, Any]
 
 #: Frame filename mask for sequences the toolkit creates; existing ones declare their own.
 DEFAULT_FRAME_MASK = "%08d.jpg"
@@ -88,7 +94,7 @@ def image_size(path: str | Path) -> tuple[int, int] | None:
     return width, height
 
 
-def read_metadata(path: str | Path, *, coerce: bool = True, defaults: bool = True) -> dict:
+def read_metadata(path: str | Path, *, coerce: bool = True, defaults: bool = True) -> SequenceMetadata:
     """Reads the ``sequence`` metadata file from a sequence directory.
 
     This is the canonical metadata reader shared by sequence loading and sequence preparation.
@@ -105,7 +111,7 @@ def read_metadata(path: str | Path, *, coerce: bool = True, defaults: bool = Tru
     if not metadata_file.is_file():
         raise FileNotFoundError("Sequence metadata file not found: {}".format(metadata_file))
 
-    metadata: dict = {}
+    metadata: SequenceMetadata = {}
     if defaults:
         metadata["format"] = "default"
         metadata["channel.default"] = "color"
@@ -124,7 +130,7 @@ def read_metadata(path: str | Path, *, coerce: bool = True, defaults: bool = Tru
     return metadata
 
 
-def write_metadata(path: str | Path, metadata: Mapping) -> None:
+def write_metadata(path: str | Path, metadata: SequenceMetadata) -> None:
     """Writes a ``sequence`` metadata file into a sequence directory.
 
     :param path: The sequence root directory.
@@ -132,7 +138,7 @@ def write_metadata(path: str | Path, metadata: Mapping) -> None:
     write_properties(str(Path(path) / METADATA_FILE), dict(metadata))
 
 
-def channel_keys(metadata: Mapping) -> list[str]:
+def channel_keys(metadata: Mapping[str, object]) -> list[str]:
     """Returns the channel names declared in a sequence metadata mapping.
 
     Channel names are extracted from the ``channels.<name>`` metadata keys.

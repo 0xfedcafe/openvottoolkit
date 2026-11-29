@@ -14,18 +14,27 @@ import xml.etree.ElementTree as ET
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence as TypingSequence
+from typing import Sequence as TypingSequence, TypedDict
 
 from vot.dataset import Sequence, load_sequence
 from vot.region import Special, SpecialCode
 from vot.dataset.common import write_sequence
 from vot.dataset.layout import (DEFAULT_FRAME_MASK, GROUNDTRUTH_FILE, METADATA_FILE,
                                 SequenceList, channel_keys, frame_filename, image_size,
-                                list_image_files, read_metadata, write_metadata)
+                                list_image_files, read_metadata, write_metadata, SequenceMetadata)
 from vot.dataset.proxy import FrameMapSequence
-from vot.dataset.statistics import find_size_range_windows, verify_slice
+from vot.dataset.statistics import SizeWindow, SliceCheck, find_size_range_windows, verify_slice
 
 logger = logging.getLogger("vot")
+
+
+class SizeSlice(TypedDict):
+    """A slice that :func:`create_size_slices` wrote: where it is, the window it was cut
+    from and how it came out."""
+
+    path: str
+    window: SizeWindow
+    verification: SliceCheck
 
 
 def _sequence_length(sequence_dir: str | Path) -> int:
@@ -282,7 +291,7 @@ class SequenceInfo:
     has_groundtruth: bool
 
 
-def _infer_sequence_length(seq_dir: Path, metadata: dict) -> int | None:
+def _infer_sequence_length(seq_dir: Path, metadata: SequenceMetadata) -> int | None:
     """Infers a sequence's frame count from its on-disk contents.
 
     Uses the line count of ``groundtruth.txt`` if present, otherwise the image count of
@@ -335,7 +344,7 @@ def collect_sequence_info(sequences_dir: str | Path) -> list[SequenceInfo]:
         inferred_length: int | None = None
         if present:
             try:
-                metadata = read_metadata(seq_dir, coerce=False, defaults=False)
+                metadata: SequenceMetadata = read_metadata(seq_dir, coerce=False, defaults=False)
             except FileNotFoundError:
                 metadata = {}
             channels = channel_keys(metadata)
@@ -610,7 +619,7 @@ def create_size_slices(sequence_dir: str | Path,
                        size_ranges: TypingSequence[tuple[float, float, str]],
                        output_dir: str | Path, target_frames: int = 100,
                        min_bbox_movements: float = 1.5, prefer_no_speedup: bool = True,
-                       check_initial_size_only: bool = False) -> dict[str, dict | None]:
+                       check_initial_size_only: bool = False) -> dict[str, SizeSlice | None]:
     """Creates one slice per ``(size_min, size_max, label)`` range, applying speed-up when necessary.
 
     Each slice is written to ``<output_dir>/<sequence_name>_<label>_<target_frames>f_frames<start>-<end>``
@@ -632,7 +641,7 @@ def create_size_slices(sequence_dir: str | Path,
     output_dir.mkdir(parents=True, exist_ok=True)
     sequence_list = SequenceList(output_dir)
 
-    results: dict[str, dict | None] = {}
+    results: dict[str, SizeSlice | None] = {}
     for size_min, size_max, label in size_ranges:
         candidates = find_size_range_windows(sequence_dir, size_min, size_max, target_frames,
                                              min_bbox_movements, check_initial_size_only)
@@ -833,7 +842,7 @@ def _concatenate_sequence(target_dir: Path, appendee_dir: Path) -> None:
     # scored) if the appended sequence has no groundtruth.
     if target_gt.exists():
         if appendee_gt.exists():
-            gt_lines = [line for line in appendee_gt.read_text().splitlines() if line.strip()]
+            gt_lines: list[str] = [line for line in appendee_gt.read_text().splitlines() if line.strip()]
         else:
             logger.warning("No groundtruth in %s; padding %d appended frames as unknown", appendee_dir, appended_count)
             gt_lines = []
@@ -874,7 +883,7 @@ def reverse_xml_annotations(input_file: str | Path,
 
     boxes = root.findall(".//box[@frame]")
     if boxes:
-        frame_numbers = set()
+        frame_numbers: set[int] = set()
         for box in boxes:
             attr = box.get("frame")
             if attr is not None and attr.lstrip("-").isdigit():

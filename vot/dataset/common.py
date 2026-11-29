@@ -14,10 +14,10 @@ import cv2
 
 from vot.dataset import Channel, DatasetException, Sequence, BasedSequence, PatternFileListChannel, SequenceData, pad_to_length
 from vot.dataset.layout import (DEFAULT_FPS, DEFAULT_FRAME_MASK, GROUNDTRUTH_FILE, METADATA_FILE,
-                                SequenceList, detect_frame_pattern, read_metadata,
+                                SequenceList, SequenceMetadata, detect_frame_pattern, read_metadata,
                                 write_metadata)
 from vot.region.io import write_trajectory, read_trajectory
-from vot.region import Special, SpecialCode
+from vot.region import Region, Special, SpecialCode
 from vot.utilities import Progress, localize_path, read_properties
 
 logger = logging.getLogger("vot")
@@ -64,16 +64,16 @@ def _discover_channels(root: Path) -> dict[str, str]:
     return channels
 
 
-def _read_data(metadata: dict) -> SequenceData:
+def _read_data(metadata: SequenceMetadata) -> SequenceData:
     """Reads the channels, objects, tags and values for a sequence from its metadata.
 
     :param metadata: The sequence metadata, including the ``root`` directory.
 
     :returns: The loaded sequence data."""
 
-    channels: dict = {}
-    tags: dict = {}
-    values: dict = {}
+    channels: dict[str, PatternFileListChannel] = {}
+    tags: dict[str, list[bool]] = {}
+    values: dict[str, list[float]] = {}
     # ``length`` is optional in the metadata; if absent it is inferred from the files below.
     length = metadata.get("length", None)
 
@@ -107,7 +107,7 @@ def _read_data(metadata: dict) -> SequenceData:
             "Sequence '{}' resolved to zero frames; check that the channel images exist".format(root))
 
     objectsfiles = sorted(root.glob("groundtruth_*.txt"))
-    objects: dict = {}
+    objects: dict[str, list[Region]] = {}
     if len(objectsfiles) > 0:
         for objectfile in objectsfiles:
             groundtruth = read_trajectory(str(objectfile))
@@ -175,7 +175,7 @@ def read_sequence_legacy(path: str | Path) -> Sequence | None:
         return None
 
     # ``length`` is inferred by ``_read_data`` from the files.
-    metadata: dict = dict(fps=DEFAULT_FPS, format="default")
+    metadata: SequenceMetadata = dict(fps=DEFAULT_FPS, format="default")
     metadata["channel.default"] = "color"
     metadata["root"] = str(path)
     metadata["length"] = None
@@ -230,7 +230,7 @@ def download_dataset_meta(url: str, path: str) -> None:
 
     base_url = get_base_url(url) + "/"
 
-    failed = []
+    failed: list[str] = []
 
     with Progress("Downloading", len(meta["sequences"])) as progress:
         for sequence in meta["sequences"]:
@@ -274,7 +274,7 @@ def download_dataset_meta(url: str, path: str) -> None:
                 channel_directory = sequence_directory / cname
                 channel_directory.mkdir(parents=True, exist_ok=True)
 
-                channel_urls = []
+                channel_urls: list[str] = []
                 for cbase in (base_url, url + "/"):
                     candidate = join_url(cbase, channel["url"])
                     if candidate not in channel_urls:
@@ -385,7 +385,7 @@ def write_sequence(directory: str | Path, sequence: Sequence, preserve_layout: b
     channels = sequence.channels()
 
     # Keep passthrough metadata (name, uid, custom fields); structural fields are set below.
-    metadata: dict = {}
+    metadata: SequenceMetadata = {}
     source_metadata = sequence.metadata()
     if isinstance(source_metadata, Mapping):
         metadata.update({k: v for k, v in source_metadata.items() if k != "root"})

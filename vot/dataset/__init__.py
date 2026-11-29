@@ -23,6 +23,7 @@ from lazy_object_proxy import Proxy
 from vot.region import Region, Special, SpecialCode
 from vot import ToolkitException
 from vot.utilities import Registry
+from vot.dataset.layout import SequenceMetadata as SequenceMetadata
 
 import cv2
 
@@ -30,10 +31,6 @@ import cv2
 #: width for a single channel.
 FrameImage = npt.NDArray[np.uint8]
 
-#: The metadata of a sequence, typed per key: the properties of its metadata file as text,
-#: the sizes, the length and the frame rate as int, and what its loader adds (DAVIS file
-#: lists, the OTB table entry). The keys of the channels are built at runtime.
-SequenceMetadata = dict[str, Any]
 
 class DatasetException(ToolkitException):
     """Dataset and sequence related exceptions."""
