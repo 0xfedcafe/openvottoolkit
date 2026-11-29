@@ -171,10 +171,10 @@ class FrameMapSequence(ProxySequence):
     def groundtruth(self, index: int | None = None) -> Region | list[Region] | None:
         """Returns the groundtruth, mapped through the frame map."""
         if index is None:
-            mapped: list[Region | None] = [None] * len(self)
-            for i, m in enumerate(self._map):
-                mapped[i] = self._source.groundtruth(m)
-            return mapped  # type: ignore[return-value]
+            groundtruth = self._source.groundtruth()
+            if groundtruth is None:
+                return None
+            return [groundtruth[m] for m in self._map]
         return self._source.groundtruth(self._map[index])
 
     @overload
@@ -184,10 +184,10 @@ class FrameMapSequence(ProxySequence):
     def object(self, oid: str, index: int | None = None) -> Region | list[Region] | None:
         """Returns the per-frame object regions, mapped through the frame map."""
         if index is None:
-            mapped: list[Region | None] = [None] * len(self)
-            for i, m in enumerate(self._map):
-                mapped[i] = self._source.object(oid, m)
-            return mapped  # type: ignore[return-value]
+            trajectory = self._source.object(oid)
+            if trajectory is None:
+                return None
+            return [trajectory[m] for m in self._map]
         return super().object(oid, self._map[index])
 
     def tags(self, index: int | None = None) -> list[str]:

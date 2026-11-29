@@ -36,6 +36,7 @@ def determine_thresholds(scores: Iterable[float], resolution: int) -> list[float
     scores = [score for score in scores if not math.isnan(score)] #and not score is None]
     scores = sorted(scores, reverse=True)
 
+    thresholds: list[float]
     if len(scores) > resolution - 2:
         delta = math.floor(len(scores) / (resolution - 2))
         idxs = np.round(np.linspace(delta, len(scores) - delta, num=resolution - 2)).astype(int)

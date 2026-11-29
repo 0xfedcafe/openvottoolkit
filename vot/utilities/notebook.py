@@ -9,11 +9,10 @@ from threading import Condition, Thread
 from vot.utilities import timestamp
 
 if typing.TYPE_CHECKING:
-    import numpy.typing as npt
     from vot.experiment import Experiment
     from vot.tracker import Tracker
     from vot.workspace import Workspace
-    from vot.dataset import Sequence, Frame
+    from vot.dataset import Sequence, Frame, FrameImage
     from vot.region import Region
     from vot.utilities.draw import ImageDrawHandle
 
@@ -32,7 +31,7 @@ class _Playback:
 def is_notebook() -> bool:
     """Return True when executed inside an IPython kernel notebook."""
     try:
-        from IPython import get_ipython  # type: ignore[import-not-found]
+        from IPython import get_ipython
 
         shell = get_ipython()
         if shell is None:
@@ -64,7 +63,7 @@ def _encode_image(handle: "ImageDrawHandle") -> bytes:
         return output.getvalue()
 
 
-def _frame_image(frame: "Frame") -> "npt.NDArray":
+def _frame_image(frame: "Frame") -> "FrameImage":
     """Return the image array for a frame, raising if it can't be loaded."""
     image = frame.image()
     if image is None:
@@ -81,7 +80,7 @@ def _as_list(value: None | _T | typing.Iterable[_T]) -> list[_T]:
     if isinstance(value, (str, bytes)):
         return [value]  # type: ignore[list-item]
     if isinstance(value, Iterable):
-        return list(value)
+        return list(typing.cast("Iterable[_T]", value))
     return [value]
 
 
@@ -97,7 +96,7 @@ def _extract_region(objects: typing.Any) -> "Region | None":
         return objects.region
 
     if isinstance(objects, (list, tuple)) and objects:
-        first = objects[0]
+        first = typing.cast(typing.Any, objects[0])
         if hasattr(first, "region"):
             return first.region
 
@@ -368,7 +367,7 @@ def run_experiment(
     from vot.tracker import TrackerException
 
     # Pre-transform sequences so progress total is accurate.
-    transformed = []
+    transformed: list["Sequence"] = []
     for sequence in sequences:
         transformed.extend(experiment.transform(sequence))
     sequences = transformed

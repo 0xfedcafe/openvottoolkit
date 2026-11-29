@@ -63,7 +63,7 @@ class VideoWriterFFmpeg(VideoWriter):
         """
         super().__init__(filename, fps)
         self._crf = self.DEFAULT_CRF if crf is None else crf
-        self._process: subprocess.Popen | None = None
+        self._process: subprocess.Popen[bytes] | None = None
         self._shape: tuple[int, ...] | None = None
 
     @staticmethod
@@ -94,7 +94,7 @@ class VideoWriterFFmpeg(VideoWriter):
 
         return [program, "-loglevel", "error", "-y"] + raw_input + even_sides + encoding + [self._filename]
 
-    def _start(self, frame: Frame) -> subprocess.Popen:
+    def _start(self, frame: Frame) -> subprocess.Popen[bytes]:
         program = self.program()
         if program is None:
             raise RuntimeError("The ffmpeg program was not found")

@@ -21,6 +21,9 @@ TRANSIENT_STATUSES = frozenset({429, 500, 502, 503, 504})
 DEFAULT_CHUNK_SIZE = 1024 * 32
 DEFAULT_RETRIES = 10
 
+#: Told the position reached and the total size, both in bytes.
+ProgressCallback = typing.Callable[[int, int], None]
+
 GOOGLE_DRIVE_HOST = "https://docs.google.com"
 
 
@@ -106,7 +109,7 @@ def is_google_drive_url(url: str) -> bool:
     return re.match(r'^https?://drive.google.com/uc\?id=.*$', url) is not None
 
 
-def download_json(url: str) -> dict:
+def download_json(url: str) -> dict[str, typing.Any]:
     """Downloads a JSON file from the given url.
 
     :param url: The url to parse.
@@ -186,7 +189,7 @@ class _Transfer:
     """One download: asks for the url until a response carries the file, then copies its
     body, resuming or starting over when the connection breaks."""
 
-    def __init__(self, session: requests.Session, url: str, callback: typing.Callable | None,
+    def __init__(self, session: requests.Session, url: str, callback: ProgressCallback | None,
                  chunk_size: int, retry: int) -> None:
         self._session = session
         self._url = url
@@ -301,7 +304,7 @@ class _Transfer:
         return response
 
 
-def download(url: str, output: str | typing.IO[bytes], callback: typing.Callable | None = None,
+def download(url: str, output: str | typing.IO[bytes], callback: ProgressCallback | None = None,
              chunk_size: int = DEFAULT_CHUNK_SIZE, retry: int = DEFAULT_RETRIES) -> str | typing.IO[bytes]:
     """Downloads a file from the given url. Supports google drive urls. callback for
     progress report, automatically resumes download if connection is closed.

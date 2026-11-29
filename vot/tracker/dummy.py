@@ -3,6 +3,10 @@
 from __future__ import absolute_import
 import os
 import time
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from vot.region import Region
 
 def _main_trax() -> None:
     """Dummy TraX tracker main function for testing purposes."""
@@ -40,14 +44,14 @@ def _main_folder() -> None:
         image_list = [line.strip() for line in f if line.strip()]
 
     # Read object queries from specified files
-    object_queries = []
+    object_queries: list[tuple[str, int, Region, dict[str, str]]] = []
     for query_file in queries:
         with open(query_file, "r", encoding="utf-8") as f:
             object_id = query_file[len("query_"):-len(".txt")]
             lines = [line.strip() for line in f if line.strip()]
             offset = int(lines[0])
             state = parse_region(lines[1])
-            properties = {}
+            properties: dict[str, str] = {}
             for line in lines[2:]:
                 if "=" in line:
                     key, value = line.split("=", 1)

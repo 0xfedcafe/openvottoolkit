@@ -5,7 +5,7 @@ import math
 import tempfile
 
 from vot.dataset import Sequence
-from vot.region import Rectangle
+from vot.region import Rectangle, Region
 from vot.region.io import write_trajectory
 from vot.utilities import write_properties
 
@@ -43,7 +43,7 @@ def _generate(base: str, length: int, size: tuple[int, int], objects: int) -> No
     path_depth = os.path.join(dir_depth, "%08d.png")
     path_ir = os.path.join(dir_ir, "%08d.png")
 
-    groundtruth = {i : [] for i in range(objects)}
+    groundtruth: dict[int, list[Region]] = {i : [] for i in range(objects)}
 
     center_x = size[0] / 2
     center_y = size[1] / 2

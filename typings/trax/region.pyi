@@ -2,8 +2,7 @@
 
 The real module leaves its signatures unannotated, so a type checker infers
 ``int`` coordinates from the ``0`` defaults of ``Rectangle.create`` although
-the native call takes floats (``c_float``). Only this submodule is stubbed;
-the rest of ``trax`` is resolved from the installed package.
+the native call takes floats (``c_float``).
 """
 
 from collections.abc import Iterator

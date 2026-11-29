@@ -35,6 +35,15 @@ class Transformer(Attributee):
         super().__init__(**kwargs)
         self._cache = cache
 
+    @property
+    def cache(self) -> FilesystemStorage | None:
+        """The storage for generated sequences, None if they are not stored."""
+        return self._cache
+
+    @cache.setter
+    def cache(self, cache: FilesystemStorage | None) -> None:
+        self._cache = cache
+
     @abstractmethod
     def __call__(self, sequence: Sequence) -> list[Sequence]:
         """Generate a list of sequences from the given sequence. The generated sequences
@@ -100,8 +109,8 @@ class Redetection(Transformer):
             scaling = self.scaling
             size = (int(sequence.size[0] * scaling), int(sequence.size[1] * scaling))
 
-            initial_images: dict = dict()
-            redetect_images: dict = dict()
+            initial_images: dict[str, Image.Image] = dict()
+            redetect_images: dict[str, Image.Image] = dict()
             # Needed after the loop to compute the offset of the moved target.
             template: Image.Image | None = None
             for channel in channels_list:

@@ -31,7 +31,7 @@ def generate_query_file(folder: str, oid: str, query: ObjectQuery, convert: str 
 def generate_input_data(folder: str, frames: list[Frame], queries: dict[str, ObjectQuery], convert: str | None = None) -> None:
     """Generates the input data for the tracker in the specified folder."""
     # Generate frames file
-    channels = set()
+    channels: set[str] = set()
     for frame in frames:
         channels.update(frame.channels())
     
@@ -56,7 +56,7 @@ def parse_output(folder: str, oid: str) -> list[ObjectStatus]:
         trajectory = [parse_region(line.strip()) for line in f]
 
     # Search for additional properties
-    properties = {}
+    properties: dict[str, list[str]] = {}
     for file in os.listdir(folder):
         if file.startswith(f"output_{oid}_") and file.endswith(".txt"):
             key = file[len(f"output_{oid}_"):-len(".txt")]
@@ -64,7 +64,7 @@ def parse_output(folder: str, oid: str) -> list[ObjectStatus]:
                 properties[key] = [line.strip() for line in f]
 
     # Combine trajectory with properties into object status list
-    status = []
+    status: list[ObjectStatus] = []
     for i in range(len(trajectory)):
         obj_status = ObjectStatus(trajectory[i], {key: properties[key][i] for key in properties})
         status.append(obj_status)
@@ -190,7 +190,7 @@ class TrackerFolderRuntime(TrackerRuntime):
             raise TrackerException("Tracker process timed out", tracker=self.tracker) from te
         
         if process.returncode != 0:
-            output_data = output_data.decode("utf-8") if output_data is not None else ""
+            output_data = output_data.decode("utf-8")
 
             log_debug(f"Tracker process output:\n{output_data}")
             self.stop()

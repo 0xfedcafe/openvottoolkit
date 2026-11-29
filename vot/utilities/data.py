@@ -59,7 +59,7 @@ class Grid(object):
 
         :returns: The multidimensional index.
         :rtype: tuple"""
-        unraveled = []
+        unraveled: list[int] = []
         for n in reversed(self._size):
             unraveled.append(index % n)
             index = index // n
@@ -175,18 +175,24 @@ class TestGrid(unittest.TestCase):
     def test_foreach1(self) -> None:
         """Tests the foreach method."""
 
+        def five(x: Any, i: int, j: int) -> int:
+            return 5
+
         a = Grid(5, 3)
 
-        b = a.foreach(lambda x, i, j: 5)
+        b = a.foreach(five)
 
         self.assertTrue(all([x == 5 for x in b]), "Output incorrect")
 
     def test_foreach2(self) -> None:
         """Tests the foreach method."""
 
+        def last_index(x: Any, i: int, j: int, k: int) -> int:
+            return k
+
         a = Grid(5, 6, 3)
 
-        b = a.foreach(lambda x, i, j, k: k)
+        b = a.foreach(last_index)
 
         reference = [x % 3 for x in range(len(a))]
 

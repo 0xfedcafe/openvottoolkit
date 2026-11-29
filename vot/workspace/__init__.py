@@ -75,7 +75,7 @@ class StackLoader(Loader):
                     "name or to an existing stack file.".format(value, context.parent.directory))
 
             stack = Stack.read(stack_file)
-            stack._name = value
+            stack.name = value
 
             return stack
         else:
@@ -115,7 +115,7 @@ class RegistryLoader(Loader):
 
         # Combine the paths with the global registry search paths (relative to the current directory)
         registry = Registry(paths + [normalize_path(x, os.curdir) for x in config.registry], root=parent_directory)
-        registry._paths = paths
+        registry.workspace_paths = paths
 
         get_logger().debug("Found data for %d trackers", len(registry))
 
@@ -129,7 +129,7 @@ class RegistryLoader(Loader):
 
         :returns: List of workspace-relative tracker registry paths
         :rtype: list[str]"""
-        return value._paths
+        return value.workspace_paths
 
 class Workspace(Attributee):
     """Workspace class represents the main junction of trackers, datasets and
@@ -163,7 +163,7 @@ class Workspace(Attributee):
         return os.path.isfile(os.path.join(directory, "config.yaml"))
 
     @staticmethod
-    def initialize(directory: str, config: dict | None = None, download: bool = True) -> None:
+    def initialize(directory: str, config: dict[str, typing.Any] | None = None, download: bool = True) -> None:
         """Initialize a new workspace in a given directory with the given config.
 
         :param directory: Root for workspace storage
@@ -237,7 +237,7 @@ class Workspace(Attributee):
             config = yaml.load(fp, Loader=yaml.BaseLoader)
             return Workspace(directory, **config)
 
-    def __init__(self, directory: str, **kwargs: typing.Any) -> None:
+    def __init__(self, directory: str | None, **kwargs: typing.Any) -> None:
         """Do not call this constructor directly unless you know what you are doing,
         instead use the static Workspace.load method.
 
@@ -261,16 +261,16 @@ class Workspace(Attributee):
         if isinstance(self._storage, FilesystemStorage):
             transformer_cache = self._storage.substorage("cache").substorage("transformer")
         for experiment in self.stack.experiments.values():
-            experiment._storage = self._storage
+            experiment.storage = self._storage
             for transformer in experiment.transformers:
-                transformer._cache = transformer_cache
+                transformer.cache = transformer_cache
 
     @property
-    def directory(self) -> str:
+    def directory(self) -> str | None:
         """Returns the root directory for the workspace.
 
-        :returns: The absolute path to the root of the workspace.
-        :rtype: str"""
+        :returns: The absolute path to the root of the workspace, None if it has no directory.
+        :rtype: str | None"""
         return self._directory
 
     @property

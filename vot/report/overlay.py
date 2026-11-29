@@ -38,7 +38,7 @@ def _report_colors(trackers: list[Tracker]) -> list[str] | None:
     """The colours the trackers have in the tables and plots of the report, or ``None``
     if those do not tell every tracker apart from the others and from the groundtruth."""
     manager = StyleManager.default()
-    colors = []
+    colors: list[str] = []
 
     for tracker in trackers:
         color = manager.plot_style(tracker).region_color()

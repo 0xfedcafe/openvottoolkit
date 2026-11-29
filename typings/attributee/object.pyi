@@ -7,11 +7,12 @@ field's ``coerce`` method materialises the value at instance access time.
 """
 
 from datetime import date, datetime
-from typing import Any, Callable as PyCallable, Optional, Type, TypeVar
+from typing import Any, Callable as PyCallable, Optional, Type, TypeVar, overload
 
 from attributee import Attribute, Attributee, CoerceContext
 
 _T = TypeVar("_T")
+_S = TypeVar("_S")
 
 ObjectResolver = PyCallable[..., Any]
 
@@ -26,14 +27,30 @@ def default_object_resolver(typename: str, context: Any, **kwargs: Any) -> Attri
 
 class Object(Attribute):
     # ``Object(resolver)`` produces a class attribute whose instance access yields
-    # the object created by ``resolver`` (an ``Attributee`` instance or any custom
-    # class returned by a user-supplied resolver). Without static knowledge of
-    # the resolver's return type, ``Any`` is the safest white-lie return type.
+    # the object created by ``resolver``. With a ``subclass`` class, ``coerce``
+    # checks that the object is an instance of it.
+    @overload
     def __new__(  # type: ignore[misc]
         cls,
-        resolver: ObjectResolver = ...,
+        resolver: ObjectResolver,
+        subclass: Type[_S],
         **kwargs: Any,
-    ) -> Any: ...
+    ) -> _S: ...
+    @overload
+    def __new__(  # type: ignore[misc]
+        cls,
+        resolver: PyCallable[..., _T],
+        subclass: str | None = ...,
+        **kwargs: Any,
+    ) -> _T: ...
+    # Without a resolver, ``default_object_resolver`` builds an ``Attributee``.
+    @overload
+    def __new__(  # type: ignore[misc]
+        cls,
+        *,
+        subclass: str | None = ...,
+        **kwargs: Any,
+    ) -> Attributee: ...
     def __init__(self, *args: Any, **kwargs: Any) -> None: ...
     def coerce(self, value: Any, context: Optional[CoerceContext] = ...) -> Any: ...
 

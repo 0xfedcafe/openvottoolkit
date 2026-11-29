@@ -140,7 +140,8 @@ class StateEdges:
         :param targets: The targets the bins are for, e.g. of all sequences of a dataset.
         :param sizes: Number of size bins.
         :param motions: Number of motion bins."""
-        diagonals, shifts = [], []
+        diagonals: list[PerFrame] = []
+        shifts: list[PerFrame] = []
 
         for target in targets:
             visible = ~np.isnan(target.diagonal)

@@ -21,7 +21,7 @@ from matplotlib.figure import Figure
 
 from vot import toolkit_version, check_debug, get_logger
 from vot.dataset import Sequence
-from vot.report import Legend, StyleManager, Table, Plot, Video, VegaSpec
+from vot.report import Element, Legend, ReportItem, ReportSection, ReportSections, StyleManager, Table, Plot, Video, VegaSpec
 from vot.report.common import ORDER_MARKS, format_value, read_resource, merge_repeats
 from vot.report.overlay import OverlayVideo
 from vot.tracker import Tracker
@@ -108,10 +108,10 @@ class Resources:
 class Contents:
     """The sections of a report, and what the page has to know about their items."""
 
-    def __init__(self, sections: dict[str, list[Any]]) -> None:
+    def __init__(self, sections: ReportSections) -> None:
         self.sections = sections
 
-    def __iter__(self) -> Iterator[Any]:
+    def __iter__(self) -> Iterator[ReportItem]:
         for section in self.sections.values():
             yield from section
 
@@ -123,7 +123,7 @@ class Contents:
         return self.count(kind) > 0
 
     @staticmethod
-    def kind(item: Item) -> str:
+    def kind(item: Element) -> str:
         """The analysis subtype by which the panel groups and filters an item."""
         if item.kind:
             return item.kind
@@ -134,7 +134,7 @@ class Contents:
         kinds: list[str] = []
 
         for item in self:
-            if isinstance(item, Table):
+            if not isinstance(item, Element):
                 continue
             kind = self.kind(item)
             if kind not in kinds:
@@ -336,7 +336,7 @@ class OverviewTable:
                 for tracker, row in data.data.items():
                     self._row(tracker, row, data.order)
 
-    def _row(self, tracker: Tracker, row: list, orders: list) -> None:
+    def _row(self, tracker: Tracker, row: list[Any], orders: list[dict[Tracker, int | None] | None]) -> None:
         with tr(data_tracker=tracker.reference):
             with td():
                 insert_svg(self._legend.figure(tracker))
@@ -375,8 +375,8 @@ class ItemBox:
 class HtmlReport:
     """Builds the HTML page of a report and writes it, with its media files, to a storage."""
 
-    def __init__(self, trackers: list[Tracker], sequences: list[Sequence], reports: dict[str, list[Any]],
-                 storage: Storage, metadata: dict | None = None) -> None:
+    def __init__(self, trackers: list[Tracker], sequences: list[Sequence], reports: ReportSections,
+                 storage: Storage, metadata: dict[str, str] | None = None) -> None:
         self._storage = storage
         self._contents = Contents(reports)
         self._metadata = self._describe(metadata or {}, trackers, sequences)
@@ -391,7 +391,7 @@ class HtmlReport:
         self._box = ItemBox(media, self._contents)
 
     @staticmethod
-    def _describe(metadata: dict, trackers: list[Tracker], sequences: list[Sequence]) -> dict:
+    def _describe(metadata: dict[str, str], trackers: list[Tracker], sequences: list[Sequence]) -> dict[str, str]:
         """The metadata listed at the top of the page."""
         metadata["Version"] = toolkit_version()
         metadata["Created"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -454,7 +454,7 @@ class HtmlReport:
                 for name in self._contents.sections:
                     li(a(name, href="#" + name))
 
-    def _section(self, name: str, items: list[Any]) -> None:
+    def _section(self, name: str, items: ReportSection) -> None:
         a(name=name)
         h2(name, cls="section")
 
@@ -474,8 +474,8 @@ class HtmlReport:
             text(" version %s" % toolkit_version())
 
 
-def generate_html_document(trackers: list[Tracker], sequences: list[Sequence], reports: dict[str, list[Any]],
-                           storage: Storage, metadata: dict | None = None) -> None:
+def generate_html_document(trackers: list[Tracker], sequences: list[Sequence], reports: ReportSections,
+                           storage: Storage, metadata: dict[str, str] | None = None) -> None:
     """Generates an HTML document from the results of the experiments.
 
     :param trackers: List of trackers.

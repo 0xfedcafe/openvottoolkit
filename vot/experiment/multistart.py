@@ -8,7 +8,7 @@ from vot.dataset import Sequence
 from vot.dataset.proxy import FrameMapSequence
 from vot.region import Special, SpecialCode
 from vot.experiment import Experiment
-from vot.tracker import ObjectQuery, Tracker, Trajectory
+from vot.tracker import ObjectQuery, Results, Tracker, Trajectory
 
 
 def find_anchors(sequence: Sequence, anchor: str = "anchor") -> tuple[list[int], list[int]]:
@@ -23,7 +23,7 @@ def find_anchors(sequence: Sequence, anchor: str = "anchor") -> tuple[list[int],
     backward: list[int] = []
     for frame in range(len(sequence)):
         values = sequence.values(frame)
-        if values is not None and anchor in values:
+        if anchor in values:
             if values[anchor] > 0:
                 forward.append(frame)
             elif values[anchor] < 0:
@@ -88,7 +88,7 @@ class MultiStartExperiment(Experiment):
             raise RuntimeError("Sequence does not contain any anchors")
         return spans
 
-    def scan(self, tracker: Tracker, sequence: Sequence) -> tuple:
+    def scan(self, tracker: Tracker, sequence: Sequence) -> tuple[bool, list[str], Results]:
         """Scan the results of the experiment for the given tracker and sequence.
 
         :param tracker: The tracker to be scanned.
@@ -98,8 +98,8 @@ class MultiStartExperiment(Experiment):
 
         :returns: A tuple containing three elements. The first element is a boolean indicating whether the experiment is complete. The second element is a list of files that are present. The third element is the results object.
         :rtype: [tuple]"""
-    
-        files = []
+
+        files: list[str] = []
         complete = True
 
         results = self.results(tracker, sequence)

@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 #: Wire form of a region: a 4-tuple (rectangle), a 2-tuple (point), a list of
 #: point pairs (polygon) or a ``{"mask", "offset"}`` dict (mask). ``None`` is an
 #: unknown region, such as the query of the referral experiment.
-EncodedRegion = dict | tuple | list
+EncodedRegion = dict[str, Any] | tuple[float, ...] | list[tuple[float, float]]
 
 
 def encode_region(region: Region) -> EncodedRegion | None:
@@ -46,7 +46,7 @@ def encode_region(region: Region) -> EncodedRegion | None:
     raise ValueError("Unknown region type: {}".format(type(region)))
 
 
-def decode_region(data: Any) -> Region:
+def decode_region(data: dict[str, Any] | list[Any] | tuple[Any, ...]) -> Region:
     """Decode a region wire payload back into a :class:`~vot.region.Region`.
 
     The concrete type mirrors what :func:`encode_region` produced -- mask,
@@ -88,7 +88,7 @@ def convert_region(region: Region, target: str | None) -> Region:
     raise ValueError("Unknown target region type: {}".format(target))
 
 
-def spawn_process(command: str, cwd: str, env: dict) -> subprocess.Popen:
+def spawn_process(command: str, cwd: str, env: dict[str, str]) -> subprocess.Popen[bytes]:
     """Launch ``command`` as a tracker subprocess with piped stdio.
 
     On POSIX the command is split with :func:`shlex.split` and run without a shell; on
@@ -120,7 +120,7 @@ def normalize_paths(paths: list[str], tracker: "Tracker") -> list[str]:
     return [normalize_path(path, root) for path in paths]
 
 
-def encode_rectangle(box: tuple) -> tuple:
+def encode_rectangle(box: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
     """Encode a raw ``(x, y, w, h)`` box into the rectangle wire form.
 
     Convenience for trackers that compute boxes directly; equivalent to
@@ -130,7 +130,7 @@ def encode_rectangle(box: tuple) -> tuple:
     return (float(x), float(y), float(w), float(h))
 
 
-def normalize_new(new: Any) -> list:
+def normalize_new(new: tuple[Any, ...] | list[Any] | None) -> list[Any]:
     """Normalise the per-frame ``new`` argument (``None``, one ``(encoded_region,
     properties)`` pair or a list of pairs) into a list of pairs."""
     if new is None:
@@ -143,7 +143,7 @@ def normalize_new(new: Any) -> list:
     return [new]
 
 
-def read_frame(frame: Any, channel: str | None = None) -> npt.NDArray:
+def read_frame(frame: str | dict[str, str], channel: str | None = None) -> npt.NDArray[Any]:
     """Load the image for a runtime ``frame`` payload as a BGR ``numpy`` array.
 
     :param frame: An image path for a single-channel sequence, or a

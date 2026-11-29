@@ -91,7 +91,7 @@ def parse_reference(reference: str) -> tuple[str | None, str | None]:
         return None, None
     return matches.group(1), matches.group(2)[1:] if not matches.group(2) is None else None
 
-_runtime_protocols = {}
+_runtime_protocols: dict[str, Callable[..., "TrackerRuntime"]] = {}
 
 def register_runtime_protocol(protocol: str, constructor: Callable[..., "TrackerRuntime"]) -> None:
     """Registers a runtime protocol with the given constructor.
@@ -112,7 +112,7 @@ class Registry(object):
     Trackers are loaded from a manifest files in one or more directories.
     """
 
-    def __init__(self, directories: list[str], root: str | None = None) -> None:
+    def __init__(self, directories: Iterable[str], root: str | None = None) -> None:
         """Initialize the registry.
 
         :param directories: List of directories to scan for trackers.
@@ -127,9 +127,10 @@ class Registry(object):
 
         logger = get_logger()
 
-        trackers = dict()
-        registries = []
-        self._paths: list[str] = []
+        trackers: dict[str, Tracker] = dict()
+        registries: list[str] = []
+        #: The registry paths as the workspace lists them, kept to dump them back.
+        self.workspace_paths: list[str] = []
 
         for directory in directories:
             if not os.path.isabs(directory):
@@ -294,7 +295,7 @@ class Tracker(object):
         kwargs: dict[str, Any],
         transform_key: Callable[[str], str] = str.lower,
         transform_value: Callable[[Any], Any] = lambda v: v,
-    ) -> tuple[dict, dict]:
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
         """Split ``kwargs`` into one collection and the rest.
 
         Entries arrive either as a bulk ``bulk_key`` dict (keys kept verbatim) or as
@@ -303,8 +304,8 @@ class Tracker(object):
 
         :returns: Tuple of the collection and the remaining keyword arguments.
         :rtype: tuple"""
-        collected = dict()
-        other = dict()
+        collected: dict[str, Any] = dict()
+        other: dict[str, Any] = dict()
 
         if bulk_key in kwargs:
             if isinstance(kwargs[bulk_key], dict):
@@ -320,7 +321,7 @@ class Tracker(object):
         return collected, other
 
     @staticmethod
-    def _collect_envvars(**kwargs: Any) -> tuple[dict, dict]:
+    def _collect_envvars(**kwargs: Any) -> tuple[dict[str, Any], dict[str, Any]]:
         """Collects environment variables from the keyword arguments.
 
         :returns: Tuple of environment variables and other keyword arguments.
@@ -328,7 +329,7 @@ class Tracker(object):
         return Tracker._collect_prefixed("env_", "env", kwargs, str.upper, os.path.expandvars)
 
     @staticmethod
-    def _collect_arguments(**kwargs: Any) -> tuple[dict, dict]:
+    def _collect_arguments(**kwargs: Any) -> tuple[dict[str, Any], dict[str, Any]]:
         """Collects arguments from the keyword arguments.
 
         :returns: Tuple of arguments and other keyword arguments.
@@ -336,7 +337,7 @@ class Tracker(object):
         return Tracker._collect_prefixed("arg_", "arguments", kwargs)
 
     @staticmethod
-    def _collect_metadata(**kwargs: Any) -> tuple[dict, dict]:
+    def _collect_metadata(**kwargs: Any) -> tuple[dict[str, Any], dict[str, Any]]:
         """Collects metadata from the keyword arguments.
 
         :returns: Tuple of metadata and other keyword arguments.
@@ -382,7 +383,7 @@ class Tracker(object):
         self._arguments, self._args = Tracker._collect_arguments(**args)
 
         if tags is None:
-            self._tags = []
+            self._tags: list[str] = []
         elif isinstance(tags, str):
             self._tags = tags.split(",")
         else:
@@ -485,7 +486,7 @@ class Tracker(object):
         """Returns the communication protocol used by this tracker, if any."""
         return self._protocol
 
-    def describe(self) -> dict:
+    def describe(self) -> dict[str, Any]:
         """Returns a dictionary containing the tracker description.
 
         :returns: Dictionary containing the tracker description.
@@ -513,33 +514,39 @@ class Tracker(object):
                 return True
         return False
 
-class ObjectStatus(tuple):
+#: The properties a tracker reports for an object in a frame, by name. Their values have no
+#: fixed type: a TraX tracker sends text, a Python tracker any object, and the stored results
+#: read back as numbers, or as text where a value is not a number.
+ObjectProperties = dict[str, Any]
+
+
+class ObjectStatus(tuple[Region, ObjectProperties]):
     """Tuple-like immutable container for an object state."""
 
     __slots__ = ()
     _fields = ("region", "properties")
 
-    def __new__(cls, region: Region, properties: dict) -> "ObjectStatus":
+    def __new__(cls, region: Region, properties: ObjectProperties) -> "ObjectStatus":
         if not isinstance(region, Region):
             raise TypeError("ObjectStatus.region must be a Region")
         if not isinstance(properties, dict):
             raise TypeError("ObjectStatus.properties must be a dict")
-        return tuple.__new__(cls, (region, properties))
+        return super().__new__(cls, (region, properties))
 
     @property
     def region(self) -> Region:
         return self[0]
 
     @property
-    def properties(self) -> dict:
+    def properties(self) -> ObjectProperties:
         return self[1]
 
     @classmethod
-    def _make(cls, iterable: Iterable) -> "ObjectStatus":
+    def _make(cls, iterable: Iterable[Any]) -> "ObjectStatus":
         region, properties = iterable
         return cls(region, properties)
 
-    def _asdict(self) -> OrderedDict:
+    def _asdict(self) -> OrderedDict[str, Any]:
         return OrderedDict(zip(self._fields, self))
 
     def _replace(self, **kwargs: Any) -> "ObjectStatus":
@@ -549,27 +556,27 @@ class ObjectStatus(tuple):
         )
 
 
-class ObjectQuery(tuple):
+class ObjectQuery(tuple[Region, ObjectProperties, int]):
     """Tuple-like immutable container for an object query."""
 
     __slots__ = ()
     _fields = ("state", "properties", "offset")
 
-    def __new__(cls, state: Region, properties: dict, offset: int) -> "ObjectQuery":
+    def __new__(cls, state: Region, properties: ObjectProperties, offset: int) -> "ObjectQuery":
         if not isinstance(state, Region):
             raise TypeError("ObjectQuery.state must be a Region")
         if not isinstance(properties, dict):
             raise TypeError("ObjectQuery.properties must be a dict")
         if not isinstance(offset, int):
             raise TypeError("ObjectQuery.offset must be an int")
-        return tuple.__new__(cls, (state, properties, offset))
+        return super().__new__(cls, (state, properties, offset))
 
     @property
     def state(self) -> Region:
         return self[0]
 
     @property
-    def properties(self) -> dict:
+    def properties(self) -> ObjectProperties:
         return self[1]
 
     @property
@@ -577,11 +584,11 @@ class ObjectQuery(tuple):
         return self[2]
 
     @classmethod
-    def _make(cls, iterable: Iterable) -> "ObjectQuery":
+    def _make(cls, iterable: Iterable[Any]) -> "ObjectQuery":
         state, properties, offset = iterable
         return cls(state, properties, offset)
 
-    def _asdict(self) -> OrderedDict:
+    def _asdict(self) -> OrderedDict[str, Any]:
         return OrderedDict(zip(self._fields, self))
 
     def _replace(self, **kwargs: Any) -> "ObjectQuery":
@@ -592,7 +599,12 @@ class ObjectQuery(tuple):
         )
 
 
-class FrameResult(tuple):
+# Objects passed to or returned from a tracker runtime: a list (multi-object) or a
+# single ObjectStatus (single-object).
+FrameObjects = list[ObjectStatus] | ObjectStatus
+
+
+class FrameResult(tuple[FrameObjects, float]):
     """Tuple-like immutable container for per-frame tracker output."""
 
     __slots__ = ()
@@ -607,7 +619,7 @@ class FrameResult(tuple):
         if not all(isinstance(o, ObjectStatus) for o in objects):
             raise TypeError("FrameResult.objects must contain only ObjectStatus")
         
-        return tuple.__new__(cls, (objects, float(time)))
+        return super().__new__(cls, (objects, float(time)))
 
     @property
     def objects(self) -> FrameObjects:
@@ -618,11 +630,11 @@ class FrameResult(tuple):
         return self[1]
 
     @classmethod
-    def _make(cls, iterable: Iterable) -> "FrameResult":
+    def _make(cls, iterable: Iterable[Any]) -> "FrameResult":
         objects, time = iterable
         return cls(objects, time)
 
-    def _asdict(self) -> OrderedDict:
+    def _asdict(self) -> OrderedDict[str, Any]:
         return OrderedDict(zip(self._fields, self))
 
     def _replace(self, **kwargs: Any) -> "FrameResult":
@@ -632,23 +644,24 @@ class FrameResult(tuple):
         )
 
 
-class RunResult(tuple):
-    """Tuple-like immutable container for full-run tracker output."""
+class RunResult(tuple[list[list[ObjectStatus]], list[float]]):
+    """Tuple-like immutable container for full-run tracker output: the status of every
+    query in every frame, indexed ``[query][frame]``, and the time of every frame."""
 
     __slots__ = ()
     _fields = ("objects", "times")
 
-    def __new__(cls, objects: list, times: list) -> "RunResult":
+    def __new__(cls, objects: list[list[ObjectStatus]], times: list[float]) -> "RunResult":
         if not isinstance(objects, list):
             raise TypeError("RunResult.objects must be a list")
         if not isinstance(times, list):
             raise TypeError("RunResult.times must be a list")
         if not all(isinstance(t, Real) for t in times):
             raise TypeError("RunResult.times must contain only real numbers")
-        return tuple.__new__(cls, (objects, [float(t) for t in times]))
+        return super().__new__(cls, (objects, [float(t) for t in times]))
 
     @property
-    def objects(self) -> list:
+    def objects(self) -> list[list[ObjectStatus]]:
         return self[0]
 
     @property
@@ -656,11 +669,11 @@ class RunResult(tuple):
         return self[1]
 
     @classmethod
-    def _make(cls, iterable: Iterable) -> "RunResult":
+    def _make(cls, iterable: Iterable[Any]) -> "RunResult":
         objects, times = iterable
         return cls(objects, times)
 
-    def _asdict(self) -> OrderedDict:
+    def _asdict(self) -> OrderedDict[str, Any]:
         return OrderedDict(zip(self._fields, self))
 
     def _replace(self, **kwargs: Any) -> "RunResult":
@@ -671,10 +684,6 @@ class RunResult(tuple):
 
 
 RunQueries = list[ObjectQuery]
-
-# Objects passed to or returned from a tracker runtime: a list (multi-object) or a
-# single ObjectStatus (single-object).
-FrameObjects = list[ObjectStatus] | ObjectStatus
 
 
 class TrackerRuntime(ABC):
@@ -811,12 +820,12 @@ class OnlineTrackerRuntime(TrackerRuntime):
 
         # Order the queries by offset and id
 
-        statuses = []
+        statuses: list[list[ObjectStatus]] = []
         # Initialize statuses with empty lists for each query
         for i in range(len(queries)):
             statuses.append([])
 
-        times = []
+        times: list[float] = []
 
         for i, frame in enumerate(frames):
             # Filter out objects appearing in the current frame

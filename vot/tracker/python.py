@@ -185,7 +185,7 @@ class PythonRuntime(OnlineTrackerRuntime):
     def _timeout_value(self) -> float | None:
         return None if self._timeout is None or self._timeout <= 0 else self._timeout
 
-    def _wait_message(self) -> dict:
+    def _wait_message(self) -> dict[str, Any]:
         assert self._result_queue is not None, "Worker queues not initialized; call _ensure_started() first"
         try:
             return self._result_queue.get(timeout=self._timeout_value())
@@ -195,7 +195,7 @@ class PythonRuntime(OnlineTrackerRuntime):
                 tracker=self.tracker
             ) from e
 
-    def _raise_worker_error(self, message: dict) -> None:
+    def _raise_worker_error(self, message: dict[str, Any]) -> None:
         details = message.get("traceback")
         error = message.get("error", "Unknown worker error")
         raise TrackerException(
@@ -244,7 +244,7 @@ class PythonRuntime(OnlineTrackerRuntime):
 
         self._multiobject = bool(message.get("multiobject", True))
 
-    def _send_task(self, task_type: str, frame: Frame, new: FrameObjects | None = None, properties: dict | None = None) -> tuple[FrameObjects, float]:
+    def _send_task(self, task_type: str, frame: Frame, new: FrameObjects | None = None, properties: dict[str, Any] | None = None) -> tuple[FrameObjects, float]:
         if new is None:
             converted_new = []
         else:
@@ -296,7 +296,7 @@ class PythonRuntime(OnlineTrackerRuntime):
             return status[0]
         return status
 
-    def initialize(self, frame: Frame, new: FrameObjects | None = None, properties: dict | None = None) -> tuple[FrameObjects, float]:
+    def initialize(self, frame: Frame, new: FrameObjects | None = None, properties: dict[str, Any] | None = None) -> tuple[FrameObjects, float]:
         self._ensure_started()
         # The return shape mirrors the shape of ``new``.
         input_is_list = isinstance(new, list)
@@ -322,7 +322,7 @@ class PythonRuntime(OnlineTrackerRuntime):
         status, elapsed = self._send_task("initialize", frame, new, properties)
         return self._mirror_output_shape(input_is_list, status), elapsed
 
-    def update(self, frame: Frame, new: FrameObjects | None = None, properties: dict | None = None) -> tuple[FrameObjects, float]:
+    def update(self, frame: Frame, new: FrameObjects | None = None, properties: dict[str, Any] | None = None) -> tuple[FrameObjects, float]:
         self._ensure_started()
         input_is_list = isinstance(new, list)
         if not self.multiobject and input_is_list:

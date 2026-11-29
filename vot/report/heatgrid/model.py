@@ -4,13 +4,16 @@ import dataclasses
 import math
 from dataclasses import dataclass
 from enum import Enum
-from typing import Callable
+from typing import Callable, TypeVar
 
 import numpy as np
 import numpy.typing as npt
 
 Array = npt.NDArray[np.float64]
 Mask = npt.NDArray[np.bool_]
+
+#: The element type of an array, for helpers that keep it.
+_Element = TypeVar("_Element", bound=np.generic)
 
 #: Level of the colour scale from which the text of a cell is dark instead of white.
 LIGHT_LEVEL = 0.7
@@ -112,7 +115,7 @@ class Panel:
         """The panel with the given rows and columns only."""
         window = np.ix_(rows, columns)
 
-        def part(array: npt.NDArray | None) -> npt.NDArray | None:
+        def part(array: npt.NDArray[_Element] | None) -> npt.NDArray[_Element] | None:
             return None if array is None else array[window]
 
         values = self.values[window]
@@ -156,7 +159,7 @@ class Chart:
 
     def take(self, columns: list[int], rows: list[int] | None = None) -> "Chart":
         """The chart with the given columns only and, if given, those rows of every panel."""
-        panels = []
+        panels: list[Panel] = []
         for panel in self.panels:
             kept_rows = list(range(len(panel.rows))) if rows is None else rows
             panels.append(panel.take(kept_rows, columns))

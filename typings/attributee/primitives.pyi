@@ -13,6 +13,10 @@ constructors return so that ``foo = Boolean(default=True)`` is typed ``bool``
 on the class — which matches what ``self.foo`` evaluates to after
 ``AttributeeMeta`` strips the descriptor and ``Attributee.__init__`` writes
 the coerced value into the instance dict.
+
+A default of None is kept as None, not coerced (see ``Attribute.__init__``),
+so ``String(default=None)`` is ``str | None`` and ``Float(default=None)`` is
+``float | None``.
 """
 
 from typing import Any, Callable, Mapping, Optional, Type, TypeVar, Union, overload
@@ -56,11 +60,22 @@ class Integer(Number):
 
 
 class Float(Number):
+    @overload
     def __new__(  # type: ignore[misc,override]
         cls,
         val_min: Optional[float] = ...,
         val_max: Optional[float] = ...,
-        default: Optional[float] = ...,
+        *,
+        default: None,
+        description: str = ...,
+        readonly: bool = ...,
+    ) -> Optional[float]: ...
+    @overload
+    def __new__(  # type: ignore[misc,override]
+        cls,
+        val_min: Optional[float] = ...,
+        val_max: Optional[float] = ...,
+        default: float = ...,
         description: str = ...,
         readonly: bool = ...,
     ) -> float: ...
@@ -78,16 +93,26 @@ class Boolean(Attribute):
 
 
 class String(Attribute):
+    @overload
     def __new__(  # type: ignore[misc]
         cls,
-        transformer: Optional[Callable[..., str]] = ...,
-        default: Optional[str] = ...,
+        transformer: Optional[Callable[[str, CoerceContext], str]] = ...,
+        *,
+        default: None,
+        description: str = ...,
+        readonly: bool = ...,
+    ) -> Optional[str]: ...
+    @overload
+    def __new__(  # type: ignore[misc]
+        cls,
+        transformer: Optional[Callable[[str, CoerceContext], str]] = ...,
+        default: str = ...,
         description: str = ...,
         readonly: bool = ...,
     ) -> str: ...
     def coerce(self, value: Any, context: Optional[CoerceContext] = ...) -> Optional[str]: ...
     @property
-    def transformer(self) -> Optional[Callable[..., str]]: ...
+    def transformer(self) -> Optional[Callable[[str, CoerceContext], str]]: ...
 
 
 class URL(String): ...

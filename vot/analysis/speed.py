@@ -68,11 +68,7 @@ class SpeedMetrics:
 
 def frame_time(trajectory: Trajectory, frame: int) -> float | None:
     """The ``time`` the tracker spent on a frame, in seconds, or ``None`` if none is stored."""
-    # With a frame index ``properties`` returns a dict; the check narrows the union.
     properties = trajectory.properties(frame)
-    if not isinstance(properties, dict):
-        return None
-
     value = properties.get("time")
     if value is None:
         return None

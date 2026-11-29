@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable
+from collections.abc import Hashable, Iterable
 from typing import Any, IO
 import io
 
@@ -206,7 +206,7 @@ def read_trajectory_binary(fp: IO[bytes]) -> list["Region"]:
     data_bytes: bytes = fp.read()
     cursor: int = 0
 
-    @cached(cache=LRUCache(maxsize=32))
+    @cached(cache=LRUCache[tuple[Hashable, ...], int](maxsize=32))
     def calcsize(format: str) -> int:
         """Calculate size of the struct format."""
         return struct.calcsize(format)

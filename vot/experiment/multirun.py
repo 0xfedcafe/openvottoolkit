@@ -9,8 +9,8 @@ from typing import Callable, Literal, overload
 from attributee import Boolean, Integer, Float, List, String
 
 from vot.experiment import Experiment
-from vot.tracker import (Tracker, Trajectory, ObjectQuery, ObjectStatus, OnlineTrackerRuntime,
-                         RunResult, TrackerException, TrackerRuntime)
+from vot.tracker import (Tracker, Trajectory, FrameObjects, ObjectQuery, ObjectStatus, OnlineTrackerRuntime,
+                         Results, RunResult, TrackerException, TrackerRuntime)
 from vot.dataset import Sequence
 from vot.region import Special, SpecialCode, calculate_overlap, is_special
 from vot.dataset.proxy import FrameMapSequence
@@ -72,7 +72,7 @@ class MultiRunExperiment(Experiment):
             return f"{sequence.name}_{object_id}_{repetition:03d}"
         return f"{sequence.name}_{repetition:03d}"
 
-    def scan(self, tracker: Tracker, sequence: Sequence) -> tuple:
+    def scan(self, tracker: Tracker, sequence: Sequence) -> tuple[bool, list[str], Results]:
         """Scan the results of the experiment for the given tracker and sequence.
 
         :param tracker: The tracker to be scanned.
@@ -85,7 +85,7 @@ class MultiRunExperiment(Experiment):
         
         results = self.results(tracker, sequence)
 
-        files = []
+        files: list[str] = []
         complete = True
         multiobject = self._check_multiobject(sequence)
 
@@ -224,8 +224,8 @@ class UnsupervisedExperiment(MultiRunExperiment):
         helper = MultiObjectHelper(sequence)
 
         # Generate object queries for all objects in the sequence
-        queries = []
-        queries_keys = []
+        queries: list[ObjectQuery] = []
+        queries_keys: list[str] = []
         for i in range(len(sequence)):
             for o in helper.new(i):
                 state = self._get_initialization(sequence, i, o)
@@ -236,9 +236,9 @@ class UnsupervisedExperiment(MultiRunExperiment):
 
             for i in range(1, self.repetitions+1):
 
-                trajectories = {}
+                trajectories: dict[str, Trajectory] = {}
 
-                times = []
+                times: list[float] = []
 
                 for o in helper.all(): 
                     trajectories[o] = Trajectory(len(sequence))
@@ -451,7 +451,7 @@ class SupervisedExperiment(MultiRunExperiment):
                 trajectory.write(results, name)
 
 
-def _ensure_single_status(status: object) -> ObjectStatus:
+def _ensure_single_status(status: FrameObjects) -> ObjectStatus:
     """Narrows ``ObjectStatus | list[ObjectStatus]`` to a single :class:`ObjectStatus`."""
     if isinstance(status, list):
         if len(status) != 1:

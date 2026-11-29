@@ -14,14 +14,14 @@ from vot.tracker import Tracker
 from vot.dataset import Sequence
 from vot.workspace import Storage
 from vot.report.common import ORDER_MARKS, format_value, read_resource, merge_repeats
-from vot.report import StyleManager, Plot, Table, VegaSpec
+from vot.report import ReportSections, StyleManager, Plot, Table, VegaSpec
 
 TRACKER_GROUP = "default"
 
 class Chunk(Container):
     """A container that does not add a newline after the content."""
 
-    def dumps(self) -> str:  # type: ignore[override]
+    def dumps(self) -> str:
         """Returns the LaTeX representation of the container."""
         return self.dumps_content()
 
@@ -60,7 +60,7 @@ def generate_symbols(container: Container | list[Any], trackers: list[Tracker]) 
 def generate_latex_document(
     trackers: list[Tracker],
     sequences: list[Sequence],
-    reports: dict[str, list[Any]],
+    reports: ReportSections,
     storage: Storage,
     multipart: bool = True,
     metadata: dict[str, Any] | None = None,

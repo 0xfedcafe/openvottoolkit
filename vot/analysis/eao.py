@@ -3,6 +3,7 @@
 from typing import Sequence as TSequence, Any
 
 import numpy as np
+import numpy.typing as npt
 
 from attributee import Integer
 
@@ -43,7 +44,7 @@ class EAOScoreBase(TrackerSeparableAnalysis):
         """Return the dependencies of the analysis."""
         return (self.eaocurve,)
 
-    def _mean(self, interval: Any) -> float:
+    def _mean(self, interval: list[float] | npt.NDArray[np.floating[Any]]) -> float:
         """The mean of the curve over the interval."""
         return float(np.mean(interval))
 

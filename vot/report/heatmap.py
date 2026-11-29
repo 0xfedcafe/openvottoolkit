@@ -26,7 +26,7 @@ from vot.analysis.failurestates import MOTION_WINDOW, StateCounts, StateEdges, T
 from vot.dataset import Sequence
 from vot.experiment import Experiment
 from vot.region.shapes import region_extent
-from vot.report import SeparableReport, Plot as ReportPlot, PlotOutput, VegaSpec, Coverage
+from vot.report import SeparableReport, Element, Plot as ReportPlot, PlotOutput, VegaSpec, Coverage
 from vot.report.failurerates import SIZE_AXIS, Bins, Categories, RateCharts, RateRules
 from vot.report.heatgrid import Chart, Panel, Scale, figure, vega_spec
 from vot.tracker import Tracker
@@ -107,15 +107,15 @@ class _TrackerHeatmap(SeparableReport):
 
         return [sequence for sequence in sequences if wanted(sequence) and has_results(sequence)]
 
-    def _pair(self, identifier: str, kind: str, chart: Chart) -> list:
+    def _pair(self, identifier: str, kind: str, chart: Chart) -> list[Element]:
         """A heatmap as its Vega-Lite spec and its matplotlib twin."""
         live = VegaSpec(identifier, vega_spec(chart, self.scheme), kind=kind)
         static = _FigurePlot(identifier, figure(chart, self.scheme), kind=kind)
         return [live, static]
 
-    def _pairs(self, heatmaps: list[tuple[str, str, Chart]]) -> list:
+    def _pairs(self, heatmaps: list[tuple[str, str, Chart]]) -> list[Element]:
         """Builds both versions of every chart: the Vega-Lite spec and the matplotlib figure."""
-        items: list = []
+        items: list[Element] = []
         for identifier, kind, chart in heatmaps:
             items += self._pair(identifier, kind, chart)
         return items
@@ -191,7 +191,7 @@ class FailureHeatmap(_TrackerHeatmap):
         return value, "%.*f" % (self.decimals, value)
 
     async def perexperiment(self, experiment: Experiment, trackers: list[Tracker],
-                            sequences: list[Sequence]) -> list:
+                            sequences: list[Sequence]) -> list[Element | Coverage]:
         from vot.analysis.failures import CrashCount, FailureCount
         from vot.experiment.multirun import SupervisedExperiment
 
@@ -262,7 +262,7 @@ class FailureHeatmap(_TrackerHeatmap):
         """The heatmap of one count, with a band per category."""
         decimals = max(self.decimals, 0)
 
-        panels = []
+        panels: list[Panel] = []
         for category, members in categories:
             rows = [[round(value, decimals) for value in grid[tracker.reference]] for tracker in members]
             panels.append(Panel(category, [tracker.label for tracker in members], np.array(rows, dtype=float)))
@@ -363,7 +363,7 @@ class FailureRateHeatmap(_TrackerHeatmap):
         return RateRules(minimum=self.minimum, attempts=self.attempts, cannot_start=self.cannot_start)
 
     async def perexperiment(self, experiment: Experiment, trackers: list[Tracker],
-                            sequences: list[Sequence]) -> list:
+                            sequences: list[Sequence]) -> list[Element | Coverage]:
         from vot.analysis.failurestates import FailureStates
         from vot.experiment.multirun import SupervisedExperiment
 
@@ -380,7 +380,7 @@ class FailureRateHeatmap(_TrackerHeatmap):
             return []
 
         sizes, motions = len(bins.size) + 1, len(bins.motion) + 1
-        counts = {}
+        counts: dict[str, StateCounts] = {}
         for row, tracker in enumerate(trackers):
             per_sequence = [results[row, column] for column in range(len(kept))]
             counts[tracker.reference] = StateCounts.summed(per_sequence, sizes, motions)
@@ -389,7 +389,7 @@ class FailureRateHeatmap(_TrackerHeatmap):
         return items + [self._coverage(experiment, kept)]
 
     def _items(self, experiment: str, categories: Categories, counts: dict[str, StateCounts], bins: Bins,
-               sequences: int) -> list:
+               sequences: int) -> list[Element]:
         """All heatmaps of an experiment, each as a Vega-Lite spec plus its matplotlib twin."""
         charts = RateCharts(categories, counts, bins, self._rules(), self.filled, self.window, sequences)
 

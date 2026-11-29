@@ -287,7 +287,7 @@ class RateCharts:
 
     def _tracker_panels(self, row: Callable[[StateCounts], Row]) -> list[Panel]:
         """A panel per category with a row per tracker."""
-        panels = []
+        panels: list[Panel] = []
 
         for category, members in self._categories:
             rows = [row(self._counts[tracker.reference]) for tracker in members]
@@ -314,7 +314,7 @@ class RateCharts:
         shown, blocked = np.zeros(shape, dtype=bool), np.zeros(shape, dtype=bool)
 
         for row, bins in enumerate(groups):
-            able = []
+            able: list[StateCounts] = []
             for tracker in members:
                 counts = self._counts[tracker.reference]
                 crashed = float(counts.crashed_size[bins].sum())

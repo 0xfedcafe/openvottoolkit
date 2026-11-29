@@ -98,7 +98,7 @@ class Trajectory(object):
         return results.exists(name + ".bin") or results.exists(name + ".txt")
 
     @classmethod
-    def gather(cls, results: Results, name: str) -> list:
+    def gather(cls, results: Results, name: str) -> list[str]:
         """Returns a list of files that are part of the trajectory.
 
         :param results: Results storage
@@ -182,9 +182,9 @@ class Trajectory(object):
         """
         # Typed as ``Region``: other subclasses are assigned later.
         self._regions: list[Region] = [Special(SpecialCode.UNKNOWN)] * length
-        self._properties: dict = dict()
+        self._properties: dict[str, list[Any]] = dict()
 
-    def set(self, frame: int, region: Region, properties: dict | None = None) -> None:
+    def set(self, frame: int, region: Region, properties: dict[str, Any] | None = None) -> None:
         """Sets the region for the given frame.
 
         :param frame: Frame index

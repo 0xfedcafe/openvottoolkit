@@ -2,8 +2,8 @@
 import os
 import re
 import math
-from collections.abc import Iterator
-from typing import Any
+from collections.abc import Iterable, Iterator, Mapping
+from typing import Any, TypeVar
 
 from attributee import Integer, Nested, String, List
 
@@ -11,11 +11,14 @@ from vot.experiment import Experiment
 from vot.dataset import Sequence
 from vot.tracker import Tracker
 from vot.report import ScatterPlot, LinePlot, Plot as ReportPlot, Table, SeparableReport, Report, TrackerSorter
-from vot.analysis import Measure, Point, Plot as AnalysisPlot, Curve, Sorting, Axes, Analysis
+from vot.analysis import Measure, Point, Plot as AnalysisPlot, Curve, Sorting, Axes, Analysis, Result
+from vot.utilities.data import Grid
 
 #: Names of the marks of the three best values in a column of the measures table: CSS
 #: classes in the HTML report and commands in the LaTeX one.
 ORDER_MARKS = {1: "first", 2: "second", 3: "third"}
+
+_Item = TypeVar("_Item")
 
 def read_resource(name: str) -> str:
     """Reads a resource file from the package directory.
@@ -30,13 +33,13 @@ def per_tracker(a: Analysis) -> bool:
     """Returns true if the analysis is per-tracker."""
     return a.axes == Axes.TRACKERS
 
-def _iter_measures(descriptions: list) -> Iterator[tuple[int, Measure]]:
+def _iter_measures(descriptions: Iterable[Result | None]) -> Iterator[tuple[int, Measure]]:
     """Yields ``(index, description)`` for each non-None :class:`Measure` description."""
     for i, description in enumerate(descriptions):
         if isinstance(description, Measure):
             yield i, description
 
-def extract_measures_table(trackers: list[Tracker], results: dict) -> Table:
+def extract_measures_table(trackers: list[Tracker], results: Mapping[Experiment, Mapping[Analysis, Grid | None]]) -> Table:
     """Extracts a table of measures from the results. The table is a list of lists,
     where each list is a column. The first column is the tracker name, the second column
     is the measure name, and the rest of the columns are the values for each tracker.
@@ -46,9 +49,9 @@ def extract_measures_table(trackers: list[Tracker], results: dict) -> Table:
     :param results: Dictionary of results. It is a dictionary of dictionaries, where the first key is the experiment, and the second key is the analysis. The value is a list of results for each tracker.
     :type results: dict
     """
-    table_header = [[], [], []]
-    table_data = dict()
-    column_order = []
+    table_header: list[list[Any]] = [[], [], []]
+    table_data: dict[Tracker, list[Any]] = dict()
+    column_order: list[Sorting] = []
 
     for experiment, eresults in results.items():
         for analysis, aresults in eresults.items():
@@ -75,7 +78,7 @@ def extract_measures_table(trackers: list[Tracker], results: dict) -> Table:
                 for i, description in _iter_measures(descriptions):
                     table_data[tracker].append(values[i] if not values is None else None)
 
-    table_order = []
+    table_order: list[dict[Tracker, int | None] | None] = []
 
     for i, order in enumerate(column_order):
         if order not in (Sorting.ASCENDING, Sorting.DESCENDING):
@@ -86,7 +89,7 @@ def extract_measures_table(trackers: list[Tracker], results: dict) -> Table:
         values = [(v[i], k) for k, v in table_data.items() if _has_value(v[i])]
         values = sorted(values, key=lambda x: x[0], reverse=(order == Sorting.DESCENDING))
 
-        ranks: dict = {tracker: None for tracker in table_data}
+        ranks: dict[Tracker, int | None] = {tracker: None for tracker in table_data}
         j = 0
         value = None
 
@@ -106,7 +109,8 @@ def _has_value(value: Any) -> bool:
         return False
     return not (isinstance(value, float) and math.isnan(value))
 
-def extract_plots(trackers: list[Tracker], results: dict, order: list[int] | None = None) -> dict:
+def extract_plots(trackers: list[Tracker], results: Mapping[Experiment, Mapping[Analysis, Grid]],
+                  order: list[int] | None = None) -> dict[Experiment, list[tuple[str, ReportPlot]]]:
     """Extracts plots from the results, grouped by experiment.
 
     :param trackers: List of trackers.
@@ -116,11 +120,11 @@ def extract_plots(trackers: list[Tracker], results: dict, order: list[int] | Non
 
     :returns: A dict mapping each experiment to a list of ``(title, plot)`` tuples.
     :rtype: dict"""
-    plots = dict()
+    plots: dict[Experiment, list[tuple[str, ReportPlot]]] = dict()
     j = 0
 
     for experiment, eresults in results.items():
-        experiment_plots = list()
+        experiment_plots: list[tuple[str, ReportPlot]] = list()
         for analysis, aresults in eresults.items():
             descriptions = analysis.describe()
 
@@ -185,13 +189,13 @@ def format_value(data: object) -> str:
         return "%.3f" % data
     return str(data)
 
-def merge_repeats(objects: list[object]) -> list[tuple]:
+def merge_repeats(objects: list[_Item]) -> list[tuple[_Item, int]]:
     """Merges repeated objects in a list into a list of tuples (object, count)."""
     
     if not objects:
         return []
 
-    repeats = []
+    repeats: list[tuple[_Item, int]] = []
     previous = objects[0]
     count = 1
 
@@ -243,7 +247,7 @@ class StackAnalysesTable(Report):
                          "included, and each table lands in its experiment's section "
                          "instead of the merged Overview.")
 
-    async def generate(self, experiments: list["Experiment"], trackers: list["Tracker"], sequences: list["Sequence"]) -> dict:
+    async def generate(self, experiments: list["Experiment"], trackers: list["Tracker"], sequences: list["Sequence"]) -> dict[str, list[Table]]:
 
         if self.experiments:
             experiments = [e for e in experiments if re.search(self.experiments, e.identifier)]
@@ -253,7 +257,7 @@ class StackAnalysesTable(Report):
 
         assert len(sequences) > 0, "No sequences found for quality plot"
 
-        results = dict()
+        results: dict[Experiment, dict[Analysis, Grid | None]] = dict()
 
         order = self.sort(experiments, trackers, sequences)
 
@@ -308,7 +312,7 @@ class SequenceSpeedPlots(SeparableReport):
         if results is None:
             return []
 
-        plots = []
+        plots: list[ReportPlot] = []
         for s, sequence in enumerate(sequences):
             plot = SpeedPlot("fps_%s_%s" % (experiment.identifier, sequence.name), self.smooth)
 
@@ -355,7 +359,7 @@ class SequenceFailureCurvePlots(SeparableReport):
                  (1, "Cumulative failures", "failures"),
                  (2, "Cumulative crashes", "crashes")]
 
-        plots = []
+        plots: list[ReportPlot] = []
         for s, sequence in enumerate(sequences):
             for index, ylabel, tag in specs:
                 plot = LinePlot(
@@ -393,7 +397,7 @@ class SequenceOverlapPlots(SeparableReport):
         if results is None:
             return []
 
-        plots = []
+        plots: list[ReportPlot] = []
         
         for s, sequence in enumerate(sequences):
             plot = LinePlot("overlap_%s_%s" % (experiment.identifier, sequence.name), "Frame", "Overlap", (0, len(sequence)), (0, 1), None, kind="Overlap")

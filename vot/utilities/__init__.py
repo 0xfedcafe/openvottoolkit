@@ -25,7 +25,13 @@ from class_registry.entry_points import EntryPointClassRegistry
 
 from vot.utilities.io import open_utf8
 
-def import_class(classpath: str) -> typing.Type:
+if typing.TYPE_CHECKING:
+    from tqdm import tqdm as ProgressBar
+
+_Item = typing.TypeVar("_Item")
+
+
+def import_class(classpath: str) -> type[typing.Any]:
     """Import a class from a string by importing parent packages.
 
     :param classpath: String representing a canonical class name with all parent packages.
@@ -71,7 +77,7 @@ def flip(size: tuple[Number, Number]) -> tuple[Number, Number]:
     :returns: The flipped size tuple."""
     return (size[1], size[0])
 
-def flatten(nested_list: list) -> list:
+def flatten(nested_list: typing.Iterable[typing.Iterable[_Item]]) -> list[_Item]:
     """Flattens a nested list.
 
     :param nested_list: The nested list to flatten.
@@ -106,7 +112,7 @@ class Progress(object):
         silent = get_logger().level > logging.INFO
 
         if not silent:
-            self._bar = tqdm(disable=None, # type: ignore[arg-type]
+            self._bar: "ProgressBar[typing.Any] | None" = tqdm(disable=None, # type: ignore[arg-type]
                 bar_format=" {desc:20.20} |{bar}| {percentage:3.0f}% [{elapsed}<{remaining}]", file=sys.stdout, leave=False)
             self._bar.desc = description
             self._bar.total = total
@@ -216,7 +222,7 @@ def read_properties(filename: str, delimiter: str = '=') -> dict[str, str]:
         return {}
     matcher = re.compile("^([a-zA-Z0-9_\\-.]+) *{} *(.*)$".format(delimiter))
     with open(filename, mode='r', newline='', encoding='utf-8') as pfile:
-        properties = dict()
+        properties: dict[str, str] = dict()
         for line in pfile.readlines():
             groups = matcher.match(line.strip())
             if not groups:
@@ -423,7 +429,10 @@ def format_size(num: float, suffix: str = "B") -> str:
         num /= 1024.0
     return f"{num:.1f}Yi{suffix}"
 
-def singleton(class_: typing.Callable[..., typing.Any]) -> typing.Callable[..., typing.Any]:
+_Instance = typing.TypeVar("_Instance")
+
+
+def singleton(class_: typing.Callable[..., _Instance]) -> typing.Callable[..., _Instance]:
     """Singleton decorator for classes.
 
     :param class_: Class to decorate
@@ -438,8 +447,8 @@ def singleton(class_: typing.Callable[..., typing.Any]) -> typing.Callable[..., 
 
         a = MyClass()
     """
-    instances: dict[typing.Callable[..., typing.Any], typing.Any] = {}
-    def getinstance(*args: typing.Any, **kwargs: typing.Any) -> typing.Any:
+    instances: dict[typing.Callable[..., _Instance], _Instance] = {}
+    def getinstance(*args: typing.Any, **kwargs: typing.Any) -> _Instance:
         """Returns the singleton instance of the class.
 
         If the instance does not exist, it is created.
@@ -565,7 +574,7 @@ class Timer(object):
         else:
             print('Elapsed: %.4fs' % elapsed)
 
-class Registry(ClassRegistry):
+class Registry(ClassRegistry[typing.Any]):
     """A class registry for storing classes with a fallback to entry point registry.
 
     Keys are annotated as ``Any``: ``class_registry`` types them as ``Hashable`` up to
@@ -602,7 +611,7 @@ class Registry(ClassRegistry):
                 pass
         
         # By default use the entry point mechanism
-        self._entry_point = EntryPointClassRegistry(group="vot_" + group, attr_name=attr_name)
+        self._entry_point: EntryPointClassRegistry[typing.Any] = EntryPointClassRegistry(group="vot_" + group, attr_name=attr_name)
 
     def __missing__(self, key: typing.Any) -> type:
         """Attempts to load a class from the entry point registry if it is not found in
@@ -662,6 +671,13 @@ class Registry(ClassRegistry):
         order of :meth:`classes`."""
         return iter(self._registered().items())
 
+#: Builds extra constructor arguments from the resolution context.
+ExtraArguments = typing.Callable[[typing.Any], Mapping[str, typing.Any]]
+
+#: Tells if a class or an object fits the resolution context.
+ResolverCheck = typing.Callable[[typing.Any, typing.Any], bool]
+
+
 class ObjectResolver(object):
     """Resolves objects from a registry by name, instantiating them with optional checks.
 
@@ -669,8 +685,8 @@ class ObjectResolver(object):
     ``class_check`` / ``object_check`` callables validate the class and the instance against
     the resolution context."""
 
-    def __init__(self, registry: ClassRegistry, extra_arguments: typing.Callable | None = None,
-                class_check: typing.Callable | None = None, object_check: typing.Callable | None = None) -> None:
+    def __init__(self, registry: ClassRegistry[typing.Any], extra_arguments: ExtraArguments | None = None,
+                class_check: ResolverCheck | None = None, object_check: ResolverCheck | None = None) -> None:
         """Initializes the object resolver.
 
         :param registry: Registry of classes

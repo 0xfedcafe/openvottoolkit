@@ -92,14 +92,14 @@ class PythonCrashHelper(object):
             return matches[-1]
         return None
 
-def convert_frame(frame: Frame, channels: list) -> dict:
+def convert_frame(frame: Frame, channels: list[str]) -> dict[str, FileImage]:
     """Converts a frame to a dictionary of Trax images.
 
     :param frame: The frame to be converted.
     :param channels: The list of channels to be converted.
 
     :returns: A dictionary of Trax images."""
-    tlist = dict()
+    tlist: dict[str, FileImage] = dict()
 
     for channel in channels:
         image = frame.filename(channel)
@@ -148,11 +148,15 @@ def convert_traxregion(region: TraxRegion) -> Region:
     raise TraxException("Unknown region type {}".format(getattr(region, "type", type(region))))
 
 
-def convert_objects(objects: FrameObjects | None) -> list:
+#: Objects in the form of the TraX client: each region with its properties.
+TraxObjects = list[tuple[TraxRegion, dict[str, Any]]]
+
+
+def convert_objects(objects: FrameObjects | Region | None) -> TraxObjects:
     """Converts the polymorphic ``FrameObjects`` input shape to the
     ``[(TraxRegion, properties_dict), ...]`` form expected by the Trax client.
 
-    :param objects: List of :class:`ObjectStatus`, a single one, or ``None``.
+    :param objects: List of :class:`ObjectStatus`, a single one, a bare :class:`Region`, or ``None``.
 
     :returns: List of ``(TraxRegion, properties_dict)`` tuples.
     """
@@ -166,7 +170,7 @@ def convert_objects(objects: FrameObjects | None) -> list:
     return [(convert_region(objects), dict())]
 
 
-def convert_traxstatus(status: list) -> list[ObjectStatus]:
+def convert_traxstatus(status: TraxObjects) -> list[ObjectStatus]:
     """Converts a Trax client ``[(TraxRegion, properties), ...]`` status into a list of
     :class:`ObjectStatus` (inverse of :func:`convert_objects`)."""
     return [ObjectStatus(convert_traxregion(region), properties) for region, properties in status]
@@ -218,7 +222,7 @@ class TrackerProcess(object):
     stopping and communication with the process.
     """
     
-    def __init__(self, command: str, envvars: dict | None = None, timeout: int = 30, log: bool = False, socket: bool = False) -> None:
+    def __init__(self, command: str, envvars: dict[str, str] | None = None, timeout: int = 30, log: bool = False, socket: bool = False) -> None:
         """Initializes a new tracker process.
 
         :param command: The command to run the tracker.
@@ -507,7 +511,7 @@ class TraxTrackerRuntime(OnlineTrackerRuntime):
         timeout: int = 30,
         linkpaths: Any | None = None,
         paths: Any | None = None,
-        envvars: dict | None = None,
+        envvars: dict[str, str] | None = None,
         arguments: Any | None = None,
         socket: bool = False,
         restart: bool = False,
@@ -558,7 +562,7 @@ class TraxTrackerRuntime(OnlineTrackerRuntime):
             envvars[pathvar] = os.pathsep.join(linkpaths)
         envvars["TRAX"] = "1"
 
-        self._envvars: dict = envvars
+        self._envvars: dict[str, str] = envvars
 
     @property
     def tracker(self) -> Tracker:
@@ -635,7 +639,7 @@ class TraxTrackerRuntime(OnlineTrackerRuntime):
         self,
         frame: Frame,
         new: FrameObjects | None = None,
-        properties: dict | None = None,
+        properties: dict[str, Any] | None = None,
     ) -> tuple[FrameObjects, float]:
         """Initializes the tracker. This method is used to initialize the tracker. It
         starts the tracker process if it is not running yet.
@@ -677,7 +681,7 @@ class TraxTrackerRuntime(OnlineTrackerRuntime):
         self,
         frame: Frame,
         new: FrameObjects | None = None,
-        properties: dict | None = None,
+        properties: dict[str, Any] | None = None,
     ) -> tuple[FrameObjects, float]:
         """Updates the tracker. This method is used to update the tracker state with a
         new frame.

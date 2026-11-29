@@ -10,7 +10,8 @@ from __future__ import annotations
 import os
 
 from abc import abstractmethod, ABC
-from typing import Any, Mapping, Iterator, Callable, NamedTuple, TypeVar, overload
+from collections.abc import Hashable
+from typing import Mapping, Iterator, Callable, NamedTuple, TypeVar, overload
 
 from PIL.Image import Image
 import numpy as np
@@ -186,7 +187,7 @@ class Frame(object):
         return channelobj.frame(self._index)
 
     def objects(self) -> list[str]:
-        """Returns the list of objects in the frame.
+        """Returns the list of objects in the sequence, also those absent in this frame.
 
         :returns: List of object ids
         :rtype: list[str]"""
@@ -789,7 +790,7 @@ class SequenceData(NamedTuple):
 
 from vot import config
 
-@cached(LRUCache(maxsize=config.sequence_cache_size))
+@cached(LRUCache[tuple[Hashable, ...], SequenceData](maxsize=config.sequence_cache_size))
 def _cached_loader(sequence: "BasedSequence") -> SequenceData:
     """Loads the sequence data from the sequence object.
 
@@ -885,14 +886,12 @@ class BasedSequence(Sequence):
         return Frame(self, index)
 
     def objects(self, index: int | None = None) -> list[str]:
-        """Returns a list of object ids in the sequence.
+        """Returns a list of object ids in the sequence. With an index the list is the
+        same, as in the official toolkit: every object, also in frames where it is absent.
 
         :returns: List of object ids
         :rtype: list[str]"""
-        data = self.__preload()
-        if index is None:
-            return list(data.objects.keys())
-        return [o for o, states in data.objects.items() if states[index] is not None]
+        return list(self.__preload().objects.keys())
 
     @overload
     def object(self, oid: str, index: None = None) -> list[Region] | None: ...
@@ -1159,8 +1158,7 @@ class InMemorySequence(Sequence):
         return self._groundtruth[index]
 
     def objects(self, index: int | None = None) -> list[str]:
-        """Returns a list of object ids. If the index is specified, only the objects
-        that are present in the frame with the specified index are returned.
+        """Returns a list of object ids, the same with or without an index.
 
         Since only single object sequences are supported, the only object id that is returned is "object".
 

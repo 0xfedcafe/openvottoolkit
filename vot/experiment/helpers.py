@@ -13,7 +13,7 @@ def _objectstart(sequence: Sequence, id: str) -> int:
     trajectory = sequence.object(id)
     if trajectory is None:
         raise RegionException(f"Unknown object id {id!r} in sequence {sequence.name}")
-    visibility = [x is None or is_special(x) for x in trajectory]
+    visibility = [is_special(x) for x in trajectory]
     if False not in visibility:
         raise RegionException(f"Object {id!r} is never visible in sequence {sequence.name}")
     return visibility.index(False)

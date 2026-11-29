@@ -56,7 +56,7 @@ class Storage(ABC):
         pass
 
     @abstractmethod
-    def write(self, name: str, binary: bool = False) -> typing.IO:
+    def write(self, name: str, binary: bool = False) -> typing.IO[typing.Any]:
         """Opens the given file entry for writing, returns opened handle.
 
         :param name: File name.
@@ -67,7 +67,7 @@ class Storage(ABC):
         pass
 
     @abstractmethod
-    def read(self, name: str, binary: bool = False) -> typing.IO | None:
+    def read(self, name: str, binary: bool = False) -> typing.IO[typing.Any] | None:
         """Opens the given file entry for reading, returns opened handle.
 
         :param name: File name.
@@ -154,7 +154,7 @@ class NullStorage(Storage):
         """Returns a string representation of the storage object."""
         return "<Null storage>"
 
-    def write(self, name: str, binary: bool = False) -> typing.IO:
+    def write(self, name: str, binary: bool = False) -> typing.IO[typing.Any]:
         """Opens the given file entry for writing, returns opened handle."""
         if binary:
             return open(os.devnull, "wb")
@@ -172,7 +172,7 @@ class NullStorage(Storage):
         :rtype: list"""
         return []
 
-    def read(self, name: str, binary: bool = False) -> typing.IO | None:
+    def read(self, name: str, binary: bool = False) -> typing.IO[typing.Any] | None:
         """Opens the given file entry for reading, returns opened handle.
 
         :returns: Returns None.
@@ -272,7 +272,7 @@ class LocalStorage(FilesystemStorage):
         :rtype: list"""
         return self._list_entries(os.path.isdir)
 
-    def write(self, name: str, binary: bool = False) -> typing.IO:
+    def write(self, name: str, binary: bool = False) -> typing.IO[typing.Any]:
         """Opens the given file entry for writing, returns opened handle.
 
         :param name: File name.
@@ -290,7 +290,7 @@ class LocalStorage(FilesystemStorage):
         else:
             return open(full, mode="w", newline="", encoding="utf-8")
 
-    def read(self, name: str, binary: bool = False) -> typing.IO | None:
+    def read(self, name: str, binary: bool = False) -> typing.IO[typing.Any] | None:
         """Opens the given file entry for reading, returns opened handle.
 
         :param name: File name.
@@ -386,7 +386,7 @@ class LocalStorage(FilesystemStorage):
         return path
 
 
-class Cache(cachetools.Cache):
+class Cache(cachetools.Cache[typing.Any, typing.Any]):
     """Persistent cache, extends the cache from cachetools package by storing cached
     objects (using picke serialization) to the underlying storage."""
 
@@ -491,5 +491,6 @@ class Cache(cachetools.Cache):
         :rtype: bool"""
         if not isinstance(key, (str, tuple)):
             return False
-        filename = self._filename(key)
-        return super().__contains__(key) or self._storage.isdocument(filename)
+        cache_key = typing.cast(CacheKey, key)
+        filename = self._filename(cache_key)
+        return super().__contains__(cache_key) or self._storage.isdocument(filename)

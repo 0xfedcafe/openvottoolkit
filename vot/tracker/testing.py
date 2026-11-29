@@ -1,6 +1,6 @@
 """Runs a tracker on a sequence to check its integration (the ``vot test`` command)."""
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import matplotlib.pylab as plt
 from matplotlib import get_backend
@@ -16,6 +16,10 @@ from vot.tracker import ObjectStatus, TrackerRuntime, TrackerException, ObjectQu
 from vot.utilities import normalize_path
 from vot.utilities.draw import MatplotlibDrawHandle
 
+if TYPE_CHECKING:
+    from matplotlib.axes import Axes
+    from matplotlib.backend_bases import KeyEvent
+
 
 def run_tracker_test(runtime: TrackerRuntime, visualize: bool = False, sequence: str | None = None, ignore: list[str] | None = None) -> None:
     """Run a test for a tracker."""
@@ -26,7 +30,7 @@ def run_tracker_test(runtime: TrackerRuntime, visualize: bool = False, sequence:
     figure = None
     axes = None
 
-    def visualize_state(axes, frame: Frame, reference: list[Region | None], state: FrameObjects) -> None:
+    def visualize_state(axes: "Axes", frame: Frame, reference: list[Region | None], state: FrameObjects) -> None:
         """Visualize the frame and the state of the tracker."""
         assert handle is not None, "visualize_state() called without an initialised draw handle"
         axes.clear()
@@ -56,7 +60,7 @@ def run_tracker_test(runtime: TrackerRuntime, visualize: bool = False, sequence:
 
         context: dict[str, Any] = {"continue": True}
 
-        def on_press(event) -> None:
+        def on_press(event: "KeyEvent") -> None:
             """Callback for key press event."""
             if event.key == 'q':
                 context["continue"] = False
@@ -138,7 +142,7 @@ def run_tracker_test(runtime: TrackerRuntime, visualize: bool = False, sequence:
 
             # Run tracker in batch mode
 
-            queries = []
+            queries: list[ObjectQuery] = []
             for i in range(len(seq)):
                 frame = seq.frame(i)
                 queries.extend([ObjectQuery(r, {}, i) for x in helper.new(i) if (r := frame.object(x)) is not None])

@@ -5,7 +5,6 @@ from copy import copy
 from abc import ABC, abstractmethod
 
 import numpy as np
-import numpy.typing as npt
 import cv2
 
 from vot.region import Region, ConversionException

@@ -7,7 +7,6 @@
 HTML report.
 """
 
-from collections.abc import MutableMapping
 from dataclasses import dataclass, field
 from typing import Iterator
 
@@ -22,7 +21,7 @@ from vot.experiment.multistart import AnchorSpan, MultiStartExperiment
 from vot.region import Region, SpecialCode, is_special
 from vot.region.shapes import Mask
 from vot.report import SeparableReport, Video
-from vot.report.annotation import AnnotatedObjectVideo
+from vot.report.annotation import AnnotatedObjectVideo, ImageCache
 from vot.report.overlay import GROUNDTRUTH_COLOR, OverlayVideo, Regions, track_colors
 from vot.report.videowriter import VideoWriterFFmpeg
 from vot.tracker import Tracker
@@ -162,10 +161,10 @@ class PreviewOptions:
 @dataclass
 class FrameMarks:
     """Video frames at which something happened to the tracker of a single-tracker video."""
-    failures: set[int] = field(default_factory=set)
-    crashes: set[int] = field(default_factory=set)
-    losses: set[int] = field(default_factory=set)     # an empty mask was reported
-    cached: set[int] = field(default_factory=set)     # a realtime runtime replayed its answer
+    failures: set[int] = field(default_factory=set[int])
+    crashes: set[int] = field(default_factory=set[int])
+    losses: set[int] = field(default_factory=set[int])     # an empty mask was reported
+    cached: set[int] = field(default_factory=set[int])     # a realtime runtime replayed its answer
 
     def show(self, video: AnnotatedObjectVideo) -> None:
         """Has the video draw a running tally of every kind of mark that occurs."""
@@ -218,7 +217,7 @@ class AnnotatedPreview:
     A video shared by several trackers names each of them; a video of one tracker shows
     running tallies of its failures instead."""
 
-    def __init__(self, experiment: Experiment, options: PreviewOptions, frame_cache: MutableMapping) -> None:
+    def __init__(self, experiment: Experiment, options: PreviewOptions, frame_cache: ImageCache) -> None:
         self._options = options
         self._frame_cache = frame_cache
         self._trajectories = Trajectories(experiment)
@@ -401,7 +400,7 @@ class OverlayPreview:
     def _add_trackers(self, video: OverlayVideo, trackers: list[Tracker], sequence: Sequence, objects: list[str],
                       stored: list[int], truth: dict[str, Regions]) -> None:
         size = sequence.size
-        bounds = (int(size[0]), int(size[1])) if size is not None and len(size) == 2 else None
+        bounds = (int(size[0]), int(size[1]))
         colors = track_colors(trackers, len(objects))
         frames = range(len(sequence))
 
@@ -487,7 +486,7 @@ class PreviewVideos(SeparableReport):
 
         # Overlapping videos decode each frame once: the cache holds the longest sequence.
         longest = max((len(sequence) for sequence in sequences), default=0)
-        frame_cache: MutableMapping = LRUCache(maxsize=max(longest, IMAGE_CACHE_FRAMES))
+        frame_cache: ImageCache = LRUCache(maxsize=max(longest, IMAGE_CACHE_FRAMES))
         annotated = AnnotatedPreview(experiment, self._options(), frame_cache)
 
         videos: list[Video] = []

@@ -166,7 +166,7 @@ class Measure(Result):
     """
 
     def __init__(self, name: str, abbreviation: str | None = None, minimal: float | None = None, \
-        maximal: float | None = None, direction: Sorting = Sorting.UNSORTABLE) -> None:
+        maximal: float | None = None, direction: Sorting | None = Sorting.UNSORTABLE) -> None:
         """Constructor for Measure class.
 
             name {str} -- Name of the measure, used in reports
@@ -175,7 +175,7 @@ class Measure(Result):
             Can be used to define a shorter text representation. (default: {None})
             minimal {float | None} -- Minimal value of the measure. If None, then the measure is not bounded from below. (default: {None})
             maximal {float | None} -- Maximal value of the measure. If None, then the measure is not bounded from above. (default: {None})
-            direction {Sorting} -- Direction of sorting. If Sorting.UNSORTABLE, then the measure is not sortable. (default: {Sorting.UNSORTABLE})
+            direction {Sorting | None} -- Direction of sorting. If Sorting.UNSORTABLE or None, then the measure is not sortable. (default: {Sorting.UNSORTABLE})
         """
 
         super().__init__(name, abbreviation)

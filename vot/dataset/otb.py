@@ -154,7 +154,7 @@ def _load_sequence(metadata: SequenceMetadata) -> SequenceData:
     channels: dict[str, PatternFileListChannel] = {}
     groundtruth: list[Region] = []
 
-    attributes = metadata.get("attributes", {})
+    attributes: _Entry = metadata.get("attributes", {})
 
     channels["color"] = PatternFileListChannel(os.path.join(metadata["path"], "img", "%%0%dd.jpg" % attributes.get("zeros", 4)),
         start=attributes.get("start", 1), end=attributes.get("stop", None))

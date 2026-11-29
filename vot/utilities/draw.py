@@ -1,7 +1,7 @@
 """Drawing utilities for visualizing results."""
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from io import BytesIO
 from matplotlib import colors
@@ -136,7 +136,7 @@ class DrawHandle(object):
         region.draw(self)
         return self
 
-    def image(self, image: npt.NDArray | Image.Image, offset: tuple[int, int] | None = None) -> "DrawHandle":
+    def image(self, image: npt.NDArray[Any] | Image.Image, offset: tuple[int, int] | None = None) -> "DrawHandle":
         """Draws an image at the given offset."""
         return self
 
@@ -164,7 +164,7 @@ class DrawHandle(object):
         self.polygon([(left, top), (right, top), (right, bottom), (left, bottom)])
         return self
 
-    def mask(self, mask: npt.NDArray, offset: tuple[int, int] = (0, 0)) -> "DrawHandle":
+    def mask(self, mask: npt.NDArray[Any], offset: tuple[int, int] = (0, 0)) -> "DrawHandle":
         """Draws a mask."""
         return self
 
@@ -187,7 +187,7 @@ class MatplotlibDrawHandle(DrawHandle):
             self._axis.set_ylim(top=0, bottom=self._size[1])
 
 
-    def image(self, image: npt.NDArray | Image.Image, offset: tuple[int, int] | None = None) -> "DrawHandle":
+    def image(self, image: npt.NDArray[Any] | Image.Image, offset: tuple[int, int] | None = None) -> "DrawHandle":
         """Draws an image at the given offset."""
 
         if offset is None:
@@ -234,9 +234,9 @@ class MatplotlibDrawHandle(DrawHandle):
         self._axis.plot(x, y, markeredgecolor=self._color.rgba(), markeredgewidth=self._width, linewidth=0)
         return self
 
-    def mask(self, mask: npt.NDArray, offset: tuple[int, int] = (0, 0)) -> "DrawHandle":
+    def mask(self, mask: npt.NDArray[Any], offset: tuple[int, int] = (0, 0)) -> "DrawHandle":
         """Draws a mask."""
-        if mask is None or mask.size == 0:
+        if mask.size == 0:
             return self
         xlim = self._axis.get_xlim()
         ylim = self._axis.get_ylim()
@@ -264,7 +264,7 @@ class ImageDrawHandle(DrawHandle):
     This handle is used for drawing to a Pillow image.
     """
 
-    def __init__(self, image: npt.NDArray | Image.Image, color: ColorLike = (1, 0, 0), width: int = 1, fill: bool = False) -> None:
+    def __init__(self, image: npt.NDArray[Any] | Image.Image, color: ColorLike = (1, 0, 0), width: int = 1, fill: bool = False) -> None:
         """Initializes a new instance of the ImageDrawHandle class."""
         super().__init__(color, width, fill)
         if isinstance(image, np.ndarray):
@@ -274,7 +274,7 @@ class ImageDrawHandle(DrawHandle):
         self._handle = ImageDraw.Draw(self._image, 'RGBA')
 
     @property
-    def array(self) -> npt.NDArray:
+    def array(self) -> npt.NDArray[np.uint8]:
         """Returns the image as a numpy array."""
         return np.asarray(self._image)
 
@@ -283,7 +283,7 @@ class ImageDrawHandle(DrawHandle):
         """Returns a snapshot of the current image."""
         return self._image.copy()
 
-    def image(self, image: npt.NDArray | Image.Image, offset: tuple[int, int] | None = None) -> "DrawHandle":
+    def image(self, image: npt.NDArray[Any] | Image.Image, offset: tuple[int, int] | None = None) -> "DrawHandle":
         """Draws an image at the given offset."""
         if isinstance(image, np.ndarray):
             if image.dtype == np.float32 or image.dtype == np.float64:
@@ -329,7 +329,7 @@ class ImageDrawHandle(DrawHandle):
             self._handle.ellipse((x - 2, y - 2, x + 2, y + 2), outline=color, width=self._width)
         return self
 
-    def mask(self, mask: npt.NDArray, offset: tuple[int, int] = (0, 0)) -> "DrawHandle":
+    def mask(self, mask: npt.NDArray[Any], offset: tuple[int, int] = (0, 0)) -> "DrawHandle":
         """Draws a mask."""
         if mask.size == 0:
             return self

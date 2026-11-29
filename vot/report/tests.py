@@ -57,7 +57,7 @@ class TestMeasuresTableColumns(unittest.TestCase):
 
         present, absent = analysis(), analysis()
         table = extract_measures_table(typing.cast(typing.Any, ["a", "b"]),
-                                       {"baseline": {present: [(0.5,), (0.7,)], absent: None}})
+                                       typing.cast(typing.Any, {"baseline": {present: [(0.5,), (0.7,)], absent: None}}))
 
         self.assertEqual(table.header[1], [present])
         self.assertEqual(table.data, {"a": [0.5], "b": [0.7]})
@@ -79,7 +79,7 @@ class TestMeasuresTable(unittest.TestCase):
         analysis = MagicMock()
         analysis.axes = Axes.TRACKERS
         analysis.describe.return_value = (Measure("Score", "S", minimal=0, maximal=1, direction=direction),)
-        results = {"baseline": {analysis: [(value,) for value in values]}}
+        results = typing.cast(typing.Any, {"baseline": {analysis: [(value,) for value in values]}})
 
         trackers = typing.cast(typing.Any, self.TRACKERS)
         ranks = extract_measures_table(trackers, results).order[0]
@@ -325,7 +325,7 @@ class TestFailureHeatmap(unittest.TestCase):
         chart = report._chart("Failures", [("Correlation", [t])], ["5", "8"], {"kcf": [1.0, 3.0]})
         plot = report._pair("id", "Failures heatmap", chart)[1]
 
-        self.assertIsInstance(plot, Plot)
+        assert isinstance(plot, Plot)
         buffer = io.StringIO()
         plot.save(buffer, "SVG")
         self.assertIn("svg", buffer.getvalue()[:512].lower())
@@ -1316,8 +1316,9 @@ class TestFailureRateReports(_ThreeTrackerWorkspace):
         from vot.report.heatmap import FailureRateHeatmap
 
         configuration = ReportConfiguration(index=[dict(type="failure_rate_heatmap", minimum=7)])
-        self.assertIsInstance(configuration.index[0], FailureRateHeatmap)
-        self.assertEqual(configuration.index[0].minimum, 7)
+        report = configuration.index[0]
+        assert isinstance(report, FailureRateHeatmap)
+        self.assertEqual(report.minimum, 7)
 
     def test_totals_agree_with_the_failure_counts(self):
         from vot.analysis.failures import CrashCount, FailureCount

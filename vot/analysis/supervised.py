@@ -306,7 +306,7 @@ class EAOScore(EAOScoreBase):
 
     eaocurve = Include(EAOCurve)
 
-    def _mean(self, interval: Any) -> float:
+    def _mean(self, interval: list[float] | npt.NDArray[np.floating[Any]]) -> float:
         """The mean of the curve, skipping NaN. The curve is NaN at lengths that no run
         contributes to: past the longest run of a tracker that never failed."""
         return float(np.nanmean(interval))

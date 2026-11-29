@@ -55,7 +55,7 @@ class Stack(Attributee, Serializable):
     """
 
     title = String(default="Stack")
-    dataset = String(default=None)
+    dataset: str | None = String(default=None)
     url = String(default="")
     deprecated = Boolean(default=False)
     experiments = Map(Object(experiment_resolver))
@@ -67,6 +67,10 @@ class Stack(Attributee, Serializable):
     def name(self) -> str | None:
         """Returns the name of the stack."""
         return getattr(self, "_name", None)
+
+    @name.setter
+    def name(self, name: str) -> None:
+        self._name = name
 
     def __iter__(self) -> Iterator[Experiment]:
         """Iterates over experiments in the stack."""
@@ -117,7 +121,7 @@ def list_integrated_stacks() -> Mapping[str, str]:
 
     from pathlib import Path
 
-    stacks = {}
+    stacks: dict[str, str] = {}
     root = Path(os.path.join(os.path.dirname(__file__)))
 
     for stack_path in root.rglob("*.yaml"):

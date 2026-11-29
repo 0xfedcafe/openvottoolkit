@@ -2,6 +2,7 @@
 
 import math
 from dataclasses import dataclass
+from typing import TypedDict
 
 import matplotlib
 import numpy as np
@@ -10,6 +11,14 @@ from matplotlib.figure import Figure
 from matplotlib.patches import FancyBboxPatch, Patch
 
 from .model import CROSS, GRID_COLUMNS, STATE_COLOURS, CellState, Chart, Layout, Panel
+
+
+class _AxisTitle(TypedDict):
+    """Keyword arguments of an axis or band title, for Matplotlib's text."""
+
+    fontsize: float
+    fontweight: str
+    color: str
 
 
 @dataclass(frozen=True)
@@ -132,7 +141,7 @@ class FigureChart:
     def _legend(self, figure: Figure) -> None:
         """Explains the cells without a value, under the panels."""
         style = self._style
-        handles = []
+        handles: list[Patch] = []
 
         for state, note in self._chart.notes().items():
             blocked = state is CellState.BLOCKED
@@ -145,8 +154,8 @@ class FigureChart:
                           frameon=False, fontsize=style.legend_font, handlelength=1.5, handleheight=1.1,
                           columnspacing=2.5)
 
-    def _axis_title(self, font: float) -> dict:
-        return dict(fontsize=font, fontweight="bold", color=self._style.muted)
+    def _axis_title(self, font: float) -> _AxisTitle:
+        return _AxisTitle(fontsize=font, fontweight="bold", color=self._style.muted)
 
     # -- layouts -------------------------------------------------------------------------
 

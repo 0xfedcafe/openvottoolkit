@@ -22,6 +22,7 @@ from .base import (Command, add_experiments_filter, add_sequences_filter, add_wo
                    load_workspace, names_filter, resolve_trackers, sequences_directory, trackers_or_stored)
 
 if TYPE_CHECKING:
+    from vot.dataset import Sequence
     from vot.tracker import Tracker
     from vot.workspace import Workspace
 
@@ -149,7 +150,7 @@ class ConfigureCommand(Command):
         print("")
         print("Use stack name 'custom' to initialize workspace with a custom stack and edit it manually.")
 
-    def _stack_configuration(self, workspace: str, stack: str) -> dict | None:
+    def _stack_configuration(self, workspace: str, stack: str) -> dict[str, Any] | None:
         """The workspace configuration for a stack, ``None`` if the stack does not exist."""
         from vot.stack import resolve_stack
 
@@ -237,7 +238,7 @@ class EvaluateCommand(Command):
         return [experiment for name, experiment in workspace.stack.experiments.items() if name in names]
 
     @staticmethod
-    def _sequences(workspace: "Workspace", selection: str | None) -> list:
+    def _sequences(workspace: "Workspace", selection: str | None) -> list["Sequence"]:
         """The sequences to run on: those named in the selection, or the whole dataset."""
         sequences = list(workspace.dataset)
         if not selection:
@@ -454,7 +455,7 @@ class PackCommand(Command):
         return archive_name
 
     @staticmethod
-    def _manifest(workspace: "Workspace", tracker: "Tracker", moment: datetime) -> dict:
+    def _manifest(workspace: "Workspace", tracker: "Tracker", moment: datetime) -> dict[str, Any]:
         """What the archive says about the tracker and the environment it was run in."""
         return dict(
             identifier=tracker.identifier,

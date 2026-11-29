@@ -41,7 +41,7 @@ def _read_data(metadata: dict[str, Any]) -> SequenceData:
     tags: dict[str, Any] = {}
     values: dict[str, Any] = {}
 
-    base = metadata["root"]
+    base: str = metadata["root"]
 
     channels["color"] = load_channel(os.path.join(base, "%08d.jpg"))
     metadata["channel.default"] = "color"

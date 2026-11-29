@@ -10,7 +10,8 @@ If you ever need the raw descriptor for introspection, use ``cast()`` or fall
 back to the runtime types via ``# type: ignore``.
 """
 
-from typing import Any, Callable as _PyCallable, Dict, List as _PyList, Mapping, Optional, Tuple as _PyTuple, Type, TypeVar, overload
+import builtins
+from typing import Any, Mapping, Optional, Type, TypeVar, overload
 
 from .primitives import Boolean as Boolean
 from .primitives import Enumeration as Enumeration
@@ -37,7 +38,8 @@ _T = TypeVar("_T")
 
 
 class AttributeException(Exception):
-    def __init__(self, *args: object) -> None: ...
+    # ``object`` here is the ``attributee.object`` submodule, imported above.
+    def __init__(self, *args: builtins.object) -> None: ...
 
 
 class AttributeParseException(AttributeException):
@@ -89,7 +91,22 @@ class _NestedFactory:
 
     The real attributee ``Nested`` is a class — runtime ``isinstance`` checks
     against ``Nested`` still work because at runtime there is no stub.
+
+    ``coerce`` returns ``None`` for ``None``, so a field with ``default=None`` is
+    ``None`` until it is set.
     """
+    @overload
+    def __call__(
+        self,
+        acls: Type[_T],
+        override: Optional[Mapping[str, Any]] = ...,
+        create: bool = ...,
+        *,
+        default: None,
+        description: str = ...,
+        readonly: bool = ...,
+    ) -> _T | None: ...
+    @overload
     def __call__(
         self,
         acls: Type[_T],

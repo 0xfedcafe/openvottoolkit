@@ -6,10 +6,9 @@ import inspect
 import threading
 import datetime
 import collections
-import collections.abc
 import types
 import hashlib
-from asyncio import wait, ensure_future
+from asyncio import Future, wait, ensure_future
 from asyncio.futures import wrap_future
 
 import numpy as np
@@ -19,6 +18,7 @@ import yaml
 from matplotlib.figure import Figure
 from matplotlib.axes import Axes as PlotAxes
 import matplotlib.colors as colors
+from typing_extensions import NotRequired
 
 from attributee import Attributee, Object, Nested, String, Callable, Integer, List
 from attributee.io import Serializable
@@ -28,7 +28,7 @@ from vot import get_logger
 from vot.dataset import Sequence, FrameList
 from vot.dataset.layout import DEFAULT_FPS
 from vot.tracker import Tracker
-from vot.utilities.draw import Color
+from vot.utilities.draw import Color, ColorLike
 from vot.utilities import class_fullname, arg_hash
 from vot.utilities import Registry, ObjectResolver
 
@@ -37,6 +37,8 @@ if typing.TYPE_CHECKING:
     from vot.workspace import Workspace
     from vot.workspace.storage import Storage
     from vot.analysis import Analysis
+    from vot.region import Region
+    from vot.utilities.data import Grid
 
 class Table(typing.NamedTuple):
     """A table of measures, one row per tracker."""
@@ -324,7 +326,7 @@ class Video(Element):
         last_error: BaseException | None = None
         try:
             failed_before_success: list[type] = []
-            for attempt, writer_cls in enumerate(candidates):
+            for writer_cls in candidates:
                 # Remove a partial file left by an earlier attempt.
                 if os.path.exists(tempname):
                     os.remove(tempname)
@@ -373,7 +375,7 @@ class VegaSpec(Element):
     report. Other backends ignore it; pair it with an equivalent :class:`Plot` for them.
     """
 
-    def __init__(self, identifier: str, spec: dict, kind: str | None = None) -> None:
+    def __init__(self, identifier: str, spec: dict[str, typing.Any], kind: str | None = None) -> None:
         """:param identifier: Identifier of the item (also the spec file stem).
         :param spec: The Vega-Lite specification as a dictionary.
         :param kind: Human-readable analysis subtype, used to group/filter items in the report."""
@@ -381,7 +383,7 @@ class VegaSpec(Element):
         self._spec = spec
 
     @property
-    def spec(self) -> dict:
+    def spec(self) -> dict[str, typing.Any]:
         """Returns the Vega-Lite specification dictionary."""
         return self._spec
 
@@ -398,6 +400,16 @@ class Coverage:
         :param sequences: Names of the sequences the item actually used."""
         self.experiment = experiment
         self.sequences = list(sequences)
+
+#: An item of a report section: a plot, a video, a table or a Vega-Lite spec, or a
+#: :class:`Coverage` marker until :func:`generate_document` collects it.
+ReportItem = Element | Table | Coverage
+
+#: The items of one section of a report.
+ReportSection = typing.Sequence[ReportItem]
+
+#: The sections of a report by name.
+ReportSections = typing.Mapping[str, ReportSection]
 
 class ScatterPlot(Plot):
     """A scatter plot."""
@@ -434,7 +446,8 @@ class ObjectVideo(Video):
 
     def __init__(self, identifier: str, frames: FrameList, fps: int = 10, traits: Traits = None) -> None:
         super().__init__(identifier, frames, fps=fps, traits=traits)
-        self._regions = {}
+        # The region of every key in every frame, or None where it has none.
+        self._regions: dict[typing.Hashable, list["Region | None"]] = {}
         # Styles pinned with :meth:`style`; other keys get the next free one.
         self._styles: dict[typing.Any, "PlotStyle"] = {}
         # None keeps the fill of the region style.
@@ -468,15 +481,16 @@ class ObjectVideo(Video):
         handle = ImageDrawHandle(self._load_image(frame))
 
         for key, regions in self._regions.items():
-            if regions[frame] is None:
+            region = regions[frame]
+            if region is None:
                 continue
 
-            region_style = dict(self._style(key).region_style())
+            region_style = self._style(key).region_style().copy()
             if self._fill is not None:
                 region_style["fill"] = self._fill
 
             handle.style(**region_style)
-            regions[frame].draw(handle)
+            region.draw(handle)
 
         return handle.array
 
@@ -497,9 +511,7 @@ def generate_serialized(trackers: list[Tracker], sequences: list[Sequence], resu
 
     for experiment, analyses in results.items():
         exp: dict[str, typing.Any] = dict(parameters=experiment.dump(), type=class_fullname(experiment))
-        exp["results"] = []
-        for _, data in analyses.items():
-            exp["results"].append(data)
+        exp["results"] = list(analyses.values())
         doc["results"][experiment.identifier] = exp
 
     if serializer == "json":
@@ -528,8 +540,8 @@ def configure_figure(traits: Traits = None) -> Figure:
         traits = []
     elif isinstance(traits, (str, int)):
         traits = [traits]
-    elif isinstance(traits, (list, tuple)):
-        traits = [trait for trait in traits]
+    else:
+        traits = list(traits)
 
     args: dict[str, typing.Any] = {}
 
@@ -542,18 +554,44 @@ def configure_figure(traits: Traits = None) -> Figure:
 
     return Figure(**args)
 
+#: An ``(r, g, b, a)`` colour with channels from 0 to 1, as Matplotlib takes it.
+RGBA = tuple[float, float, float, float]
+
+
+class LineStyle(typing.TypedDict):
+    """Keyword arguments of a line, for Matplotlib's ``plot``."""
+
+    linewidth: float
+    c: RGBA
+
+
+class PointStyle(typing.TypedDict):
+    """Keyword arguments of a point, for Matplotlib's ``scatter``."""
+
+    marker: str
+    c: list[RGBA]
+    s: NotRequired[float]
+
+
+class RegionStyle(typing.TypedDict):
+    """Keyword arguments of a region, for :meth:`DrawHandle.style`."""
+
+    color: ColorLike
+    fill: bool
+
+
 class PlotStyle(object):
     """A style for a plot."""
 
-    def line_style(self, opacity: float = 1.0) -> dict:
+    def line_style(self, opacity: float = 1.0) -> LineStyle:
         """Returns the style for a line."""
         raise NotImplementedError
 
-    def point_style(self) -> dict:
+    def point_style(self) -> PointStyle:
         """Returns the style for a point."""
         raise NotImplementedError
 
-    def region_style(self) -> dict:
+    def region_style(self) -> RegionStyle:
         """Returns the style for a region, used with DrawHandle."""
         raise NotImplementedError
 
@@ -591,7 +629,7 @@ class DefaultStyle(PlotStyle):
         """Returns this style's colormap entry as a :class:`Color`."""
         return Color.resolve(self.colormap(self._number % self.colormap.N))
 
-    def line_style(self, opacity: float = 1.0) -> dict:
+    def line_style(self, opacity: float = 1.0) -> LineStyle:
         """Returns the style for a line.
 
         :param opacity: The opacity of the line.
@@ -600,16 +638,16 @@ class DefaultStyle(PlotStyle):
         color = self._color()
         if opacity < 1:
             color = color.with_alpha(opacity)
-        return dict(linewidth=1, c=color.rgba())
+        return LineStyle(linewidth=1, c=color.rgba())
 
-    def point_style(self) -> dict:
+    def point_style(self) -> PointStyle:
         """Returns the style for a point."""
         marker = DefaultStyle.markers[self._number % len(DefaultStyle.markers)]
-        return dict(marker=marker, c=[self._color().rgba()])
+        return PointStyle(marker=marker, c=[self._color().rgba()])
 
-    def region_style(self) -> dict:
+    def region_style(self) -> RegionStyle:
         """Returns the style for a region, used with DrawHandle."""
-        return dict(color=self._color(), fill=True)
+        return RegionStyle(color=self._color(), fill=True)
 
 class Legend(object):
     """A legend for a plot."""
@@ -620,7 +658,7 @@ class Legend(object):
         :param style_factory: The style factory.
         :type style_factory: PlotStyleFactory
         """
-        self._mapping = collections.OrderedDict()
+        self._mapping: collections.OrderedDict[typing.Hashable, int] = collections.OrderedDict()
         self._counter = 0
         self._style_factory = style_factory
 
@@ -644,7 +682,7 @@ class Legend(object):
         """Returns the style for a number."""
         raise NotImplementedError
 
-    def keys(self) -> typing.KeysView:
+    def keys(self) -> typing.KeysView[typing.Hashable]:
         """Returns the keys of the legend."""
         return self._mapping.keys()
 
@@ -672,7 +710,7 @@ class StyleManager(Attributee):
     def __init__(self, **kwargs: typing.Any) -> None:
         """Initializes a new instance of the StyleManager class."""
         super().__init__(**kwargs)
-        self._legends = dict()
+        self._legends: dict[type, Legend] = dict()
 
     def __getitem__(self, key: typing.Hashable) -> PlotStyle:
         """Gets the style for the given key."""
@@ -802,7 +840,7 @@ class Report(Attributee):
 
         return hashlib.sha256(data.encode("utf-8")).hexdigest()[:8]
 
-    async def generate(self, experiments: list["Experiment"], trackers: list["Tracker"], sequences: list["Sequence"]) -> dict[str, typing.Any]:
+    async def generate(self, experiments: list["Experiment"], trackers: list["Tracker"], sequences: list["Sequence"]) -> ReportSections:
         raise NotImplementedError()
 
     async def process(self, analyses: list["Analysis"], experiment: "Experiment", trackers: list["Tracker"], sequences: list["Sequence"]) -> typing.Iterable[typing.Any]:
@@ -822,10 +860,7 @@ class Report(Attributee):
         Separate from :meth:`process` so that :class:`SeparableReport` never applies the
         transformers twice.
         """
-        if not isinstance(analyses, collections.abc.Iterable):
-            analyses = [analyses]
-
-        futures = []
+        futures: list[Future["Grid"]] = []
 
         for analysis in analyses:
             futures.append(wrap_future(analysis.commit(experiment, trackers, sequences)))
@@ -852,16 +887,16 @@ class SeparableReport(Report):
     Base class for all separable report generators.
     """
 
-    async def perexperiment(self, experiment: "Experiment", trackers: list["Tracker"], sequences: list["Sequence"]) -> typing.Any:
+    async def perexperiment(self, experiment: "Experiment", trackers: list["Tracker"], sequences: list["Sequence"]) -> ReportSection:
         raise NotImplementedError()
 
     def compatible(self, experiment: "Experiment") -> bool:
         raise NotImplementedError()
 
-    async def generate(self, experiments: list["Experiment"], trackers: list["Tracker"], sequences: list["Sequence"]) -> dict[str, typing.Any]:
+    async def generate(self, experiments: list["Experiment"], trackers: list["Tracker"], sequences: list["Sequence"]) -> ReportSections:
 
-        futures = []
-        texperiments = []
+        futures: list[Future[ReportSection]] = []
+        texperiments: list["Experiment"] = []
 
         for experiment in experiments:
 
@@ -878,7 +913,7 @@ class SeparableReport(Report):
 
         await wait(futures)
 
-        items = dict()
+        items: dict[str, ReportSection] = dict()
 
         for experiment, future in zip(texperiments, futures):
             items[experiment.identifier] = future.result()
@@ -914,7 +949,7 @@ def generate_document(workspace: "Workspace", trackers: list[Tracker], format: s
     from vot import config
     from vot.report.common import StackAnalysesTable, StackAnalysesPlots, SequenceSpeedPlots
 
-    def merge_tree(src: typing.Mapping[str, list], dest: dict[str, list]) -> None:
+    def merge_tree(src: ReportSections, dest: dict[str, list[ReportItem]]) -> None:
 
         for key, value in src.items():
             if not key in dest:        
@@ -942,7 +977,7 @@ def generate_document(workspace: "Workspace", trackers: list[Tracker], format: s
     with report.style:
 
         stack = workspace.stack
-        stack_experiments = typing.cast(typing.Mapping[str, "Experiment"], stack.experiments)
+        stack_experiments = stack.experiments
         experiments: list["Experiment"] = list(stack)
         sequences = list(workspace.dataset)
         
@@ -1001,7 +1036,7 @@ def generate_document(workspace: "Workspace", trackers: list[Tracker], format: s
 
                 progress.close()
 
-                reports = dict()
+                reports: dict[str, list[ReportItem]] = dict()
 
                 for future in futures:
                     if future.exception() is not None:
@@ -1021,7 +1056,7 @@ def generate_document(workspace: "Workspace", trackers: list[Tracker], format: s
 
         report_storage = workspace.storage.substorage("reports").substorage(name)
 
-        def only_plots(reports: typing.Mapping[str, list], storage: "Storage") -> None:
+        def only_plots(reports: ReportSections, storage: "Storage") -> None:
             """Filter out all non-plot items from the report and save them to storage.
 
             :param reports: The reports to filter.
@@ -1052,7 +1087,7 @@ def generate_document(workspace: "Workspace", trackers: list[Tracker], format: s
         # (from items that narrow the selection) are collected and removed here.
         coverage: dict[str, list[str]] = {}
         for section in reports.values():
-            kept = []
+            kept: list[ReportItem] = []
             for item in section:
                 if isinstance(item, Coverage):
                     names = coverage.setdefault(item.experiment, [])

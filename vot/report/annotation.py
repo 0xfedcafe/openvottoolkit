@@ -23,6 +23,9 @@ from vot.report import ObjectVideo, Traits
 Image = npt.NDArray[np.uint8]
 RGB = tuple[int, int, int]
 
+#: Decoded frames shared by the videos of a report, by ``(cache key, sequence frame)``.
+ImageCache = MutableMapping[tuple[str | None, int], Image]
+
 
 @dataclass(frozen=True)
 class AnnotationStyle:
@@ -125,7 +128,7 @@ class TextPainter:
 class Tally:
     """A running count of marked frames, e.g. of the failures up to the frame on screen."""
     name: str
-    frames: list[int] = field(default_factory=list)
+    frames: list[int] = field(default_factory=list[int])
 
     def __post_init__(self) -> None:
         self.frames = sorted(self.frames)
@@ -215,7 +218,7 @@ class AnnotatedObjectVideo(ObjectVideo):
 
     def __init__(self, identifier: str, frames: FrameList, fps: int = 10, traits: Traits = None,
                  label: str | None = None, abs_frames: list[int] | None = None,
-                 image_cache: MutableMapping | None = None, cache_key: str | None = None,
+                 image_cache: ImageCache | None = None, cache_key: str | None = None,
                  legend: bool = False, fill: bool | None = None,
                  style: AnnotationStyle = AnnotationStyle()) -> None:
         """Creates the video.

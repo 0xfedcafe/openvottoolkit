@@ -7,7 +7,7 @@ import typing
 from abc import abstractmethod
 from typing import Any, Callable, TYPE_CHECKING
 
-from attributee import Attributee, Object, Integer, Float, Nested, List, Boolean, String
+from attributee import Attributee, CoerceContext, Object, Integer, Float, Nested, List, Boolean, String
 
 from vot.tracker import TrackerException, ObjectStatus
 from vot.utilities import Progress, to_number, Registry, timestamp
@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from vot.workspace.storage import Storage, Results
     from vot.tracker import Tracker, TrackerRuntime
     from vot.analysis import Analysis
+    from vot.experiment.transformer import Transformer
 
 class RealtimeConfig(Attributee):
     """Config proxy for real-time experiment."""
@@ -35,14 +36,14 @@ class InjectConfig(Attributee):
     # Not implemented yet
     placeholder = Integer(default=1)
 
-def transformer_resolver(typename: str, context: Any, **kwargs: Any) -> Any:
+def transformer_resolver(typename: str, context: CoerceContext, **kwargs: Any) -> "Transformer":
     """Resolve a transformer from a string. If the transformer is not registered, it is
     imported as a class and instantiated with the provided arguments.
 
     :param typename: Name of the transformer
     :type typename: str
     :param context: Context of the resolver
-    :type context: Attributee
+    :type context: CoerceContext
 
     :returns: Resolved transformer
     :rtype: Transformer"""
@@ -67,14 +68,14 @@ def transformer_resolver(typename: str, context: Any, **kwargs: Any) -> Any:
         assert issubclass(transformer_class, Transformer)
         return transformer_class(cache=storage, **kwargs)
 
-def analysis_resolver(typename: str, context: Any, **kwargs: Any) -> Any:
+def analysis_resolver(typename: str, context: CoerceContext, **kwargs: Any) -> "Analysis":
     """Resolve an analysis from a string. If the analysis is not registered, it is
     imported as a class and instantiated with the provided arguments.
 
     :param typename: Name of the analysis
     :type typename: str
     :param context: Context of the resolver
-    :type context: Attributee
+    :type context: CoerceContext
 
     :returns: Resolved analysis
     :rtype: Analysis"""
@@ -132,6 +133,10 @@ class Experiment(Attributee):
         :returns: Storage to use for storing results
         :rtype: Storage"""
         return self._storage
+
+    @storage.setter
+    def storage(self, storage: "Storage") -> None:
+        self._storage = storage
 
     @property
     def identifier(self) -> str:
@@ -213,7 +218,7 @@ class Experiment(Attributee):
         raise NotImplementedError
 
     @abstractmethod
-    def scan(self, tracker: "Tracker", sequence: "Sequence") -> tuple:
+    def scan(self, tracker: "Tracker", sequence: "Sequence") -> tuple[bool, list[str], "Results"]:
         """Scan stored results for a given tracker and sequence.
 
         :param tracker: Tracker to scan results for
@@ -237,7 +242,7 @@ class Experiment(Attributee):
             return tracker.storage.results(tracker, self, sequence)
         return self._storage.results(tracker, self, sequence)
 
-    def log(self, identifier: str) -> typing.IO:
+    def log(self, identifier: str) -> typing.IO[str]:
         """Get a log file for the experiment.
 
         :param identifier: Identifier of the log
@@ -358,7 +363,7 @@ def run_experiment(
 
     logger = get_logger()
 
-    transformed = []
+    transformed: list["Sequence"] = []
     for sequence in sequences:
         transformed.extend(experiment.transform(sequence))
     sequences = transformed
