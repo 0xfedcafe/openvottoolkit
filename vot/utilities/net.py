@@ -14,6 +14,7 @@ import requests
 from vot import ToolkitException, get_logger
 
 HTTP_OK = 200
+HTTP_PARTIAL_CONTENT = 206
 
 #: Statuses of a temporary condition (rate limiting, server trouble) worth another try.
 TRANSIENT_STATUSES = frozenset({429, 500, 502, 503, 504})
@@ -254,7 +255,7 @@ class _Transfer:
 
             except requests.exceptions.RequestException as error:
                 if self._progress:
-                    response = self._resume()
+                    response = self._resume(sink, error)
                 else:
                     response = self._restart(sink, error)
 
@@ -283,12 +284,25 @@ class _Transfer:
             if self._callback:
                 self._callback(self._position, self._total)
 
-    def _resume(self) -> requests.Response:
-        """Asks for the rest of the file, from the position reached so far."""
+    def _resume(self, sink: _DownloadSink, error: Exception) -> requests.Response:
+        """Asks for the rest of the file, from the position reached so far. A server that
+        ignores the range sends the whole file, which then replaces what was received; any
+        other answer counts as a failed attempt."""
         get_logger().warning("Error when downloading file, trying to resume download")
 
         headers = {'Range': f'bytes={self._position}-'} if self._position > 0 else None
-        return self._request(headers)
+        response = self._request(headers)
+
+        if response.status_code == HTTP_PARTIAL_CONTENT:
+            return response
+
+        if response.status_code == HTTP_OK:
+            sink.reset()
+            self._position = 0
+            return response
+
+        response.close()
+        return self._restart(sink, error)
 
     def _restart(self, sink: _DownloadSink, error: Exception) -> requests.Response:
         """Asks for the file again from its start, as long as restarts are left."""
@@ -299,6 +313,10 @@ class _Transfer:
             raise NetworkException("Unable to download file {}".format(error))
 
         response = self._request()
+        if response.status_code != HTTP_OK:
+            response.close()
+            raise NetworkException("File not available (HTTP {}) for {}".format(response.status_code, self._url))
+
         sink.reset()
         self._position = 0
         return response

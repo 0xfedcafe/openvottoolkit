@@ -408,9 +408,20 @@ class TestDownload(unittest.TestCase):
     def test_broken_connection_resumes_where_it_stopped(self) -> None:
         from vot import get_logger
 
-        rest = _ScriptedResponse(chunks=(self.CONTENT[4:],))
+        # A server answers a range with 206 Partial Content and the rest of the file.
+        rest = _ScriptedResponse(206, chunks=(self.CONTENT[4:],))
         with self.assertLogs(get_logger(), "WARNING"):
             content, session, _ = self._download(self._file(break_after=1), rest)
+
+        self.assertEqual(content, self.CONTENT)
+        self.assertEqual(session.requests, [None, {"Range": "bytes=4-"}])
+
+    def test_a_server_that_ignores_the_range_sends_the_file_again(self) -> None:
+        from vot import get_logger
+
+        # 200 OK to a range is the whole file again: it replaces what came before.
+        with self.assertLogs(get_logger(), "WARNING"):
+            content, session, _ = self._download(self._file(break_after=1), self._file())
 
         self.assertEqual(content, self.CONTENT)
         self.assertEqual(session.requests, [None, {"Range": "bytes=4-"}])

@@ -324,7 +324,8 @@ def run_experiment(
 
     :param experiment: The experiment object
     :param tracker: The tracker object
-    :param sequences: List of sequences.
+    :param sequences: List of sequences; only those the experiment selects (see
+        :meth:`Experiment.select`) are run.
     :param force: Ignore the cached results, rerun all the experiments. Defaults to False.
     :param persist: Continue running even if exceptions were raised. Defaults to False.
 
@@ -364,7 +365,7 @@ def run_experiment(
     logger = get_logger()
 
     transformed: list["Sequence"] = []
-    for sequence in sequences:
+    for sequence in experiment.select(sequences):
         transformed.extend(experiment.transform(sequence))
     sequences = transformed
 

@@ -138,4 +138,4 @@ class ReferralExperiment(Experiment):
                 trajectory.write(results, name)
 
                 if callback is not None:
-                    callback(prompt_index / len(prompts))
+                    callback((prompt_index + 1) / len(prompts))

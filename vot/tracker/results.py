@@ -57,6 +57,14 @@ class Results(object):
             return self._storage.write(name, binary=True)
         return self._storage.write(name)
 
+    def delete(self, name: str) -> bool:
+        """Deletes the given file from the results storage.
+
+        :param name: File name
+
+        :returns: True if the file was deleted"""
+        return self._storage.delete(name)
+
     def find(self, pattern: str) -> list[str]:
         """Returns a list of files matching the given pattern in the results storage.
 
@@ -356,10 +364,17 @@ class Trajectory(object):
         if config.results_binary:
             with results.write(name + ".bin") as fp:
                 write_trajectory(fp, self._regions)
+            other = name + ".txt"
         else:
             with results.write(name + ".txt") as fp:
                 # write_trajectory_file(fp, self._regions)
                 write_trajectory(fp, self._regions)
+            other = name + ".bin"
+
+        # A file in the other format, from a run with the other setting, would be read
+        # instead of this one.
+        if results.exists(other):
+            results.delete(other)
 
         for k, v in self._properties.items():
             with results.write(name + "_" + k + ".value") as fp:

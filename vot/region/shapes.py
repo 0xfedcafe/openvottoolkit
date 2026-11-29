@@ -151,10 +151,11 @@ class Rectangle(Shape):
         if isinstance(region, Rectangle):
             return region.copy()
         elif isinstance(region, Polygon):
-            from vot.region.raster import bounds_polygon
-            bounds = bounds_polygon(region._points)
-
-            return Rectangle.from_2points(*bounds)
+            # The exact extent of the points, as the official toolkit gives it: not
+            # rounded to whole pixels.
+            xs = [x for x, _ in region.points()]
+            ys = [y for _, y in region.points()]
+            return Rectangle.from_2points(min(xs), min(ys), max(xs), max(ys))
         elif isinstance(region, Mask):
             left, top, right, bottom = region.bounds()
             if not region.mask.any():
@@ -268,8 +269,7 @@ class Polygon(Shape):
         if isinstance(region, Polygon):
             return region.copy()
         elif isinstance(region, Rectangle):
-            region_bounds = region.bounds()
-            return Polygon(Rectangle.populate_points(*region_bounds))
+            return Polygon(Rectangle.populate_points(*region.to_2points()))
         elif isinstance(region, Mask):
             from vot.region.raster import bounds_mask
 
