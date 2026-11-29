@@ -3,6 +3,7 @@
 import io
 import typing
 from collections.abc import Iterable
+from dataclasses import dataclass
 from threading import Condition, Thread
 
 from vot.utilities import timestamp
@@ -15,6 +16,17 @@ if typing.TYPE_CHECKING:
     from vot.dataset import Sequence, Frame
     from vot.region import Region
     from vot.utilities.draw import ImageDrawHandle
+
+
+@dataclass
+class _Playback:
+    """What a notebook player shows and does next, shared by its buttons and its loop."""
+
+    frame: int = 0
+    auto: bool = False                  # plays on by itself
+    alive: bool = True                  # the loop keeps running
+    region: "Region | None" = None      # the tracker's last region, if a tracker is run
+    restart: bool = False               # initialize the tracker again at frame 0
 
 
 def is_notebook() -> bool:
@@ -146,17 +158,17 @@ def visualize_tracker(tracker: "Tracker", sequence: "Sequence") -> None:
     button_next = widgets.Button(description="Next")
     button_play = widgets.Button(description="Run")
 
-    state = {"frame": 0, "auto": False, "alive": True, "region": None, "restart": False}
+    state = _Playback()
     condition = Condition()
 
     def update_image() -> None:
-        index = max(0, min(state["frame"], len(sequence) - 1))
+        index = max(0, min(state.frame, len(sequence) - 1))
         frame = sequence.frame(index)
 
         handle.image(_frame_image(frame))
         handle.style(color="green").region(frame.groundtruth())
-        if state["region"] is not None:
-            handle.style(color="red").region(state["region"])
+        if state.region is not None:
+            handle.style(color="red").region(state.region)
 
         image.value = _encode_image(handle)
         frame_label.value = "Frame: {}".format(index)
@@ -168,18 +180,18 @@ def visualize_tracker(tracker: "Tracker", sequence: "Sequence") -> None:
             "Visualization requires an online tracker runtime"
 
         try:
-            while state["alive"]:
-                if state["restart"]:
+            while state.alive:
+                if state.restart:
                     runtime.stop()
                     runtime = tracker.runtime()
                     assert isinstance(runtime, OnlineTrackerRuntime)
-                    state["frame"] = 0
-                    state["region"] = None
-                    state["restart"] = False
+                    state.frame = 0
+                    state.region = None
+                    state.restart = False
 
-                index = state["frame"]
+                index = state.frame
                 if index >= len(sequence):
-                    state["alive"] = False
+                    state.alive = False
                     break
 
                 if index == 0:
@@ -189,39 +201,39 @@ def visualize_tracker(tracker: "Tracker", sequence: "Sequence") -> None:
                 else:
                     objects, _ = runtime.update(sequence.frame(index))
 
-                state["region"] = _extract_region(objects)
+                state.region = _extract_region(objects)
                 update_image()
 
                 with condition:
-                    if state["frame"] >= len(sequence) - 1:
-                        state["auto"] = False
+                    if state.frame >= len(sequence) - 1:
+                        state.auto = False
 
-                    if state["auto"]:
+                    if state.auto:
                         condition.wait(timeout=0.05)
                     else:
                         condition.wait()
 
-                    if not state["alive"]:
+                    if not state.alive:
                         break
 
-                    if state["frame"] < len(sequence) - 1:
-                        state["frame"] += 1
+                    if state.frame < len(sequence) - 1:
+                        state.frame += 1
         finally:
             runtime.stop()
 
     def on_click(button: typing.Any) -> None:
         with condition:
             if button is button_next:
-                state["auto"] = False
+                state.auto = False
                 condition.notify()
             elif button is button_restart:
-                state["auto"] = False
-                state["restart"] = True
+                state.auto = False
+                state.restart = True
                 button_play.description = "Run"
                 condition.notify()
             elif button is button_play:
-                state["auto"] = not state["auto"]
-                button_play.description = "Stop" if state["auto"] else "Run"
+                state.auto = not state.auto
+                button_play.description = "Stop" if state.auto else "Run"
                 condition.notify()
 
     button_next.on_click(on_click)
@@ -271,13 +283,13 @@ def visualize_results(experiment: "Experiment", sequence: "Sequence", trackers: 
     button_next = widgets.Button(description="Next")
     button_play = widgets.Button(description="Run")
 
-    state = {"frame": 0, "auto": False, "alive": True}
+    state = _Playback()
     condition = Condition()
 
     colors = ["red", "blue", "orange", "purple", "yellow"]
 
     def update_image() -> None:
-        index = max(0, min(state["frame"], len(sequence) - 1))
+        index = max(0, min(state.frame, len(sequence) - 1))
         frame = sequence.frame(index)
 
         handle.image(_frame_image(frame))
@@ -293,37 +305,37 @@ def visualize_results(experiment: "Experiment", sequence: "Sequence", trackers: 
         frame_label.value = "Frame: {}".format(index)
 
     def run() -> None:
-        while state["alive"]:
+        while state.alive:
             update_image()
 
             with condition:
-                if state["frame"] >= len(sequence) - 1:
-                    state["auto"] = False
+                if state.frame >= len(sequence) - 1:
+                    state.auto = False
 
-                if state["auto"]:
+                if state.auto:
                     condition.wait(timeout=0.05)
                 else:
                     condition.wait()
 
-                if not state["alive"]:
+                if not state.alive:
                     break
 
-                if state["frame"] < len(sequence) - 1:
-                    state["frame"] += 1
+                if state.frame < len(sequence) - 1:
+                    state.frame += 1
 
     def on_click(button: typing.Any) -> None:
         with condition:
             if button is button_next:
-                state["auto"] = False
+                state.auto = False
                 condition.notify()
             elif button is button_restart:
-                state["auto"] = False
-                state["frame"] = 0
+                state.auto = False
+                state.frame = 0
                 button_play.description = "Run"
                 condition.notify()
             elif button is button_play:
-                state["auto"] = not state["auto"]
-                button_play.description = "Stop" if state["auto"] else "Run"
+                state.auto = not state.auto
+                button_play.description = "Stop" if state.auto else "Run"
                 condition.notify()
 
     button_next.on_click(on_click)

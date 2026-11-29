@@ -1,7 +1,6 @@
 """Unit tests for the dataset layout, preparation, statistics and common modules."""
 
 import logging
-import os
 import shutil
 import subprocess
 import tempfile
@@ -22,7 +21,7 @@ def setUpModule() -> None:
         pass
 
 from vot.dataset import load_sequence
-from vot.dataset import layout, common
+from vot.dataset import common
 from vot.dataset.layout import (DEFAULT_FRAME_MASK, GROUNDTRUTH_FILE, LIST_FILE, METADATA_FILE,
                                 SequenceList, channel_keys, frame_filename, image_size,
                                 list_image_files, read_metadata, write_metadata)

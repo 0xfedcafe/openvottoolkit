@@ -9,7 +9,6 @@ import tempfile
 from types import TracebackType
 
 from vot import log_debug
-from vot.region import Region, Mask, Rectangle, Point, Polygon
 from vot.region.io import parse_region
 from vot.tracker import Tracker, TrackerException, TrackerRuntime, ObjectQuery, ObjectStatus, RunQueries, RunResult
 from vot.dataset import Frame

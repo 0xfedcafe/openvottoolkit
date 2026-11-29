@@ -6,6 +6,8 @@ http://cvlab.hanyang.ac.kr/tracker_benchmark/datasets.html.
 """
 
 import os
+from typing import TypedDict
+
 import six
 
 from vot import get_logger
@@ -24,7 +26,19 @@ _OTB50_SUBSET = ["Basketball", "Biker", "Bird1", "BlurBody", "BlurCar2", "BlurFa
     "Singer2", "Skating1", "Skating2_1", "Skating2_2", "Skiing", "Soccer", "Surfer", "Sylvester", "Tiger2",
     "Trellis", "Walking", "Walking2", "Woman"]
 
-_SEQUENCES = {
+
+class _Entry(TypedDict, total=False):
+    """What the table says about one sequence; only ``attributes`` is always given."""
+
+    attributes: list[str]
+    base: str           # folder of the images, if another sequence's
+    groundtruth: str    # groundtruth file, if not groundtruth_rect.txt
+    start: int          # first and last frame, if not the whole folder
+    stop: int
+    zeros: int          # digits of the image names, if not 4
+
+
+_SEQUENCES: dict[str, _Entry] = {
     "Basketball": {"attributes": ["IV", "OCC", "DEF", "OPR", "BC"]},
     "Biker": {"attributes": ["SV", "OCC", "MB", "FM", "OPR", "OV", "LR"]},
     "Bird1": {"attributes": ["DEF", "FM", "OV"]},

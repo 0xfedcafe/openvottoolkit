@@ -192,7 +192,7 @@ def _bounds_rectangle(a: npt.NDArray) -> tuple[int, int, int, int]:
     return (int(round(a[0, 0])), int(round(a[1, 0])), int(round(a[0, 0] + a[2, 0] - 1)), int(round(a[1, 0] + a[3, 0] - 1)))
 
 @numba.njit(cache=True)
-def _bounds_polygon(a: npt.NDArray) -> tuple[int, int, int, int]:
+def bounds_polygon(a: npt.NDArray) -> tuple[int, int, int, int]:
     """Calculate the bounds of a polygon. This is a Numba implementation of the function
     that is compiled to machine code for faster execution.
 
@@ -213,7 +213,7 @@ def _bounds_polygon(a: npt.NDArray) -> tuple[int, int, int, int]:
     return (int(round(left)), int(round(top)), int(round(right)), int(round(bottom)))
 
 @numba.njit(cache=True)
-def _bounds_mask(a: npt.NDArray, o: tuple[int, int]) -> tuple[int, int, int, int]:
+def bounds_mask(a: npt.NDArray, o: tuple[int, int]) -> tuple[int, int, int, int]:
     """Calculate the bounds of a mask. This is a Numba implementation of the function
     that is compiled to machine code for faster execution.
 
@@ -237,10 +237,10 @@ def _region_bounds(a: npt.NDArray, t: int, o: tuple[int, int] | None = None) -> 
     if t == _TYPE_RECTANGLE:
         return _bounds_rectangle(a)
     if t == _TYPE_POLYGON:
-        return _bounds_polygon(a)
+        return bounds_polygon(a)
     if t == _TYPE_MASK:
         # The mask code path needs an offset; default to (0, 0).
-        return _bounds_mask(a, (0, 0) if o is None else o)
+        return bounds_mask(a, (0, 0) if o is None else o)
     return (0, 0, 0, 0)
 
 @numba.njit(cache=True)
@@ -329,7 +329,7 @@ def _calculate_overlap(a: npt.NDArray, b: npt.NDArray, at: int, bt: int, ao: tup
     return float(intersection) / float(union_) if union_ > 0 else float(0)
 
 from vot.region import Region, RegionException
-from vot.region.shapes import Shape, Rectangle, Polygon, Mask
+from vot.region.shapes import Rectangle, Polygon, Mask
 
 Bounds = tuple[int, int]
 

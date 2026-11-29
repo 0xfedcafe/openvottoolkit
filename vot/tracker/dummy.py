@@ -2,7 +2,6 @@
 
 from __future__ import absolute_import
 import os
-from sys import path
 import time
 
 def _main_trax() -> None:

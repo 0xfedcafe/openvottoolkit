@@ -97,7 +97,7 @@ class Redetection(Transformer):
                 raise RuntimeError(f"Sequence {sequence.name} has no channels — cannot generate redetection sequence.")
 
             generated = InMemorySequence(sequence.name, channels_list)
-            scaling = typing.cast(float, self.scaling)
+            scaling = self.scaling
             size = (int(sequence.size[0] * scaling), int(sequence.size[1] * scaling))
 
             initial_images: dict = dict()
@@ -149,8 +149,8 @@ class Redetection(Transformer):
             raise RuntimeError("Failed to read generated sequence from cache.")
 
         # Frame 0 is the original view, frame 1 the one with the target moved.
-        initialization = typing.cast(int, self.initialization)
-        length = typing.cast(int, self.length)
+        initialization = self.initialization
+        length = self.length
         mapping = [0] * initialization + [1] * max(length - initialization, 0)
         return [FrameMapSequence(source, mapping)]
 
@@ -183,8 +183,8 @@ class Downsample(Transformer):
         """
         from vot.dataset.proxy import FrameMapSequence
         
-        offset = typing.cast(int, self.offset)
-        factor = typing.cast(int, self.factor)
+        offset = self.offset
+        factor = self.factor
         map = [i for i in range(offset, len(sequence), factor)]
         
         return [FrameMapSequence(sequence, map)]

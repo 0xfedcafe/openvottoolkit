@@ -955,15 +955,16 @@ class RealtimeTrackerRuntime(OnlineTrackerRuntime):
 
         return status, time
 
+# Importing the runtimes registers their protocols.
 try:
-    import vot.tracker.trax
+    from vot.tracker import trax as trax
 except OSError:
     pass
 except ImportError:
     from vot import get_logger
     get_logger().warning("Unable to import support for TraX protocol")
 
-from vot.tracker.folder import TrackerFolderRuntime
-from vot.tracker.python import PythonRuntime
+from vot.tracker.folder import TrackerFolderRuntime as TrackerFolderRuntime
+from vot.tracker.python import PythonRuntime as PythonRuntime
 
-from vot.tracker.results import Trajectory, Results
+from vot.tracker.results import Trajectory as Trajectory, Results as Results

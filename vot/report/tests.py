@@ -81,8 +81,10 @@ class TestMeasuresTable(unittest.TestCase):
         analysis.describe.return_value = (Measure("Score", "S", minimal=0, maximal=1, direction=direction),)
         results = {"baseline": {analysis: [(value,) for value in values]}}
 
-        table = extract_measures_table(typing.cast(typing.Any, self.TRACKERS), results)
-        return [table.order[0][tracker] for tracker in self.TRACKERS]
+        trackers = typing.cast(typing.Any, self.TRACKERS)
+        ranks = extract_measures_table(trackers, results).order[0]
+        assert ranks is not None
+        return [ranks[tracker] for tracker in trackers]
 
     def test_cells_without_a_value_get_no_rank(self):
         """A missing or NaN value is never marked as one of the best, in either direction."""

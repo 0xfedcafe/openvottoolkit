@@ -8,7 +8,7 @@ regions and for converting between different region types.
 from __future__ import annotations
 
 from abc import abstractmethod, ABC
-from enum import Enum, IntEnum
+from enum import IntEnum
 
 from vot import ToolkitException
 from vot.utilities.draw import DrawHandle
@@ -216,7 +216,7 @@ class Point(Region):
         return False
 
 
-from .raster import calculate_overlap, calculate_overlaps
+from .raster import calculate_overlap as calculate_overlap, calculate_overlaps as calculate_overlaps
 from .shapes import Rectangle, Polygon, Mask
 
 def is_special(region: Region | None, code: "SpecialCode | int | None" = None) -> bool:

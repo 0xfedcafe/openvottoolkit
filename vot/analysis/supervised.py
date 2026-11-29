@@ -13,8 +13,8 @@ from vot.tracker import Tracker
 from vot.dataset import Sequence
 from vot.experiment import Experiment
 from vot.experiment.multirun import SupervisedExperiment
-from vot.region import Region, SpecialCode, calculate_overlaps
-from vot.analysis import MissingResultsException, Measure, Result, Point, is_special, Plot, \
+from vot.region import Region, SpecialCode, calculate_overlaps, is_special
+from vot.analysis import MissingResultsException, Measure, Result, Point, Plot, \
     Sorting, SeparableAnalysis, SequenceAggregator, TrackerSeparableAnalysis
 from vot.analysis.eao import EAOScoreBase
 from vot.utilities.data import Grid

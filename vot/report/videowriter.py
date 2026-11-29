@@ -17,7 +17,7 @@ from vot.dataset.layout import DEFAULT_FPS
 Frame = npt.NDArray[np.uint8]
 
 #: Writer classes that raised in this process; they are not tried again.
-_RUNTIME_BROKEN_WRITERS: set[type] = set()
+RUNTIME_BROKEN_WRITERS: set[type] = set()
 
 
 class VideoWriter:

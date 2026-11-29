@@ -25,22 +25,30 @@ from attributee.io import Serializable
 
 from vot import __version__ as version
 from vot import get_logger
-from vot.dataset import Dataset, Sequence, FrameList
+from vot.dataset import Sequence, FrameList
 from vot.dataset.layout import DEFAULT_FPS
 from vot.tracker import Tracker
 from vot.utilities.draw import Color
 from vot.utilities import class_fullname, arg_hash
-from vot.utilities.data import Grid
 from vot.utilities import Registry, ObjectResolver
 
 if typing.TYPE_CHECKING:
     from vot.experiment import Experiment
-    from vot.stack import Stack
     from vot.workspace import Workspace
     from vot.workspace.storage import Storage
     from vot.analysis import Analysis
 
-Table = collections.namedtuple("Table", ["header", "data", "order"])
+class Table(typing.NamedTuple):
+    """A table of measures, one row per tracker."""
+
+    header: list[list[typing.Any]]
+    """Three rows of column headers: the experiments, the analyses and the measures."""
+
+    data: dict[Tracker, list[typing.Any]]
+    """The values of every tracker, one per column."""
+
+    order: list[dict[Tracker, int | None] | None]
+    """The rank of every tracker per column, or ``None`` for a column that is not ranked."""
 
 AxisLimit = float | None
 AxisLimits = tuple[AxisLimit, AxisLimit] | None
@@ -284,7 +292,7 @@ class Video(Element):
         missing: list[str] = []
         for candidate, module in supported_mappings[fmt]:
             # Skip backends that already failed in this process.
-            if candidate in _video._RUNTIME_BROKEN_WRITERS:
+            if candidate in _video.RUNTIME_BROKEN_WRITERS:
                 continue
             if module is None:
                 if VideoWriterFFmpeg.program() is None:
@@ -340,7 +348,7 @@ class Video(Element):
                     continue
                 last_error = None
                 # A backend replaced by a working fallback is broken here; skip it from now on.
-                _video._RUNTIME_BROKEN_WRITERS.update(failed_before_success)
+                _video.RUNTIME_BROKEN_WRITERS.update(failed_before_success)
                 break
 
             if last_error is not None:
@@ -933,10 +941,10 @@ def generate_document(workspace: "Workspace", trackers: list[Tracker], format: s
         
     with report.style:
 
-        stack = typing.cast("Stack", workspace.stack)
+        stack = workspace.stack
         stack_experiments = typing.cast(typing.Mapping[str, "Experiment"], stack.experiments)
         experiments: list["Experiment"] = list(stack)
-        sequences = list(typing.cast(Dataset, workspace.dataset))
+        sequences = list(workspace.dataset)
         
         if not select_experiments is None:
             assert isinstance(select_experiments, list)
@@ -1093,4 +1101,4 @@ def generate_document(workspace: "Workspace", trackers: list[Tracker], format: s
         else:
             raise ValueError("Unknown report format %s" % format)
         
-import vot.report.common
+from vot.report import common as common

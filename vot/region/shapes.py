@@ -151,8 +151,8 @@ class Rectangle(Shape):
         if isinstance(region, Rectangle):
             return region.copy()
         elif isinstance(region, Polygon):
-            from vot.region.raster import _bounds_polygon
-            bounds = _bounds_polygon(region._points)
+            from vot.region.raster import bounds_polygon
+            bounds = bounds_polygon(region._points)
 
             return Rectangle.from_2points(*bounds)
         elif isinstance(region, Mask):
@@ -271,9 +271,9 @@ class Polygon(Shape):
             region_bounds = region.bounds()
             return Polygon(Rectangle.populate_points(*region_bounds))
         elif isinstance(region, Mask):
-            from vot.region.raster import _bounds_mask
+            from vot.region.raster import bounds_mask
 
-            mask_bounds = _bounds_mask(region.mask, region.offset)
+            mask_bounds = bounds_mask(region.mask, region.offset)
             return Polygon(Rectangle.populate_points(*mask_bounds))
         else:
             raise ConversionException("Unable to convert {} region to polygon region".format(type(region)), source=region)
@@ -355,8 +355,8 @@ class Polygon(Shape):
 
         :returns: Bounding box as (left, top, right, bottom).
         :rtype: tuple"""
-        from vot.region.raster import _bounds_polygon 
-        return _bounds_polygon(self._points)
+        from vot.region.raster import bounds_polygon 
+        return bounds_polygon(self._points)
 
 from vot.region.raster import mask_bounds
 from vot.region.io import mask_to_rle
@@ -514,8 +514,8 @@ class Mask(Shape):
 
         :returns: Bounding box of the mask as (left, top, right, bottom).
         :rtype: tuple"""
-        from vot.region.raster import _bounds_mask
-        return _bounds_mask(self.mask, self.offset)
+        from vot.region.raster import bounds_mask
+        return bounds_mask(self.mask, self.offset)
 
 
 def region_extent(region: Region | None) -> tuple[float, float, float] | None:

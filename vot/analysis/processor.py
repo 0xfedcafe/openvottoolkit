@@ -8,11 +8,11 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections import OrderedDict, namedtuple
+from collections import OrderedDict
 from collections.abc import Iterable, Mapping
 from functools import partial
 from typing import (
-    Any, Callable, TYPE_CHECKING,
+    Any, Callable, NamedTuple, TYPE_CHECKING,
 )
 from concurrent.futures import Executor, Future, ThreadPoolExecutor
 from threading import RLock, Condition
@@ -145,7 +145,13 @@ class DebugExecutor(Executor):
     Do not use it in practice.
     """
 
-    Task = namedtuple("Task", ["fn", "args", "kwargs", "promise"])
+    class Task(NamedTuple):
+        """A call waiting in the queue, with the future that gets its result."""
+
+        fn: Callable[..., Any]
+        args: tuple[Any, ...]
+        kwargs: dict[str, Any]
+        promise: Future[Any]
 
     def __init__(self, strict: bool = True) -> None:
         """Creates a single-thread debug executor.

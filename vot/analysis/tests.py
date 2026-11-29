@@ -557,7 +557,6 @@ class Tests(unittest.TestCase):
         holds, equals the weighted mean of the per-sequence robustness, and the AR
         point uses the mean sequence length."""
         import math
-        from unittest.mock import MagicMock
 
         from vot.analysis.supervised import AverageAccuracyRobustness
         from vot.utilities.data import Grid

@@ -16,7 +16,7 @@ from vot import ToolkitException, __version__
 from vot.tracker import Tracker
 from vot.dataset import Sequence
 from vot.experiment import Experiment
-from vot.region import is_special
+from vot.region import is_special as is_special
 from vot.utilities import class_fullname, arg_hash, Registry
 from vot.utilities.data import Grid
 
@@ -767,5 +767,6 @@ class SequenceAggregator(TrackerSeparableAnalysis):
 
 analysis_registry = Registry("analysis")
 
-from .processor import process_stack_analyses, AnalysisProcessor, AnalysisError, AnalysisFuture
+from .processor import AnalysisProcessor, AnalysisFuture
+from .processor import process_stack_analyses as process_stack_analyses, AnalysisError as AnalysisError
 

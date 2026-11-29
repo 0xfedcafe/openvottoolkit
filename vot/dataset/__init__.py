@@ -9,9 +9,8 @@ from __future__ import annotations
 
 import os
 
-from collections import namedtuple
 from abc import abstractmethod, ABC
-from typing import Any, Mapping, Iterator, Callable, overload
+from typing import Any, Mapping, Iterator, Callable, NamedTuple, overload
 
 from PIL.Image import Image
 import numpy as np
@@ -770,7 +769,14 @@ class Dataset(object):
         :rtype: list[str]"""
         return list(self._sequences.keys())
 
-SequenceData = namedtuple("SequenceData", ["channels", "objects", "tags", "values", "length"])
+class SequenceData(NamedTuple):
+    """The data of a sequence, as a loader reads it."""
+
+    channels: Mapping[str, Channel]
+    objects: dict[str, list[Region]]
+    tags: dict[str, list[bool]]
+    values: dict[str, list[float]]
+    length: int
 
 from vot import config
 
@@ -834,7 +840,7 @@ class BasedSequence(Sequence):
         :returns: List of channel names
         :rtype: list[str]"""
         data = self.__preload()
-        return data.channels.keys()
+        return list(data.channels.keys())
 
     def channel(self, channel: str | None = None) -> Channel:
         """Returns the channel with the specified name. If the channel name is not

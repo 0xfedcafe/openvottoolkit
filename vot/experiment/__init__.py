@@ -304,8 +304,8 @@ class Experiment(Attributee):
         return [sequence for sequence in sequences
                 if any(fnmatch(sequence.name, pattern) for pattern in patterns)]
 
-from .multirun import UnsupervisedExperiment, SupervisedExperiment
-from .multistart import MultiStartExperiment
+from .multirun import UnsupervisedExperiment as UnsupervisedExperiment, SupervisedExperiment as SupervisedExperiment
+from .multistart import MultiStartExperiment as MultiStartExperiment
 
 def run_experiment(
     experiment: Experiment,
