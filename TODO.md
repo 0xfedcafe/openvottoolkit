@@ -45,6 +45,21 @@ one does today is described in `docs/details/limitations.rst`.
   (`None if regions is None else [regions[m] for m in self._map]`), which removes both
   comments, and check it with the multistart equality harness. Also drop its
   `channels()`, which repeats the one of `ProxySequence`.
+- **Overlaps as one array per run.** `gather_overlaps` in `vot/analysis/accuracy.py`
+  returns the overlaps of the frames that count and, separately, the indices of those
+  frames, as the official toolkit does; two of its three callers drop the indices. Return
+  one array per run, indexed by frame, with NaN where a frame does not count (the mean is
+  then `np.nanmean`). The `Overlaps` analysis stores its result in the cache, so the
+  cached results change.
+- **Channel size from the metadata.** A file channel takes its size from its first image,
+  so the size is `None` when the images are not on disk, although the metadata of a VOT
+  sequence records `width` and `height`. Take the size from the metadata and raise when
+  neither gives it; `Channel.size` is then `tuple[int, int]`. A missing size is then an
+  error when the sequence is loaded, not when its width is first read.
+- **Sequence metadata.** `SequenceMetadata` in `vot/dataset/__init__.py` is
+  `dict[str, Any]`: text from the metadata file, ints for the sizes, `None` where they are
+  unknown, and what each loader adds (DAVIS file lists, the OTB table entry). Type the
+  common keys as `str | int | None` and give DAVIS and OTB fields of their own instead.
 
 ## Report to the official toolkit
 
