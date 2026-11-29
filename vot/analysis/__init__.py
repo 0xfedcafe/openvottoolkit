@@ -117,15 +117,15 @@ class Result(ABC):
     This is the base class for all result descriptions.
     """
 
-    def __init__(self, name: str, abbreviation: str | None = None, description: str = "") -> None:
+    def __init__(self, name: str, abbreviation: str | None = None, description: str | None = None) -> None:
         """Constructor.
 
         :param name: Name of the result, used in reports.
         :type name: str
         :param abbreviation: Shorter text representation; falls back to ``name`` if None.
         :type abbreviation: str | None, optional
-        :param description: Optional longer description.
-        :type description: str, optional
+        :param description: Optional longer description; empty if None.
+        :type description: str | None, optional
         """
         self._name: str = name
         self._abbreviation: str = abbreviation if abbreviation is not None else name
