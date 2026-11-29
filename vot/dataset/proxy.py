@@ -2,11 +2,9 @@
 changing the underlying data."""
 from typing import Mapping, Set, overload
 
-import numpy.typing as npt
-
 from vot.region import Region
 
-from vot.dataset import Channel, Sequence, Frame
+from vot.dataset import Channel, FrameImage, Sequence, Frame
 
 
 class ProxySequence(Sequence):
@@ -117,7 +115,7 @@ class FrameMapChannel(Channel):
         """Returns the length of the channel."""
         return len(self._map)
 
-    def frame(self, index: int) -> npt.NDArray | None:
+    def frame(self, index: int) -> FrameImage | None:
         """Returns a frame object for the given index."""
         return self._source.frame(self._map[index])
 
@@ -126,7 +124,7 @@ class FrameMapChannel(Channel):
         return self._source.filename(self._map[index])
 
     @property
-    def size(self) -> tuple:
+    def size(self) -> tuple[int | None, int | None]:
         """Returns the size of the channel."""
         return self._source.size
 

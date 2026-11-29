@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 
 from abc import abstractmethod, ABC
-from typing import Any, Mapping, Iterator, Callable, NamedTuple, overload
+from typing import Any, Mapping, Iterator, Callable, NamedTuple, TypeVar, overload
 
 from PIL.Image import Image
 import numpy as np
@@ -26,11 +26,22 @@ from vot.utilities import Registry
 
 import cv2
 
+#: A frame of a channel, 8 bits per value: height x width x 3 in RGB order, or height x
+#: width for a single channel.
+FrameImage = npt.NDArray[np.uint8]
+
+#: The metadata of a sequence, typed per key: the properties of its metadata file as text,
+#: the sizes, the length and the frame rate as int, and what its loader adds (DAVIS file
+#: lists, the OTB table entry). The keys of the channels are built at runtime.
+SequenceMetadata = dict[str, Any]
+
 class DatasetException(ToolkitException):
     """Dataset and sequence related exceptions."""
     pass
 
-def pad_to_length(items: list, length: int, fill: Any) -> list:
+_Item = TypeVar("_Item")
+
+def pad_to_length(items: list[_Item], length: int, fill: _Item) -> list[_Item]:
     """Right-pad ``items`` in place to ``length`` with ``fill`` (no-op if already long enough)."""
     if len(items) < length:
         items += [fill] * (length - len(items))
@@ -61,7 +72,7 @@ class Channel(ABC):
         raise NotImplementedError()
 
     @abstractmethod
-    def frame(self, index: int) -> npt.NDArray | None:
+    def frame(self, index: int) -> FrameImage | None:
         """Returns frame object for the given index.
 
         :param index: Index of the frame
@@ -84,7 +95,7 @@ class Channel(ABC):
 
     @property
     @abstractmethod
-    def size(self) -> tuple:
+    def size(self) -> tuple[int | None, int | None]:
         """Returns the size of the frames in the channel as a tuple (width, height)."""
         pass
 
@@ -164,7 +175,7 @@ class Frame(object):
             return None
         return channelobj.filename(self._index)
 
-    def image(self, channel: str | None = None) -> npt.NDArray | None:
+    def image(self, channel: str | None = None) -> FrameImage | None:
         """Returns the image for the given channel name and frame index.
 
         :param channel: Name of the channel. Defaults to None.
@@ -248,16 +259,16 @@ class InMemoryChannel(Channel):
     def __init__(self) -> None:
         """Base constructor for in-memory channel."""
         super().__init__()
-        self._images: list[npt.NDArray] = []
+        self._images: list[FrameImage] = []
         self._width = 0
         self._height = 0
         self._depth = 0
 
-    def append(self, image: npt.NDArray | Image) -> None:
+    def append(self, image: FrameImage | Image) -> None:
         """Appends an image to the channel.
 
         :param image: Image object
-        :type image: npt.NDArray | Image
+        :type image: FrameImage | Image
         """
         if isinstance(image, Image):
             image = np.asarray(image)
@@ -289,7 +300,7 @@ class InMemoryChannel(Channel):
         :rtype: int"""
         return len(self._images)
 
-    def frame(self, index: int) -> npt.NDArray | None:
+    def frame(self, index: int) -> FrameImage | None:
         """Returns the frame object for the given index in the sequence channel.
 
         :param index: Index of the frame
@@ -390,7 +401,7 @@ class PatternFileListChannel(Channel):
             raise DatasetException("Invalid extension in pattern {}".format(pattern))
 
         i = start
-        self._files = []
+        self._files: list[str] = []
 
         fullpattern = os.path.join(self.base, pattern)
 
@@ -435,7 +446,7 @@ class PatternFileListChannel(Channel):
         :rtype: int"""
         return len(self._files)
 
-    def frame(self, index: int) -> npt.NDArray | None:
+    def frame(self, index: int) -> FrameImage | None:
         """Returns the frame at the specified index as a numpy array. The image is
         loaded using OpenCV and converted to RGB color space if necessary.
 
@@ -452,14 +463,15 @@ class PatternFileListChannel(Channel):
         if bgr is None:
             raise DatasetException("Failed to read image file {}".format(self.filename(index)))
 
+        # cv2 reads 8-bit images; its stub only says MatLike.
         # Check if the image is grayscale
         if len(bgr.shape) == 2:
-            return bgr
+            return np.asarray(bgr, dtype=np.uint8)
 
-        return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        return np.asarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), dtype=np.uint8)
 
     @property
-    def size(self) -> tuple:
+    def size(self) -> tuple[int | None, int | None]:
         """Returns the size of the frames in the sequence as a tuple (width, height)
 
         :returns: Size of the frames
@@ -702,7 +714,7 @@ class Sequence(FrameList):
         :rtype: tuple"""
         return self.width, self.height
 
-    def describe(self) -> dict:
+    def describe(self) -> dict[str, int]:
         """Returns a dictionary with information about the sequence.
 
         :returns: Dictionary with information
@@ -796,7 +808,8 @@ class BasedSequence(Sequence):
     The sequence data is loaded only when it is needed.
     """
 
-    def __init__(self, name: str, loader: Callable[[dict], SequenceData], metadata: dict | None = None) -> None:
+    def __init__(self, name: str, loader: Callable[[SequenceMetadata], SequenceData],
+                 metadata: SequenceMetadata | None = None) -> None:
         """Initializes the sequence.
 
         :param name: Sequence name
@@ -809,7 +822,7 @@ class BasedSequence(Sequence):
         :raises ValueError: If the loader is not callable"""
         super().__init__(name)
         self._loader = loader
-        self._metadata = metadata if metadata is not None else {}
+        self._metadata: SequenceMetadata = metadata if metadata is not None else {}
 
     def __preload(self) -> SequenceData:
         """Loads the sequence data if needed.
@@ -966,7 +979,7 @@ class BasedSequence(Sequence):
         return {v: sq[index] for v, sq in data.values.items()}
 
     @property
-    def size(self) -> tuple:
+    def size(self) -> tuple[int, int]:
         """Returns the sequence size as a tuple (width, height)
 
         :returns: Sequence size
@@ -1006,7 +1019,7 @@ class InMemorySequence(Sequence):
     Only single object sequences are supported at the moment.
     """
 
-    def __init__(self, name: str, channels: list) -> None:
+    def __init__(self, name: str, channels: list[str]) -> None:
         """Creates a new in-memory sequence.
 
         :param name: Sequence name
@@ -1016,12 +1029,13 @@ class InMemorySequence(Sequence):
 
         :raises DatasetException: If images are not provided for all channels"""
         super().__init__(name)
-        self._channels: dict = {c: InMemoryChannel() for c in channels}
+        self._channels: dict[str, InMemoryChannel] = {c: InMemoryChannel() for c in channels}
         self._tags: dict[str, list[bool]] = {}
         self._values: dict[str, list[float]] = {}
         self._groundtruth: list[Region] = []
 
-    def append(self, images: dict, region: "Region", tags: set | None = None, values: dict | None = None) -> None:
+    def append(self, images: Mapping[str, FrameImage | Image], region: "Region", tags: set[str] | None = None,
+               values: dict[str, float] | None = None) -> None:
         """Appends a new frame to the sequence. The frame is specified by a dictionary
         of images, a region and optional tags and values.
 
@@ -1078,7 +1092,7 @@ class InMemorySequence(Sequence):
             return dict(width=self.width, height=self.height)
         return default
 
-    def channel(self, channel : str | None = None) -> Channel | None:
+    def channel(self, channel : str | None = None) -> InMemoryChannel | None:
         """Returns the specified channel object.
 
         :param channel: Channel name
@@ -1214,7 +1228,7 @@ class InMemorySequence(Sequence):
         return chan.size[1] if chan else 0
 
     @property
-    def size(self) -> tuple:
+    def size(self) -> tuple[int, int]:
         """Returns the sequence size as a tuple (width, height)
 
         :returns: Sequence size
@@ -1322,7 +1336,7 @@ def load_dataset(path: str) -> Dataset:
     if sequence_list is None or len(sequence_list) == 0:
         raise DatasetException("Unable to locate sequences in {}".format(path))
 
-    sequences = OrderedDict()
+    sequences: OrderedDict[str, Sequence] = OrderedDict()
 
     logger.debug("Loading sequences...")
 
