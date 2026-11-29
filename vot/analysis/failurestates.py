@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import NamedTuple, Sequence as TSequence, Any
 
 import numpy as np
+import numpy.typing as npt
 
 from attributee import Float, Integer, List
 
@@ -28,6 +29,12 @@ from vot.utilities.data import Grid
 
 #: Default number of frames over which the motion of a target is taken.
 MOTION_WINDOW = 5
+
+#: A value for every frame of a sequence (NaN where it is not known), or a selection of them.
+PerFrame = npt.NDArray[np.float64]
+
+#: Weighted counts per bin, along the size axis, the motion axis or both.
+Histogram = npt.NDArray[np.float64]
 
 
 class FrameState(NamedTuple):
@@ -50,10 +57,10 @@ class FrameState(NamedTuple):
 class TargetState:
     """Size and motion of the target in every frame of a sequence."""
 
-    diagonal: np.ndarray
+    diagonal: PerFrame
     """Diagonal of the box in pixels; NaN where the target is not in view."""
 
-    motion: np.ndarray
+    motion: PerFrame
     """Largest shift of the box centre between consecutive frames within the last
     frames, as a fraction of the diagonal; NaN where it is not known."""
 
@@ -82,7 +89,7 @@ class TargetState:
         return cls.of([sequence.object(obj, frame) for frame in range(len(sequence))], window)
 
     @staticmethod
-    def _shifts(centre: np.ndarray, diagonal: np.ndarray) -> np.ndarray:
+    def _shifts(centre: PerFrame, diagonal: PerFrame) -> PerFrame:
         """Shift of the centre from the previous frame, as a fraction of the diagonal
         there; NaN if the target is missing in either frame."""
         shift = np.full(len(diagonal), np.nan)
@@ -94,7 +101,7 @@ class TargetState:
         return shift
 
     @staticmethod
-    def _largest_recent(shift: np.ndarray, window: int) -> np.ndarray:
+    def _largest_recent(shift: PerFrame, window: int) -> PerFrame:
         """The largest known shift within the last ``window`` frames, per frame."""
         largest = np.full(len(shift), np.nan)
 
@@ -143,7 +150,7 @@ class StateEdges:
         return cls(cls._quantiles(diagonals, sizes), cls._quantiles(shifts, motions))
 
     @staticmethod
-    def _quantiles(values: list[np.ndarray], bins: int) -> list[float]:
+    def _quantiles(values: list[PerFrame], bins: int) -> list[float]:
         """Edges that cut the known values into ``bins`` parts of equal count, rounded to
         two significant digits. Fewer edges if values repeat, none without values."""
         known = np.concatenate(values) if values else np.empty(0)
@@ -172,14 +179,14 @@ class StateCounts(Counts):
     The fields are declared in the order of the analysis result: the histograms, then
     the totals."""
 
-    tracked_size: np.ndarray = _histogram("size")
-    failed_size: np.ndarray = _histogram("size")
-    started_size: np.ndarray = _histogram("size")
-    crashed_size: np.ndarray = _histogram("size")
-    tracked_motion: np.ndarray = _histogram("motion")
-    failed_motion: np.ndarray = _histogram("motion")
-    tracked_both: np.ndarray = _histogram("size", "motion")
-    failed_both: np.ndarray = _histogram("size", "motion")
+    tracked_size: Histogram = _histogram("size")
+    failed_size: Histogram = _histogram("size")
+    started_size: Histogram = _histogram("size")
+    crashed_size: Histogram = _histogram("size")
+    tracked_motion: Histogram = _histogram("motion")
+    failed_motion: Histogram = _histogram("motion")
+    tracked_both: Histogram = _histogram("size", "motion")
+    failed_both: Histogram = _histogram("size", "motion")
 
     failures: float = 0.0
     unseen_failures: float = 0.0        # with the target out of view
@@ -188,11 +195,11 @@ class StateCounts(Counts):
     tracked: float = 0.0
 
     @classmethod
-    def _histograms(cls) -> list[dataclasses.Field]:
+    def _histograms(cls) -> list[dataclasses.Field[Histogram]]:
         return [counted for counted in dataclasses.fields(cls) if "axes" in counted.metadata]
 
     @classmethod
-    def _totals(cls) -> list[dataclasses.Field]:
+    def _totals(cls) -> list[dataclasses.Field[float]]:
         return [counted for counted in dataclasses.fields(cls) if "axes" not in counted.metadata]
 
     @classmethod
@@ -232,7 +239,7 @@ class StateCounts(Counts):
         return total
 
     @property
-    def start_attempts(self) -> np.ndarray:
+    def start_attempts(self) -> Histogram:
         """Start attempts by size: those that crashed and those that did not."""
         return self.crashed_size + self.started_size
 

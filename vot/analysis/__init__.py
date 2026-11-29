@@ -78,7 +78,7 @@ def require_results(selection: Iterable[tuple[Experiment, TSequence[Sequence]]],
 
     :raises MissingResultsException: If results are missing, listing them by experiment
         and tracker."""
-    lines = []
+    lines: list[str] = []
     pairs = 0
     for experiment, sequences in selection:
         if not experiment.compatible_analyses():

@@ -24,6 +24,12 @@ from vot.region.raster import Bounds
 from vot.tracker import Tracker
 from vot.utilities.data import Grid
 
+#: The overlaps of one run in the frames that count, and the indices of those frames.
+FrameOverlaps = tuple[npt.NDArray[np.float64], list[int]]
+
+#: The same, with the object the run is for in front.
+ObjectOverlaps = tuple[str, npt.NDArray[np.float64], list[int]]
+
 def _extend_crash_to_end(trajectory: Iterable[Region]) -> list[Region]:
     """Marks the frames a crashed one-pass run never reached as crashed.
 
@@ -72,7 +78,7 @@ def gather_overlaps(trajectory: list[Region], groundtruth: list[Region], burnin:
     bounds: Bounds | None = None,
     threshold: float | None = None,
     ignore_masks: list[Region] | None = None,
-    score_crashes: bool = False) -> tuple[npt.NDArray, list[int]]:
+    score_crashes: bool = False) -> FrameOverlaps:
     """Gather overlaps between trajectory and groundtruth regions.
 
     :param trajectory: List of regions predicted by the tracker.
@@ -147,7 +153,7 @@ class _OverlapAnalysis(MultiRunAnalysis):
     filter_tag = String(default=None, description="Filter tag for the analysis.")
 
     def _object_overlaps(self, experiment: MultiRunExperiment, tracker: Tracker,
-                         sequence: Sequence) -> Iterator[tuple[str, list[tuple[npt.NDArray, list[int]]]]]:
+                         sequence: Sequence) -> Iterator[tuple[str, list[FrameOverlaps]]]:
         """The overlaps of a tracker with the groundtruth for every object of a sequence.
 
         :returns: Pairs of an object and, for each of its runs, the result of
@@ -164,7 +170,7 @@ class _OverlapAnalysis(MultiRunAnalysis):
             masks = filter_by_mask(ignore_masks, frame_mask)
             assert gt_regions is not None
 
-            runs = []
+            runs: list[FrameOverlaps] = []
             for trajectory in trajectories:
                 regions, score_crashes = scored_regions(experiment, trajectory)
                 traj_regions = filter_by_mask(regions, frame_mask)
@@ -199,7 +205,7 @@ class Overlaps(_OverlapAnalysis):
         :returns: For every run of every object ``(object, overlaps, frames)``, in a tuple."""
         assert isinstance(experiment, MultiRunExperiment)
 
-        results = []
+        results: list[ObjectOverlaps] = []
 
         for obj, runs in self._object_overlaps(experiment, tracker, sequence):
             for overlaps, frames in runs:

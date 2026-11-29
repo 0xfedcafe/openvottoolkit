@@ -12,7 +12,7 @@ import numpy.typing as npt
 import numba
 
 @numba.njit(cache=True)
-def mask_to_rle(m: npt.NDArray, maxstride: int = 100000000) -> list[int]:
+def mask_to_rle(m: MaskArray, maxstride: int = 100000000) -> list[int]:
     """Converts a binary mask to RLE encoding. This is a Numba decorated function that
     is compiled just-in-time for faster execution.
 
@@ -30,7 +30,7 @@ def mask_to_rle(m: npt.NDArray, maxstride: int = 100000000) -> list[int]:
         return [0]
 
     # output is empty at the beginning
-    rle = []
+    rle: list[int] = []
     # index of the last different element
     last_idx = 0
     # check if first element is 1, so first element in RLE (number of zeros) must be set to 0
@@ -69,7 +69,7 @@ def mask_to_rle(m: npt.NDArray, maxstride: int = 100000000) -> list[int]:
     return rle
 
 @numba.njit(cache=True)
-def rle_to_mask(rle: npt.NDArray | list[int], width: int, height: int) -> npt.NDArray[np.uint8]:
+def rle_to_mask(rle: npt.NDArray[np.int32] | list[int], width: int, height: int) -> MaskArray:
     """Converts RLE encoding to a binary mask. This is a Numba decorated function that
     is compiled just-in-time for faster execution.
 
@@ -100,7 +100,7 @@ def rle_to_mask(rle: npt.NDArray | list[int], width: int, height: int) -> npt.ND
     #return np.array(v, dtype=np.uint8).reshape((height, width))
     return v.reshape((height, width))
 
-def create_mask_from_string(mask_encoding: Iterable[str | int]) -> tuple[npt.NDArray[np.uint8], tuple[int, int]]:
+def create_mask_from_string(mask_encoding: Iterable[str | int]) -> tuple[MaskArray, tuple[int, int]]:
     """
     mask_encoding: a string in the following format: x0, y0, w, h, RLE
     output: mask, offset
@@ -117,9 +117,9 @@ def create_mask_from_string(mask_encoding: Iterable[str | int]) -> tuple[npt.NDA
     return mask, (tl_x, tl_y)
 
 from vot.region import Region
-from vot.region.raster import mask_bounds
+from vot.region.raster import MaskArray, mask_bounds
 
-def encode_mask(mask: npt.NDArray) -> tuple[tuple[int, int, int, int], list[int]]:
+def encode_mask(mask: MaskArray) -> tuple[tuple[int, int, int, int], list[int]]:
     """ Encode a binary mask to a string in the following format: x0, y0, w, h, RLE.
 
     :param mask: 2-D binary mask

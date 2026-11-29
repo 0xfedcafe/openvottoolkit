@@ -13,8 +13,20 @@ _TYPE_RECTANGLE = 1
 _TYPE_POLYGON = 2
 _TYPE_MASK = 3
 
+#: A binary mask, one byte per pixel: 1 where the region is, 0 elsewhere.
+MaskArray = npt.NDArray[np.uint8]
+
+#: The coordinates of a shape: a rectangle as a 4 x 1 column (x, y, width, height), a
+#: polygon as N x 2 points.
+Coordinates = npt.NDArray[np.float32]
+
+#: The data of a region as the overlap kernels take it: coordinates, a mask, or float64
+#: zeros for no region. The type code that goes with it says which; a type checker
+#: cannot follow that, so the calls that pick a kernel by the code are marked.
+RegionData = Coordinates | MaskArray | npt.NDArray[np.float64]
+
 @numba.njit(cache=True)
-def mask_bounds(mask: npt.NDArray) -> tuple[int, int, int, int]:
+def mask_bounds(mask: MaskArray) -> tuple[int, int, int, int]:
     """Compute bounds of a binary mask. Bounds are defined as the minimal axis-aligned
     region containing all positive pixels. This is a Numba implementation of the
     function that is compiled to machine code for faster execution.
@@ -44,7 +56,7 @@ def mask_bounds(mask: npt.NDArray) -> tuple[int, int, int, int]:
 
 
 @numba.njit(cache=True)
-def rasterize_rectangle(data: npt.NDArray, bounds: tuple[int, int, int, int]) -> npt.NDArray:
+def rasterize_rectangle(data: Coordinates, bounds: tuple[int, int, int, int]) -> MaskArray:
     """Rasterize a rectangle. This is a Numba implementation of the function that is
     compiled to machine code for faster execution.
 
@@ -70,7 +82,7 @@ def rasterize_rectangle(data: npt.NDArray, bounds: tuple[int, int, int, int]) ->
     return mask
 
 @numba.njit(cache=True)
-def rasterize_polygon(data: npt.NDArray, bounds: tuple[int, int, int, int]) -> npt.NDArray:
+def rasterize_polygon(data: Coordinates, bounds: tuple[int, int, int, int]) -> MaskArray:
     """Rasterize a polygon. This is a Numba implementation of the function that is
     compiled to machine code for faster execution.
 
@@ -152,7 +164,7 @@ def rasterize_polygon(data: npt.NDArray, bounds: tuple[int, int, int, int]) -> n
 
 
 @numba.njit(cache=True)
-def copy_mask(mask: npt.NDArray, offset: tuple[int, int], bounds: tuple[int, int, int, int]) -> npt.NDArray:
+def copy_mask(mask: MaskArray, offset: tuple[int, int], bounds: tuple[int, int, int, int]) -> MaskArray:
     """Copy a mask to a new location. This is a Numba implementation of the function
     that is compiled to machine code for faster execution.
 
@@ -182,7 +194,7 @@ def copy_mask(mask: npt.NDArray, offset: tuple[int, int], bounds: tuple[int, int
     return copy
 
 @numba.njit(cache=True)
-def _bounds_rectangle(a: npt.NDArray) -> tuple[int, int, int, int]:
+def _bounds_rectangle(a: Coordinates) -> tuple[int, int, int, int]:
     """Calculate the bounds of a rectangle. This is a Numba implementation of the
     function that is compiled to machine code for faster execution.
 
@@ -192,7 +204,7 @@ def _bounds_rectangle(a: npt.NDArray) -> tuple[int, int, int, int]:
     return (int(round(a[0, 0])), int(round(a[1, 0])), int(round(a[0, 0] + a[2, 0] - 1)), int(round(a[1, 0] + a[3, 0] - 1)))
 
 @numba.njit(cache=True)
-def bounds_polygon(a: npt.NDArray) -> tuple[int, int, int, int]:
+def bounds_polygon(a: Coordinates) -> tuple[int, int, int, int]:
     """Calculate the bounds of a polygon. This is a Numba implementation of the function
     that is compiled to machine code for faster execution.
 
@@ -213,7 +225,7 @@ def bounds_polygon(a: npt.NDArray) -> tuple[int, int, int, int]:
     return (int(round(left)), int(round(top)), int(round(right)), int(round(bottom)))
 
 @numba.njit(cache=True)
-def bounds_mask(a: npt.NDArray, o: tuple[int, int]) -> tuple[int, int, int, int]:
+def bounds_mask(a: MaskArray, o: tuple[int, int]) -> tuple[int, int, int, int]:
     """Calculate the bounds of a mask. This is a Numba implementation of the function
     that is compiled to machine code for faster execution.
 
@@ -225,7 +237,7 @@ def bounds_mask(a: npt.NDArray, o: tuple[int, int]) -> tuple[int, int, int, int]
     return (bounds[0] + o[0], bounds[1] + o[1], bounds[2] + o[0], bounds[3] + o[1])
 
 @numba.njit(cache=True)
-def _region_bounds(a: npt.NDArray, t: int, o: tuple[int, int] | None = None) -> tuple[int, int, int, int]:
+def _region_bounds(a: RegionData, t: int, o: tuple[int, int] | None = None) -> tuple[int, int, int, int]:
     """Calculate the bounds of a region. This is a Numba implementation of the function
     that is compiled to machine code for faster execution.
 
@@ -235,16 +247,16 @@ def _region_bounds(a: npt.NDArray, t: int, o: tuple[int, int] | None = None) -> 
 
     :returns: 4-tuple with the bounds of the region (left, top, right, bottom)"""
     if t == _TYPE_RECTANGLE:
-        return _bounds_rectangle(a)
+        return _bounds_rectangle(a)  # pyright: ignore[reportArgumentType]
     if t == _TYPE_POLYGON:
-        return bounds_polygon(a)
+        return bounds_polygon(a)  # pyright: ignore[reportArgumentType]
     if t == _TYPE_MASK:
         # The mask code path needs an offset; default to (0, 0).
-        return bounds_mask(a, (0, 0) if o is None else o)
+        return bounds_mask(a, (0, 0) if o is None else o)  # pyright: ignore[reportArgumentType]
     return (0, 0, 0, 0)
 
 @numba.njit(cache=True)
-def _region_raster(a: npt.NDArray, bounds: tuple[int, int, int, int], t: int, o: tuple[int, int] | None = None) -> npt.NDArray:
+def _region_raster(a: RegionData, bounds: tuple[int, int, int, int], t: int, o: tuple[int, int] | None = None) -> MaskArray:
     """Rasterize a region. This is a Numba implementation of the function that is
     compiled to machine code for faster execution.
 
@@ -256,17 +268,17 @@ def _region_raster(a: npt.NDArray, bounds: tuple[int, int, int, int], t: int, o:
     :returns: 2-D array with the rasterized region"""
 
     if t == _TYPE_RECTANGLE:
-        return rasterize_rectangle(a, bounds)
+        return rasterize_rectangle(a, bounds)  # pyright: ignore[reportArgumentType]
     if t == _TYPE_POLYGON:
-        return rasterize_polygon(a, bounds)
+        return rasterize_polygon(a, bounds)  # pyright: ignore[reportArgumentType]
     if t == _TYPE_MASK:
-        return copy_mask(a, (0, 0) if o is None else o, bounds)
+        return copy_mask(a, (0, 0) if o is None else o, bounds)  # pyright: ignore[reportArgumentType]
 
     return np.zeros((bounds[3] - bounds[1] + 1, bounds[2] - bounds[0] + 1), dtype=np.uint8)
 
 @numba.njit(cache=True)
-def _calculate_overlap(a: npt.NDArray, b: npt.NDArray, at: int, bt: int, ao: tuple[int, int] | None = None,
-        bo: tuple[int, int] | None = None, bounds: tuple[int, int] | None = None, ignore: npt.NDArray | None = None, it: int | None = None, io: tuple[int, int] | None = None) -> float:
+def _calculate_overlap(a: RegionData, b: RegionData, at: int, bt: int, ao: tuple[int, int] | None = None,
+        bo: tuple[int, int] | None = None, bounds: tuple[int, int] | None = None, ignore: RegionData | None = None, it: int | None = None, io: tuple[int, int] | None = None) -> float:
     """Calculate the overlap between two regions. This is a Numba implementation of the
     function that is compiled to machine code for faster execution.
 
@@ -333,7 +345,7 @@ from vot.region.shapes import Rectangle, Polygon, Mask
 
 Bounds = tuple[int, int]
 
-def _infer_meta(reg: Region | None) -> tuple[npt.NDArray, tuple[int, int], int]:
+def _infer_meta(reg: Region | None) -> tuple[RegionData, tuple[int, int], int]:
     """Extract the raster representation of a region as ``(data, offset, type_code)``.
 
     Non-shape (or ``None``) inputs degrade to the empty-region representation, which

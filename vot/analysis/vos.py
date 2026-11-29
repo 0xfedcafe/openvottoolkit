@@ -20,7 +20,7 @@ from vot.experiment import Experiment
 from vot.experiment.multirun import MultiRunExperiment
 from vot.region import Region, Special, SpecialCode, calculate_overlap
 from vot.region.shapes import Shape
-from vot.tracker import Tracker
+from vot.tracker import Tracker, Trajectory
 from vot.utilities.data import Grid
 
 #: Frame-wise regions; ``None`` marks a frame without a region.
@@ -55,7 +55,7 @@ def _gather_multiobject_runs(experiment: MultiRunExperiment, tracker: Tracker,
     if not objects:
         raise MissingResultsException("Sequence contains no objects")
 
-    trajectories = []
+    trajectories: list[list[Trajectory]] = []
     for object_id in objects:
         runs = experiment.gather(tracker, sequence, objects=[object_id])
         if not runs:
@@ -66,9 +66,9 @@ def _gather_multiobject_runs(experiment: MultiRunExperiment, tracker: Tracker,
     if any(len(runs) != run_count for runs in trajectories[1:]):
         raise MissingResultsException("Inconsistent number of runs between objects")
 
-    run_detections = []
+    run_detections: list[list[dict[str, Region]]] = []
     for run in range(run_count):
-        frames = []
+        frames: list[dict[str, Region]] = []
         for frame in range(len(sequence)):
             frames.append({
                 object_id: trajectories[index][run].region(frame)

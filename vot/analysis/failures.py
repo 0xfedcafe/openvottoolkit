@@ -14,6 +14,7 @@ motion of the target are in :mod:`vot.analysis.failurestates`.
 from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 
 from attributee import Include
 
@@ -149,7 +150,7 @@ class SequenceFailureCurve(SupervisedRunAnalysis):
             None
 
     @staticmethod
-    def _marks_per_frame(marked: list[int], length: int) -> np.ndarray:
+    def _marks_per_frame(marked: list[int], length: int) -> npt.NDArray[np.float64]:
         """The number of marks on each of the first ``length`` frames."""
         marks = np.zeros(length, dtype=float)
         for frame in marked:

@@ -9,6 +9,7 @@ import numpy.typing as npt
 import cv2
 
 from vot.region import Region, ConversionException
+from vot.region.raster import Coordinates, MaskArray
 from vot.utilities.draw import DrawHandle
 
 class Shape(Region, ABC):
@@ -38,7 +39,7 @@ class Shape(Region, ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def rasterize(self, bounds: tuple[int, int, int, int]) -> npt.NDArray:
+    def rasterize(self, bounds: tuple[int, int, int, int]) -> MaskArray:
         """Rasterize the region to a binary mask.
 
         :param bounds: Bounds of the mask.
@@ -71,7 +72,7 @@ class Rectangle(Shape):
         :type height: float, optional
         """
         super().__init__()
-        self._data = np.array([[x], [y], [width], [height]], dtype=np.float32)
+        self._data: Coordinates = np.array([[x], [y], [width], [height]], dtype=np.float32)
     
     @staticmethod
     def from_2points(x1: float, y1: float, x2: float, y2: float) -> "Rectangle":
@@ -217,7 +218,7 @@ class Rectangle(Shape):
         :rtype: Rectangle"""
         return Rectangle(self.x + dx, self.y + dy, self.width, self.height)
 
-    def rasterize(self, bounds: tuple[int, int, int, int]) -> npt.NDArray:
+    def rasterize(self, bounds: tuple[int, int, int, int]) -> MaskArray:
         """Rasterize the region to a binary mask.
 
         :param bounds: Bounds of the mask (x1,y1,x2,y2).
@@ -246,7 +247,7 @@ class Polygon(Shape):
         """
         super().__init__()
         assert(points)
-        self._points = np.array(points, dtype=np.float32)
+        self._points: Coordinates = np.array(points, dtype=np.float32)
         assert(self._points.shape[0] >= 3 and self._points.shape[1] == 2)  # pylint: disable=E1136
 
 
@@ -339,7 +340,7 @@ class Polygon(Shape):
         maxs = np.max(self._points, axis=0)
         return mins[0] == maxs[0] or mins[1] == maxs[1]
 
-    def rasterize(self, bounds: tuple[int, int, int, int]) -> npt.NDArray:
+    def rasterize(self, bounds: tuple[int, int, int, int]) -> MaskArray:
         """Rasterize the polygon into a binary mask.
 
         :param bounds: Bounding box of the mask as (left, top, right, bottom).
@@ -367,7 +368,7 @@ class Mask(Shape):
     The mask is defined by a binary image and an offset.
     """
 
-    def __init__(self, mask: npt.NDArray, offset: tuple[int, int] = (0, 0), optimize: bool = False) -> None:
+    def __init__(self, mask: MaskArray, offset: tuple[int, int] = (0, 0), optimize: bool = False) -> None:
         """Constructor.
 
         :param mask: Binary mask.
@@ -407,7 +408,7 @@ class Mask(Shape):
             self._offset = (bounds[0] + self.offset[0], bounds[1] + self.offset[1])
 
     @property
-    def mask(self) -> npt.NDArray:
+    def mask(self) -> MaskArray:
         """Get the mask.
 
         Note that you should not modify the mask directly. Also make sure to take into
@@ -453,7 +454,7 @@ class Mask(Shape):
         """
         handle.mask(self._mask, self.offset)
 
-    def rasterize(self, bounds: tuple[int, int, int, int]) -> npt.NDArray:
+    def rasterize(self, bounds: tuple[int, int, int, int]) -> MaskArray:
         """Rasterize the mask into a binary mask. The mask is cropped to the given
         bounds.
 
@@ -490,7 +491,9 @@ class Mask(Shape):
         if self.mask.size == 0:
             mask = np.zeros((0, 0), dtype=np.uint8)
         else:
-            mask = cv2.resize(self.mask, dsize=(width, height), interpolation=cv2.INTER_NEAREST)
+            # cv2 keeps the uint8 of its input; its stub only says MatLike.
+            mask = np.asarray(cv2.resize(self.mask, dsize=(width, height), interpolation=cv2.INTER_NEAREST),
+                              dtype=np.uint8)
 
         return Mask(mask, offset, False)
 

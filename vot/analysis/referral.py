@@ -30,8 +30,11 @@ from vot.region.shapes import Mask
 from vot.tracker import Tracker
 from vot.utilities.data import Grid
 
+#: A region drawn on the whole frame, (height, width): True on the pixels it covers.
+FrameMask = npt.NDArray[np.bool_]
 
-def _render_mask(region: Region | None, height: int, width: int) -> npt.NDArray | None:
+
+def _render_mask(region: Region | None, height: int, width: int) -> FrameMask | None:
     """Render a region into a (H, W) bool numpy array, cut to the image. Returns None
     if the region is not a mask.
     """
@@ -50,8 +53,8 @@ def _render_mask(region: Region | None, height: int, width: int) -> npt.NDArray 
     return out
 
 
-def _per_frame_iou(gt_mask: npt.NDArray, pred_mask: npt.NDArray,
-                   ignore_mask: npt.NDArray | None = None) -> float:
+def _per_frame_iou(gt_mask: FrameMask, pred_mask: FrameMask,
+                   ignore_mask: FrameMask | None = None) -> float:
     """IoU between two (H, W) bool arrays, without the pixels of the ignore mask.
 
     Empty-mask convention, for what is left of the masks:
@@ -116,7 +119,7 @@ class ReferralSequenceAccuracy(SeparableAnalysis):
         frame_mask = sequence.tag_mask(self.filter_tag, collapse_empty=True)
 
         # Pre-render GT and ignore masks once (shared across prompts).
-        gt_arrays: list[npt.NDArray | None] = []
+        gt_arrays: list[FrameMask | None] = []
         annotated: list[bool] = []
         for i, gt in enumerate(groundtruth):
             if is_special(gt, SpecialCode.UNKNOWN):
@@ -130,7 +133,7 @@ class ReferralSequenceAccuracy(SeparableAnalysis):
             gt_arrays.append(_render_mask(gt, H, W))
             annotated.append(gt_arrays[-1] is not None)
 
-        ig_arrays: list[npt.NDArray | None] = [None] * len(groundtruth)
+        ig_arrays: list[FrameMask | None] = [None] * len(groundtruth)
         if ignore_regions is not None:
             for i, ig in enumerate(ignore_regions):
                 if isinstance(ig, Mask):

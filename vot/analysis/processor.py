@@ -88,7 +88,7 @@ def shared_scope(analysis: SeparableAnalysis[Any, Any], trackers: list[Tracker],
     return [scope] if scope else []
 
 
-class _CachedFuture(Future):
+class _CachedFuture(Future[Grid]):
     """``Future`` variant with a ``cached`` attribute consulted by the result
     storage hook on completion. Carrying this through a typed attribute avoids
     sprinkling ``setattr`` over plain ``Future`` instances."""
@@ -375,10 +375,10 @@ class ExecutorWrapper(object):
             if future.cancelled():
                 dependency.cancel()
 
-class FuturesAggregator(Future):
+class FuturesAggregator(Future[list[Grid]]):
     """A future that aggregates results from other futures."""
 
-    def __init__(self, *futures: Future[Any]) -> None:
+    def __init__(self, *futures: Future[Grid]) -> None:
         """Initializes the aggregator.
 
         :param futures: The futures to aggregate.
@@ -386,8 +386,8 @@ class FuturesAggregator(Future):
 
         super().__init__()
         self._lock = RLock()
-        self._results: list[Any] = [None] * len(futures)
-        self._tasks: list[Future[Any]] = list(futures)
+        self._results: list[Grid | None] = [None] * len(futures)
+        self._tasks: list[Future[Grid]] = list(futures)
 
         for i, future in enumerate(futures):
             future.add_done_callback(partial(self._on_result, i))
@@ -395,7 +395,7 @@ class FuturesAggregator(Future):
         if not self._results:
             self.set_result([])
 
-    def _on_result(self, i: int, future: Future[Any]) -> None:
+    def _on_result(self, i: int, future: Future[Grid]) -> None:
         """Handles completion of a dependency future."""
 
         with self._lock:
@@ -407,8 +407,9 @@ class FuturesAggregator(Future):
                 self.set_exception(e)
                 return
 
-            if all([x is not None for x in self._results]):
-                self.set_result(self._results)
+            done = [result for result in self._results if result is not None]
+            if len(done) == len(self._results):
+                self.set_result(done)
 
     def _on_done(self, future: Future[Any]) -> None:
         """Handles completion of the future."""
@@ -542,7 +543,7 @@ class AnalysisJoinTask(object):
             raise AnalysisError(cause=e, task=self._key)
 
 
-class AnalysisFuture(Future):
+class AnalysisFuture(Future[Grid]):
     """A future that represents the result of an analysis."""
 
     def __init__(self, key: HashKey) -> None:
@@ -580,7 +581,7 @@ def create_executor(debug: bool = False) -> Executor:
     return ToolkitThreadPool(1)
 
 
-def create_cache(workspace: "Workspace") -> Cache:
+def create_cache(workspace: "Workspace") -> Cache[HashKey, Grid]:
     """The cache of analysis results: in the workspace if ``persistent_cache`` is set,
     otherwise in memory."""
     from vot import config
@@ -601,7 +602,7 @@ class AnalysisProcessor(object):
     def __init__(
         self,
         executor: Executor | None = None,
-        cache: Cache | None = None,
+        cache: Cache[HashKey, Grid] | None = None,
     ) -> None:
         """Initializes a new instance of the AnalysisProcessor class.
 
@@ -612,7 +613,7 @@ class AnalysisProcessor(object):
             executor = ThreadPoolExecutor(1)
 
         self._executor: ExecutorWrapper = ExecutorWrapper(executor)
-        self._cache: Cache | None = cache
+        self._cache: Cache[HashKey, Grid] | None = cache
         self._pending: "bidict[HashKey, _CachedFuture]" = bidict()
         self._promises: dict[HashKey, list[AnalysisFuture]] = dict()
         self._lock = RLock()
@@ -901,7 +902,7 @@ class AnalysisProcessor(object):
             from vot.utilities import ThreadPoolExecutor as _ToolkitThreadPool
             from cachetools import LRUCache
             executor: Executor = _ToolkitThreadPool(1)
-            cache: Cache = LRUCache(ANALYSIS_CACHE_SIZE)
+            cache: Cache[HashKey, Grid] = LRUCache(ANALYSIS_CACHE_SIZE)
             processor = AnalysisProcessor(executor, cache)
             AnalysisProcessor._context.analysis_processor = processor
 

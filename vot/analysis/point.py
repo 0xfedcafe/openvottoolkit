@@ -12,7 +12,7 @@ from vot.experiment import Experiment
 from vot.experiment.multirun import UnsupervisedExperiment
 from vot.analysis import SeparableAnalysis, SequenceAggregator, \
     MissingResultsException, Measure, Result, Sorting
-from vot.region import Point
+from vot.region import Point, Region
 from vot.utilities.data import Grid
 
 THRESHOLDS = [1, 2, 4, 8, 16]
@@ -39,7 +39,7 @@ def mean_scores(scores: Iterable[tuple[float, ...]], weights: Iterable[int]) -> 
 
     return tuple(float(measure) for measure in sums / total) + (total,)
 
-def compute_point_accuracy(predicted: list, groundtruth: list, width: int, height: int, skip_first: bool = True) -> tuple[float, ...]:
+def compute_point_accuracy(predicted: list[Region], groundtruth: list[Region | None], width: int, height: int, skip_first: bool = True) -> tuple[float, ...]:
     """Compute per-threshold accuracy and d_avg for a single point trajectory.
 
     For each frame where both prediction and groundtruth are valid points,
@@ -135,7 +135,7 @@ class PointAccuracy(SeparableAnalysis):
 
         width, height = sequence.size
 
-        scores = []
+        scores: list[tuple[float, ...]] = []
 
         for o in sequence.objects():
             gt = [sequence.frame(i).object(o) for i in range(len(sequence))]

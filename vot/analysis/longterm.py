@@ -136,7 +136,7 @@ class _ConfidenceScores(SeparableAnalysis):
 
         assert isinstance(experiment, UnsupervisedExperiment)
 
-        scores_all = []
+        scores_all: list[float] = []
         trajectories = experiment.gather(tracker, sequence)
 
         if len(trajectories) == 0:
@@ -463,7 +463,7 @@ def mean_frame_counts(trajectories: TSequence[Iterable[Region]], groundtruth: li
     masks = filter_by_mask(ignore_masks, frame_mask)
     assert gt_regions is not None
 
-    counts = []
+    counts: list[FrameCounts] = []
     for trajectory in trajectories:
         traj_regions = filter_by_mask(trajectory, frame_mask)
         assert traj_regions is not None
