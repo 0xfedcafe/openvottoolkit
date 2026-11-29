@@ -36,9 +36,15 @@ one does today is described in `docs/details/limitations.rst`.
   class repeats the same `@overload` block (34 such lines in `vot/dataset`). Keep only the
   whole-sequence form on `Sequence` and read a single frame through `Frame`, which already
   has the three methods. This breaks the interface of the official toolkit, so it goes
-  into the "Python interface" list of `docs/details/differences.rst`. Until then the list
-  form could be typed as `list[Region | None]`, which is what it holds; that removes the
-  two `type: ignore` comments in `vot/dataset/proxy.py`.
+  into the "Python interface" list of `docs/details/differences.rst`.
+- **Whole-sequence lists of `FrameMapSequence`.** Its `groundtruth()` and `object(oid)`
+  build the list frame by frame, so for an object the source does not have they return
+  `[None, None, ...]` where the source returns `None`; two `type: ignore` comments hide
+  it. The multistart analyses get such a list for `_ignore`, and the overlap happens to
+  treat it like `None`. Map the source's own list instead
+  (`None if regions is None else [regions[m] for m in self._map]`), which removes both
+  comments, and check it with the multistart equality harness. Also drop its
+  `channels()`, which repeats the one of `ProxySequence`.
 
 ## Report to the official toolkit
 
