@@ -39,6 +39,8 @@ Differences from the official toolkit
 
 Results produced by this fork are not always numerically identical to those of the official toolkit. The differences most likely to change reported numbers are listed here; state the toolkit you used when you publish results. The [complete list](docs/details/differences.rst) also covers edge cases, reports, the command line and the Python interface.
 
+To check these claims yourself, [`crossval/`](crossval/README.md) runs the same trackers on the VOT, VOTS and DAVIS datasets with this fork, the official toolkit 0.9.0 and vot-toolkit 0.7.1. It compares the trajectories byte for byte and the scores value by value, and reports which differences the list explains and which it does not.
+
 **Supervised, multistart and realtime experiments run.** In the official toolkit 0.9.0 the supervised experiment stops on the first frame with TraX and Python trackers, the multistart experiment stops before the tracker is started, and realtime experiments are refused. This fork runs all three.
 
 **Tracker crashes are recovered, not fatal.** In a supervised experiment the official toolkit aborts a sequence when the tracker process raises or times out, so a crashing tracker gets no result. This fork restarts the tracker, marks the frame as a crash and re-initializes after the usual `skip_initialize` frames. Set `recover: false` on the experiment to get the official behaviour.

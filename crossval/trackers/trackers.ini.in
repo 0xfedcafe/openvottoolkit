@@ -1,0 +1,98 @@
+; The trackers of the cross-validation. setup.sh writes <root>/trackers.ini from this file,
+; with @PYTHON@ the interpreter of the trackers (venvs/trackers, which has this toolkit, so
+; the tracker side is the same whichever toolkit starts it), @WRAPPERS@ this folder and
+; @TRACKERS@ the folder with the third-party trackers. The timeout of the GPU trackers
+; covers loading the network.
+
+; Normalised cross-correlation (vot_ncc.py): deterministic, fast, any single channel.
+[ncc]
+label = NCC
+protocol = traxpython
+python = @PYTHON@
+command = vot_ncc
+paths = @WRAPPERS@
+timeout = 60
+
+[ncc_ir]
+label = NCC (thermal)
+protocol = traxpython
+python = @PYTHON@
+command = vot_ncc
+paths = @WRAPPERS@
+env_NCC_CHANNEL = ir
+timeout = 60
+
+[ncc_depth]
+label = NCC (depth)
+protocol = traxpython
+python = @PYTHON@
+command = vot_ncc
+paths = @WRAPPERS@
+env_NCC_CHANNEL = depth
+timeout = 60
+
+; ASMS, a C++ tracker that speaks TraX itself (trackers/asms/build.sh).
+[asms]
+label = ASMS
+protocol = trax
+command = @TRACKERS@/asms/asms_vot
+restart = true
+timeout = 60
+
+; DAM4SAM for the VOTS stacks, every target of a sequence at once (vots_dam4sam.py).
+[dam4sam]
+label = DAM4SAM
+protocol = traxpython
+python = @PYTHON@
+command = vots_dam4sam
+paths = @WRAPPERS@:@TRACKERS@/DAM4SAM
+timeout = 600
+
+[dam4sam_t]
+label = DAM4SAM-T
+protocol = traxpython
+python = @PYTHON@
+command = vots_dam4sam
+paths = @WRAPPERS@:@TRACKERS@/DAM4SAM
+env_DAM4SAM_MODEL = sam21pp-T
+timeout = 600
+
+; Only for checking the wrapper: the same tracker without releasing stored frames.
+[dam4sam_keepall]
+label = DAM4SAM (all frames kept)
+protocol = traxpython
+python = @PYTHON@
+command = vots_dam4sam
+paths = @WRAPPERS@:@TRACKERS@/DAM4SAM
+env_DAM4SAM_KEEP_ALL = 1
+timeout = 600
+
+; Single-target VOT2020/VOT2022 stacks: one process per sequence across anchor restarts.
+[dam4sam_st]
+label = DAM4SAM
+protocol = traxpython
+python = @PYTHON@
+command = vot_dam4sam
+paths = @WRAPPERS@:@TRACKERS@/DAM4SAM
+timeout = 600
+
+; Only for checking vot_dam4sam: the wrapper published with DAM4SAM, unchanged.
+[dam4sam_official]
+label = DAM4SAM (published wrapper)
+protocol = traxpython
+python = @PYTHON@
+command = vot_dam4sam_official
+paths = @WRAPPERS@:@TRACKERS@/DAM4SAM
+timeout = 600
+
+; RMem with the integration its authors publish (tools/eval_vot.py, R50 DeAOT-L). It
+; writes a log and debug masks into RMEM_VOT_WORKSPACE, which must exist.
+[rmem]
+label = RMem
+protocol = traxpython
+python = @PYTHON@
+command = tools.eval_vot
+paths = @TRACKERS@/RMem/aot_plus
+env_PATH = @TRACKERS@/RMem/aot_plus:${PATH}
+env_RMEM_VOT_WORKSPACE = @TRACKERS@/rmem_out
+timeout = 600

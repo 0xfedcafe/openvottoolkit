@@ -11,6 +11,11 @@ off unless configured are not listed here; the new features are summarised at th
 Where a difference was reported to the official toolkit, the issue is linked. State the
 toolkit and the version you used when you publish results.
 
+The ``crossval`` folder of the repository checks this page: it runs the same trackers with
+this fork, the official toolkit 0.9.0 and vot-toolkit 0.7.1, compares the trajectories
+byte for byte and the scores value by value, and reports which differences this page
+explains and which it does not (``crossval/README.md``).
+
 .. contents::
    :local:
    :depth: 1
