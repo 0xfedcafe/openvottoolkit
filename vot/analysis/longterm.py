@@ -312,8 +312,9 @@ class FScoreCurve(TrackerSeparableAnalysis):
         :returns: The F-score at every threshold, and the thresholds."""
         pr_curve, thresholds = dependencies[0][0, 0]
 
+        # The points of the curve are (recall, precision).
         beta2 = (self.beta * self.beta)
-        f_curve = [_f_score(pr_, re_, beta2) for pr_, re_ in pr_curve]
+        f_curve = [_f_score(pr_, re_, beta2) for re_, pr_ in pr_curve]
 
         return f_curve, thresholds
 

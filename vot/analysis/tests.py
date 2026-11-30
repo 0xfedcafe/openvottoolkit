@@ -1226,6 +1226,54 @@ class TestFrameCounts(unittest.TestCase):
         self.assertEqual(counts, ([(0, 3, 0, 0, 0)],))
 
 
+class TestFScoreCurve(unittest.TestCase):
+    """:class:`vot.analysis.longterm.FScoreCurve` weighs recall by ``beta``."""
+
+    def test_beta_weighs_recall(self):
+        from unittest.mock import MagicMock
+
+        from vot.analysis.longterm import FScoreCurve
+        from vot.utilities.data import Grid
+
+        # One point of the precision/recall curve: recall 0.5, precision 1.
+        curve = Grid(1, 1)
+        curve[0, 0] = ([(0.5, 1.0)], [0.0])
+
+        f_curve, _ = FScoreCurve(beta=2).subcompute(MagicMock(), MagicMock(), [], [curve])
+        # F2 = 5 * P * R / (4 * P + R)
+        self.assertAlmostEqual(f_curve[0], 5 * 1.0 * 0.5 / (4 * 1.0 + 0.5))
+
+
+class TestPointAccuracy(unittest.TestCase):
+    """:class:`vot.analysis.point.PointAccuracy` on a one-pass point trajectory."""
+
+    def test_the_frames_lost_to_a_crash_are_misses(self):
+        from unittest.mock import MagicMock
+
+        from vot.analysis.point import PointAccuracy
+        from vot.experiment.multirun import UnsupervisedExperiment
+        from vot.region import Point, Special, SpecialCode
+
+        groundtruth = [Point(10, 10) for _ in range(6)]
+        # As a one-pass run stores a crash on frame 3: the rest of the sequence is unknown.
+        regions = [Special(SpecialCode.INITIALIZATION), Point(10, 10), Point(10, 10),
+                   Special(SpecialCode.CRASH), Special(SpecialCode.UNKNOWN), Special(SpecialCode.UNKNOWN)]
+
+        sequence = MagicMock()
+        sequence.__len__.return_value = len(groundtruth)
+        sequence.size = (256, 256)
+        sequence.objects.return_value = ["object"]
+        sequence.frame.side_effect = lambda index: MagicMock(object=lambda oid: groundtruth[index])
+
+        experiment = MagicMock(spec=UnsupervisedExperiment)
+        experiment.gather.return_value = [Tests._make_trajectory(regions)]
+
+        score = PointAccuracy().subcompute(experiment, MagicMock(), sequence, [])
+        # Frame 1 is skipped as the query frame, frame 2 is on the point and frames 3 to 5
+        # are lost.
+        self.assertEqual(score, (0.25,) * 6 + (4,))
+
+
 class TestFailureStates(unittest.TestCase):
     """Failures, crashes and tracked frames by the state of the target."""
 
@@ -1781,6 +1829,30 @@ class TestSeparableAnalysis(unittest.TestCase):
         size = len(cache)
         self.assertEqual(share_of_first([first, second]), 0.25)
         self.assertEqual(len(cache), size)
+
+    def test_an_unreadable_cache_file_is_computed_again(self):
+        import os
+        import tempfile
+
+        from vot.analysis import AnalysisProcessor
+        from vot.workspace.storage import Cache, LocalStorage
+
+        _, _, Share, _, _, _ = _toy_analyses()
+
+        with tempfile.TemporaryDirectory() as folder:
+            def share() -> float:
+                with AnalysisProcessor(cache=Cache(LocalStorage(folder))):
+                    return Share().run(self.experiment, self.trackers[:1], self.sequences[:2])[0, 0][0]
+
+            self.assertEqual(share(), 0.25)
+            # Every stored result cut short, as by an interrupted run.
+            files = [os.path.join(root, name) for root, _, names in os.walk(folder) for name in names]
+            self.assertTrue(files)
+            for path in files:
+                with open(path, "r+b") as handle:
+                    handle.truncate(3)
+
+            self.assertEqual(share(), 0.25)
 
     def test_part_keys_of_standalone_analyses_hold_no_scope(self):
         from vot.analysis.processor import shared_scope

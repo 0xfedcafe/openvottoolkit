@@ -1,5 +1,7 @@
 """This module contains the implementation of point tracking performance measures."""
 
+import math
+
 import numpy as np
 from collections.abc import Iterable
 from typing import Any
@@ -12,7 +14,8 @@ from vot.experiment import Experiment
 from vot.experiment.multirun import UnsupervisedExperiment
 from vot.analysis import SeparableAnalysis, SequenceAggregator, \
     MissingResultsException, Measure, Result, Sorting
-from vot.region import Point, Region
+from vot.analysis.accuracy import scored_regions
+from vot.region import Point, Region, SpecialCode, is_special
 from vot.utilities.data import Grid
 
 THRESHOLDS = [1, 2, 4, 8, 16]
@@ -44,7 +47,9 @@ def compute_point_accuracy(predicted: list[Region], groundtruth: list[Region | N
 
     For each frame where both prediction and groundtruth are valid points,
     the L2 distance is computed in a normalized coordinate space equivalent
-    to 256x256 pixels, making the thresholds resolution-independent.
+    to 256x256 pixels, making the thresholds resolution-independent. A frame
+    lost to a crash (``SpecialCode.CRASH``) with a point groundtruth is a miss
+    at every threshold.
 
     :param predicted: Predicted trajectory as a list of regions.
     :type predicted: list
@@ -70,14 +75,20 @@ def compute_point_accuracy(predicted: list[Region], groundtruth: list[Region | N
     first_skipped = False
 
     for pred, gt in zip(predicted, groundtruth):
-        if not isinstance(pred, Point) or not isinstance(gt, Point):
+        if not isinstance(gt, Point):
+            continue
+        if isinstance(pred, Point):
+            dx = (pred.x - gt.x) / sx
+            dy = (pred.y - gt.y) / sy
+            dist = float(np.sqrt(dx * dx + dy * dy))
+        elif is_special(pred, SpecialCode.CRASH):
+            # Lost to a crash: a miss at every threshold.
+            dist = math.inf
+        else:
             continue
         if skip_first and not first_skipped:
             first_skipped = True
             continue
-        dx = (pred.x - gt.x) / sx
-        dy = (pred.y - gt.y) / sy
-        dist = np.sqrt(dx * dx + dy * dy)
         for i, thr in enumerate(THRESHOLDS):
             if dist < thr:
                 counts[i] += 1
@@ -142,7 +153,8 @@ class PointAccuracy(SeparableAnalysis):
             trajectories_o = experiment.gather(tracker, sequence, objects=[o])
             if len(trajectories_o) == 0:
                 continue
-            pred = trajectories_o[0].regions()
+            # Every frame from a crash on is marked as lost to it.
+            pred, _ = scored_regions(experiment, trajectories_o[0].regions())
             scores.append(compute_point_accuracy(pred, gt, width, height))
 
         # Every object weighs as much as it has evaluated frames.

@@ -111,7 +111,7 @@ and the next run stopped the evaluation with "Tracker is already running".
   per channel, as a frame with one channel already was. 0.9.0 sent decoded images.
 * The ``env_*`` variables and the ``paths`` of the tracker definition are applied to the
   tracker process. 0.9.0 accepted and ignored them. Relative paths are taken from the
-  directory ``vot`` is run in.
+  folder of the registry file that defines the tracker, as for the other protocols.
 * Any exception in the tracker process is reported at once with its traceback. In 0.9.0
   only some exception types were; the others ended the process silently and the run
   waited for the timeout, or forever without one.
@@ -149,6 +149,13 @@ and folder runtimes and by the re-detection transformer:
 their names. 0.9.0 used the order in which the file system listed the
 ``groundtruth_*.txt`` files. When several objects start in the same frame, this decides
 the order in which they are given to the tracker.
+
+**Objects that appear later.** In an unsupervised run of a multi-object tracker, an object
+that first appears after frame 0 is marked as initialized on the frame it appears in, and
+the frames before it have no output, as with a single-object tracker. In 0.9.0 every
+object was marked on frame 0, so the frame where the tracker is given the object was
+scored and the ``burnin`` of the accuracy was counted from frame 0. The tracked objects
+of the VOTS2025 validation sequences all start in frame 0.
 
 
 Reading data and results
@@ -198,9 +205,11 @@ put ``None`` in the trajectory.
   applies when a download that broke off is started again from the beginning.
 * A download that broke off goes on only with a part that starts where the received bytes
   end (``206`` with a matching ``Content-Range``). A server that sends the whole file
-  (``200``) replaces what was received; any other answer starts the file over. 0.9.0
-  appended whatever the server answered, and kept the answer to a new start whatever its
-  status, so an error page could be stored as the file.
+  (``200``) replaces what was received; any other answer starts the file over. Each start
+  from the beginning counts against the ten retries, so a server that ignores the range
+  and keeps breaking off ends the download with an error. 0.9.0 appended whatever the
+  server answered, and kept the answer to a new start whatever its status, so an error
+  page could be stored as the file.
 * A response without a ``Content-Length`` fails that sequence only. In 0.9.0 it stopped
   the whole download with an error.
 * A sequence whose channel could not be downloaded is downloaded again next time. 0.9.0
@@ -261,7 +270,9 @@ missed the target. This includes frames where the target is annotated as absent,
 tracker reporting an empty region would score one; ``ignore_invisible`` leaves them out.
 Frames with an unknown groundtruth and the ``burnin`` frames after the initialization are
 left out as for any tracker, and with a ``threshold`` the crash frames are dropped like
-any other frame with zero overlap. 0.9.0 has no result for such a sequence at all.
+any other frame with zero overlap. The point accuracy counts the frames lost to a crash,
+where the groundtruth is a point, as misses at every threshold. 0.9.0 has no result for
+such a sequence at all.
 
 **Speed.** 0.9.0 has no speed analysis. The ``sequence_speed`` and ``average_speed``
 analyses of this fork give the number of timed frames divided by their total time, with
@@ -279,6 +290,10 @@ defaults (``bounded: true``, ``burnin: 10``) and are not affected.
   the target is present counts as tracked when its overlap is above the threshold, and
   otherwise as a failure or a miss. In 0.9.0 the option only changed the name of the cached
   result, and every overlap above zero counted as tracked. The stacks keep the default 0.
+* ``FScoreCurve`` with a ``beta`` other than 1 weighs the recall by ``beta``, as the F-score
+  is defined. 0.9.0 read the points of the precision/recall curve in the wrong order and
+  weighed the precision. The stacks keep the default ``beta`` of 1, for which the two
+  are the same.
 * With ``filter_tag``, the accuracy, success, long-term AR and quality analyses run on
   sequences without an ``_ignore`` object. In 0.9.0 they stopped with a ``TypeError``. The
   VOTS2024 and VOTS2025 ``votstval`` stacks set ``filter_tag``.
@@ -320,6 +335,9 @@ This toolkit never writes such a trajectory.
 * A result dropped from memory, when a run holds more than 10,000 of them, stays in
   ``cache/analysis``. In 0.9.0 dropping it deleted its file, so the next run computed it
   again.
+* A cached result whose file cannot be read, such as one cut short when a run was
+  interrupted, is computed again and its file written over. In 0.9.0 every later run
+  stopped on it until the file was deleted.
 
 **The results document lists the sequences of every experiment.** The file written by
 ``vot analysis`` gives each experiment a ``sequences`` list, in the order of its results:
@@ -397,7 +415,7 @@ one worked is not tried again in the same run. The ``PreviewVideos`` report also
 Command line and installation
 -----------------------------
 
-* Python 3.10 or later is required (0.9.0: 3.7). The requirements are ``numpy>=1.20``,
+* Python 3.10 or later is required (0.9.0: 3.7). The requirements are ``numpy>=1.21``,
   ``attributee>=0.1.8,!=0.1.10`` and ``typing_extensions>=4.4``.
 * ``vot evaluate all`` evaluates every tracker in the registry. In 0.9.0 ``all`` was taken
   as a tracker name.

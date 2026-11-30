@@ -13,7 +13,7 @@ import time
 
 from vot.dataset import Frame
 from vot.tracker import Tracker, OnlineTrackerRuntime, FrameObjects, ObjectStatus, TrackerException, FrameResult
-from vot.tracker.helpers import encode_region, decode_region, convert_region
+from vot.tracker.helpers import encode_region, decode_region, convert_region, normalize_paths
 from vot.utilities import to_number
 
 logger = logging.getLogger("vot")
@@ -205,11 +205,12 @@ class PythonRuntime(OnlineTrackerRuntime):
         )
 
     def _resolved_paths(self) -> list[str]:
-        """Tracker source paths as absolute paths for the worker's ``sys.path``."""
+        """Tracker source paths as absolute paths for the worker's ``sys.path``; relative
+        ones are taken from the folder of the tracker registry, as for the other protocols."""
         if not self._paths:
             return []
         raw = self._paths.split(os.pathsep) if isinstance(self._paths, str) else list(self._paths)
-        return [os.path.abspath(p) for p in raw if p]
+        return normalize_paths([p for p in raw if p], self.tracker)
 
     def _ensure_started(self) -> None:
         if self._process is not None and self._process.is_alive():

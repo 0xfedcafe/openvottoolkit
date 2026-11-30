@@ -426,6 +426,15 @@ class TestDownload(unittest.TestCase):
         self.assertEqual(content, self.CONTENT)
         self.assertEqual(session.requests, [None, {"Range": "bytes=4-"}])
 
+    def test_a_server_that_ignores_the_range_and_keeps_breaking_off_fails(self) -> None:
+        from vot import get_logger
+        from vot.utilities.net import NetworkException
+
+        # Every answer is the whole file again, cut short after its first chunk.
+        broken = [self._file(break_after=1) for _ in range(12)]
+        with self.assertLogs(get_logger(), "WARNING"), self.assertRaises(NetworkException):
+            self._download(*broken)
+
     def test_a_part_from_elsewhere_in_the_file_starts_it_over(self) -> None:
         from vot import get_logger
 

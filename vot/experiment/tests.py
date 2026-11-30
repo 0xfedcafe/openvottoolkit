@@ -469,6 +469,45 @@ class TestUnsupervisedExperiment(_ExperimentTempCase):
             self.assertIn("hold crashes on 1 sequences", logs.output[-1])
             self.assertIn("--sequences " + sequence.name, logs.output[-1])
 
+    def test_a_late_object_of_a_multi_object_run_is_initialized_where_it_appears(self):
+        """The initialization marker of an object that appears on frame 2 is on frame 2,
+        and the frames before it have no output, as in a single-object run."""
+        from vot.dataset import load_sequence
+        from vot.dataset.dummy import generate_dummy
+        from vot.region import Rectangle, Special, SpecialCode
+        from vot.tracker import ObjectStatus, RunResult, Tracker, Trajectory
+
+        folder = self.tmp / "late"
+        shutil.copytree(str(generate_dummy(length=4, objects=2).metadata("root")), folder)
+        lines = (folder / "groundtruth_001.txt").read_text().splitlines()
+        (folder / "groundtruth_001.txt").write_text("\n".join(["0", "0"] + lines[2:]) + "\n")
+        sequence = load_sequence(str(folder))
+
+        class Runtime(_StubRuntime):
+            multiobject = True
+
+            def run(self, frames, queries):
+                # A box in every frame for every object, also before its query.
+                statuses = [[ObjectStatus(Rectangle(frame, 0, 5, 5), {}) for frame in range(len(frames))]
+                            for _ in queries]
+                return RunResult(statuses, [0.5] * len(frames))
+
+        class MultiObjectTracker(_StubTracker):
+            def runtime(self, log: bool = False):
+                return Runtime()
+
+        tracker = cast(Tracker, MultiObjectTracker())
+        experiment = self._make_experiment(repetitions=1, multiobject=True)
+        experiment.execute(tracker, sequence)
+
+        results = experiment.results(tracker, sequence)
+        codes = {}
+        for oid in ("000", "001"):
+            trajectory = Trajectory.read(results, "{}_{}_001".format(sequence.name, oid))
+            codes[oid] = [region.code if isinstance(region, Special) else None for region in trajectory]
+        self.assertEqual(codes["000"], [SpecialCode.INITIALIZATION, None, None, None])
+        self.assertEqual(codes["001"], [SpecialCode.UNKNOWN, SpecialCode.UNKNOWN, SpecialCode.INITIALIZATION, None])
+
     def test_crash_is_raised_when_recovery_is_disabled(self):
         from vot.dataset.dummy import generate_dummy
         from vot.tracker import TrackerException

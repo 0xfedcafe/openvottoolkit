@@ -111,6 +111,22 @@ class TestFolderRuntimeRuns(unittest.TestCase):
                 self.assertEqual((region.x, region.y, region.width, region.height), (1, 2, 3, 4))
 
 
+class TestPythonRuntimePaths(unittest.TestCase):
+    """The ``paths`` of a tracker run with the ``python`` protocol."""
+
+    def test_relative_paths_are_taken_from_the_registry_folder(self) -> None:
+        import os
+
+        from vot.tracker.python import PythonRuntime
+
+        source = os.path.join(os.sep, "trackers", "trackers.ini")
+        tracker = Tracker("python_tracker", source, "module", "python")
+        runtime = PythonRuntime(tracker, "module", paths=os.pathsep.join(["src", os.path.join(os.sep, "lib")]))
+
+        self.assertEqual(runtime._resolved_paths(),
+                         [os.path.join(os.sep, "trackers", "src"), os.path.join(os.sep, "lib")])
+
+
 class TestTrajectoryFiles(unittest.TestCase):
     """What a trajectory reads back from a results folder that earlier runs wrote to."""
 

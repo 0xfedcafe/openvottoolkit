@@ -731,9 +731,16 @@ class AnalysisProcessor(object):
         :returns: The future that represents the analysis if it is already being computed, None otherwise."""
 
         if self._cache is not None and key in self._cache:
-            promise = AnalysisFuture(key)
-            promise.set_result(self._cache[key])
-            return promise
+            try:
+                cached = self._cache[key]
+            except KeyError:
+                # A file that cannot be read, such as one cut short when a run was
+                # interrupted: the result is computed again and the file written over.
+                logger.debug("Cached result %s cannot be read, computing it again", key)
+            else:
+                promise = AnalysisFuture(key)
+                promise.set_result(cached)
+                return promise
 
         if key in self._promises:
             promise = AnalysisFuture(key)

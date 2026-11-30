@@ -258,11 +258,13 @@ class UnsupervisedExperiment(MultiRunExperiment):
                     status, crashed = self._run(runtime, sequence, sequence, queries)
                     answered = len(sequence) if crashed is None else crashed
 
-                    if answered > 0:
-                        for o, key in enumerate(queries_keys):
-                            trajectories[key].set(0, Special(SpecialCode.INITIALIZATION), status.objects[o][0].properties)
-                    for frame in range(1, answered):
-                        for o, key in enumerate(queries_keys):
+                    # Every object is initialized on the frame of its query; the frames
+                    # before it have no output, as with a single-object tracker.
+                    for o, key in enumerate(queries_keys):
+                        start = queries[o].offset
+                        if start < answered:
+                            trajectories[key].set(start, Special(SpecialCode.INITIALIZATION), status.objects[o][start].properties)
+                        for frame in range(start + 1, answered):
                             trajectories[key].set(frame, status.objects[o][frame].region, status.objects[o][frame].properties)
 
                     times = status.times + [0.0] * (len(sequence) - answered)

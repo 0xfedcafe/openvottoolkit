@@ -305,6 +305,9 @@ class _Transfer:
             return response
 
         if response.status_code == HTTP_OK:
+            # The whole file again is a new start and counts as one, so that a server that
+            # ignores the range and keeps breaking off cannot keep the download going.
+            self._count_restart(error, response)
             sink.reset()
             self._position = 0
             return response
@@ -312,15 +315,21 @@ class _Transfer:
         response.close()
         return self._restart(sink, error)
 
+    def _count_restart(self, error: Exception, response: requests.Response | None = None) -> None:
+        """Uses up one start from the beginning; fails when none are left, closing the
+        response that would have carried it."""
+        self._restarts -= 1
+        if self._restarts < 1:
+            if response is not None:
+                response.close()
+            raise NetworkException("Unable to download file {}".format(error))
+
     def _restart(self, sink: _DownloadSink, error: Exception) -> requests.Response:
         """Asks for the file again from its start, as long as restarts are left. Transient
         statuses are waited out as for the first request."""
         get_logger().warning("Error when downloading file, retrying")
 
-        self._restarts -= 1
-        if self._restarts < 1:
-            raise NetworkException("Unable to download file {}".format(error))
-
+        self._count_restart(error)
         response = self.open()
 
         sink.reset()
