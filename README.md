@@ -72,36 +72,7 @@ A tracker that never crashes has `R = F`, which is the robustness of the officia
 Developers
 ----------
 
-The original VOT toolkit is developed and maintained by [Luka Čehovin Zajc](https://vicos.si/lukacu) with the help of the VOT initiative members and the VOT community. This fork is maintained independently and is not affiliated with the VOT initiative.
-
-Community contributors:
-
-* [Alan Lukežič](https://vicos.si/people/alan_lukezic/), University of Ljubljana
-* Yan Song, Tampere University
-* Adam Harley, Meta
-* Anurag Bagchi, CMU
-
-Acknowledgements
-----------------
-
-The development of this package was supported by Slovenian research agency (ARRS) projects Z2-1866 and J2-316.
-
-Citation
---------
-
-If you use the VOT toolkit in your research, please cite the following paper:
-
-```bibtex
-@article{CehovinZajc2027,
-  title     = {A unified toolkit for visual object tracking and segmentation evaluation},
-  journal   = {Neurocomputing},
-  volume    = {709},
-  year      = {2027},
-  issn      = {0925-2312},
-  doi       = {https://doi.org/10.1016/j.neucom.2026.135295},
-  author    = {Luka {Čehovin Zajc}}
-}
-```
+This fork is developed and maintained independently in [its own repository](https://github.com/0xfedcafe/openvottoolkit) and is not affiliated with the VOT initiative.
 
 License
 -------
