@@ -830,6 +830,43 @@ class TestReportTransformOnce(unittest.TestCase):
         self.assertEqual(exp.select_calls, 0)
 
 
+@_duck
+class _NamedSequence:
+    """A sequence with a name and a description, as a serialized report lists it."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def describe(self) -> dict[str, str]:
+        return {"name": self.name}
+
+
+class TestSerializedResults(unittest.TestCase):
+    """The results document that ``vot analysis`` writes."""
+
+    def test_an_experiment_lists_the_sequences_it_selects(self) -> None:
+        import json
+        import os
+        import tempfile
+
+        from vot.experiment.multirun import UnsupervisedExperiment
+        from vot.report import generate_serialized
+        from vot.workspace.storage import LocalStorage
+
+        sequences = [_NamedSequence(name) for name in ("ball", "car1", "car2")]
+        with tempfile.TemporaryDirectory() as folder:
+            storage = LocalStorage(folder)
+            # Without transformers: multi-object and without hiding special objects.
+            experiment = UnsupervisedExperiment("cars", storage, sequences=["car*"], multiobject=True,
+                                                ignore_special=False)
+            generate_serialized([], sequences, {experiment: {}}, storage, "json", "results")
+            with open(os.path.join(folder, "results.json")) as handle:
+                document = json.load(handle)
+
+        self.assertEqual(list(document["sequences"]), ["ball", "car1", "car2"])
+        self.assertEqual(document["results"]["cars"]["sequences"], ["car1", "car2"])
+
+
 class TestLatexReport(unittest.TestCase):
     """Tests for the LaTeX document generator."""
 

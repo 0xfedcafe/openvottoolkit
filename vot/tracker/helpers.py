@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import numpy.typing as npt
 
-from vot.region import Region, Mask, Rectangle, Point, Polygon, SpecialCode, is_special
+from vot.region import Region, Mask, Rectangle, Point, Polygon, Special, SpecialCode, is_special
 from vot.utilities import normalize_path
 
 if TYPE_CHECKING:
@@ -46,14 +46,16 @@ def encode_region(region: Region) -> EncodedRegion | None:
     raise ValueError("Unknown region type: {}".format(type(region)))
 
 
-def decode_region(data: dict[str, Any] | list[Any] | tuple[Any, ...]) -> Region:
+def decode_region(data: dict[str, Any] | list[Any] | tuple[Any, ...] | None) -> Region:
     """Decode a region wire payload back into a :class:`~vot.region.Region`.
 
     The concrete type mirrors what :func:`encode_region` produced -- mask,
-    polygon, rectangle or point.
+    polygon, rectangle or point, or an unknown region for ``None``.
 
     :raises ValueError: if ``data`` is not a recognised region payload.
     """
+    if data is None:
+        return Special(SpecialCode.UNKNOWN)
     if isinstance(data, dict) and "mask" in data:
         offset = data["offset"]
         return Mask(np.asarray(data["mask"], dtype=np.uint8),

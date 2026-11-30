@@ -207,13 +207,15 @@ class TrackerFolderRuntime(TrackerRuntime):
             # Verify the output trajectories have the same length as the number of frames
             for obj in objects:
                 if len(obj) != len(frames_list):
-                    self.stop()
                     raise RuntimeError(f"Output trajectory length {len(obj)} does not match number of frames {len(frames_list)}")
-            
+
             return RunResult(objects, [frame_time] * len(frames_list))
         except Exception as e:
-            self.stop()
             raise TrackerException("Failed to parse tracker output: {}".format(e), tracker=self.tracker) from e
+        finally:
+            # The folder of a run is not needed after its output is read; the next run of
+            # the runtime, such as the next prompt or repetition, gets a new one.
+            self.stop()
     
     @property      
     def multiobject(self) -> bool:

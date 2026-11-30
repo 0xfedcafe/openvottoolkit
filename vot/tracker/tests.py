@@ -89,6 +89,73 @@ class TestFolderRuntimeErrors(unittest.TestCase):
         self.assertIn("Failed to parse tracker output", str(self._run("true")))
 
 
+class TestFolderRuntimeRuns(unittest.TestCase):
+    """A folder runtime runs once for every prompt or repetition of a sequence."""
+
+    def test_a_runtime_runs_again_after_a_run(self) -> None:
+        from vot.region import Rectangle
+        from vot.tracker.folder import TrackerFolderRuntime
+
+        command = "sh -c 'for frame in 1 2 3 4; do echo 1,2,3,4; done > output_obj0.txt'"
+        tracker = Tracker("answering", __file__, command, "folder")
+        sequence = generate_dummy(4)
+        groundtruth = sequence.groundtruth(0)
+        assert groundtruth is not None
+
+        with TrackerFolderRuntime(tracker, command) as runtime:
+            for _ in range(2):
+                result = runtime.run(sequence, queries=[ObjectQuery(groundtruth, {}, 0)])
+                self.assertIsNone(runtime.folder)
+                region = result.objects[0][0].region
+                assert isinstance(region, Rectangle)
+                self.assertEqual((region.x, region.y, region.width, region.height), (1, 2, 3, 4))
+
+
+class TestTrajectoryFiles(unittest.TestCase):
+    """What a trajectory reads back from a results folder that earlier runs wrote to."""
+
+    def setUp(self) -> None:
+        import tempfile
+
+        from vot.tracker.results import Results
+        from vot.workspace.storage import LocalStorage
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.results = Results(LocalStorage(folder.name))
+
+    def _write(self, filename: str, x: float) -> None:
+        from vot.region import Rectangle
+        from vot.region.io import write_trajectory
+
+        with self.results.write(filename) as handle:
+            write_trajectory(handle, [Rectangle(x, 0, 10, 10)])
+
+    def test_the_text_file_is_read_when_both_formats_are_stored(self) -> None:
+        from vot.region import Rectangle
+        from vot.tracker.results import Trajectory
+
+        self._write("seq_001.bin", 1)
+        self._write("seq_001.txt", 2)
+        region = Trajectory.read(self.results, "seq_001").region(0)
+        assert isinstance(region, Rectangle)
+        self.assertEqual(region.x, 2)
+
+    def test_a_property_of_an_earlier_run_is_not_read(self) -> None:
+        from vot.region import Rectangle
+        from vot.tracker.results import Trajectory
+
+        earlier, later = Trajectory(1), Trajectory(1)
+        earlier.set(0, Rectangle(0, 0, 10, 10), {"confidence": 0.5, "time": 0.1})
+        later.set(0, Rectangle(0, 0, 10, 10), {"time": 0.2})
+        earlier.write(self.results, "seq_001")
+        later.write(self.results, "seq_001")
+
+        trajectory = Trajectory.read(self.results, "seq_001")
+        self.assertEqual(trajectory.properties(), ("time",))
+        self.assertEqual(trajectory.properties(0), {"time": 0.2})
+
+
 class TestTrackerCheck(unittest.TestCase):
     """The check behind ``vot test`` lives outside the test modules."""
 
@@ -255,6 +322,13 @@ class TestRegionCodec(unittest.TestCase):
 
         self.assertIsNone(encode_region(unknown))
         self.assertIsNone(encode_region(convert_region(unknown, "rectangle")))
+
+    def test_none_is_decoded_as_the_unknown_region(self) -> None:
+        """A tracker can answer ``None``, as it is sent for an unknown region."""
+        from vot.region import SpecialCode, is_special
+        from vot.tracker.helpers import decode_region
+
+        self.assertTrue(is_special(decode_region(None), SpecialCode.UNKNOWN))
 
     def test_point_roundtrip(self) -> None:
         """A point survives encode/decode unchanged."""

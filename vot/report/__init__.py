@@ -511,6 +511,9 @@ def generate_serialized(trackers: list[Tracker], sequences: list[Sequence], resu
 
     for experiment, analyses in results.items():
         exp: dict[str, typing.Any] = dict(parameters=experiment.dump(), type=class_fullname(experiment))
+        # The sequences of the results, in their order: those the experiment selects, as
+        # its transformers give them, not every sequence of the dataset.
+        exp["sequences"] = [sequence.name for sequence in experiment.transform(experiment.select(sequences))]
         exp["results"] = list(analyses.values())
         doc["results"][experiment.identifier] = exp
 

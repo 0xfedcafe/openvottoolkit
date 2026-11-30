@@ -64,6 +64,15 @@ class TestShapesMethods(unittest.TestCase):
         r_line = Rectangle(0, 0, 10, 0)
         self.assertTrue(r_line.is_empty())
 
+    def test_mask_extent_covers_its_last_pixel(self):
+        from vot.region import Mask, Rectangle
+        from vot.region.shapes import region_extent
+        pixel = Mask(np.ones((1, 1), dtype=np.uint8), offset=(5, 5))
+        self.assertEqual(region_extent(pixel), (5.5, 5.5, np.hypot(1, 1)))
+        block = Mask(np.ones((10, 10), dtype=np.uint8))
+        self.assertEqual(region_extent(block), region_extent(Rectangle(0, 0, 10, 10)))
+        self.assertIsNone(region_extent(Mask(np.zeros((4, 4), dtype=np.uint8))))
+
     def test_mask_move(self):
         from vot.region import Mask
         m = Mask(np.ones((10, 10), dtype=np.uint8), offset=(5, 5))

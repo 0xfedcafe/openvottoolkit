@@ -242,6 +242,16 @@ class Experiment(Attributee):
             return tracker.storage.results(tracker, self, sequence)
         return self._storage.results(tracker, self, sequence)
 
+    def crashed(self, tracker: "Tracker", sequence: "Sequence") -> bool:
+        """Whether a stored result of the tracker on the sequence holds a crash. Only the
+        experiments with ``recover`` store crashes.
+
+        :param tracker: Tracker to check
+        :param sequence: Sequence to check
+
+        :returns: True if a stored trajectory has a crash"""
+        return False
+
     def log(self, identifier: str) -> typing.IO[str]:
         """Get a log file for the experiment.
 
@@ -385,6 +395,14 @@ def run_experiment(
         progress.push()
 
     progress.close()
+
+    # A stored crash counts as a result, so a later evaluation does not run the sequence
+    # again; a crash that had a passing cause stays in the scores until it is rerun.
+    crashed = [sequence.name for sequence in sequences if experiment.crashed(tracker, sequence)]
+    if crashed:
+        logger.warning("The results of tracker %s hold crashes on %d sequences of experiment %s: %s. The crashes "
+                       "are scored; vot evaluate --force --sequences %s runs these sequences again.",
+                       tracker.identifier, len(crashed), experiment.identifier, ", ".join(crashed), ",".join(crashed))
     
 experiment_registry = Registry("experiment")
 transformer_registry = Registry("transformer")

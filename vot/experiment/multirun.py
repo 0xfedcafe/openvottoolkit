@@ -140,6 +140,10 @@ class MultiRunExperiment(Experiment):
                     trajectories.append(None)
         return trajectories
     
+    def crashed(self, tracker: Tracker, sequence: Sequence) -> bool:
+        """Whether a stored trajectory of the tracker on the sequence holds a crash."""
+        return any(trajectory.crashes() for trajectory in self.gather(tracker, sequence))
+
     def execute(
         self,
         tracker: Tracker,

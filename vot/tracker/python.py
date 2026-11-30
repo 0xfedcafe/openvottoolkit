@@ -281,10 +281,13 @@ class PythonRuntime(OnlineTrackerRuntime):
                 f"Unexpected worker event '{message.get('event')}' while waiting for '{task_type}'",
                 tracker=self.tracker
             )
-        if not self._multiobject:
-            return FrameResult(ObjectStatus(decode_region(message.get("status", (None, {}))[0]), message.get("status", (None, {}))[1]), float(message.get("time", 0.0)))
+        try:
+            if not self._multiobject:
+                return FrameResult(ObjectStatus(decode_region(message.get("status", (None, {}))[0]), message.get("status", (None, {}))[1]), float(message.get("time", 0.0)))
 
-        return FrameResult([ObjectStatus(decode_region(status[0]), status[1]) for status in message.get("status", [])], float(message.get("time", 0.0)))
+            return FrameResult([ObjectStatus(decode_region(status[0]), status[1]) for status in message.get("status", [])], float(message.get("time", 0.0)))
+        except ValueError as e:
+            raise TrackerException(str(e), tracker=self.tracker) from e
 
     @staticmethod
     def _mirror_output_shape(input_is_list: bool, status: FrameObjects) -> FrameObjects:

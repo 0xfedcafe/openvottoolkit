@@ -1197,6 +1197,35 @@ class Tests(unittest.TestCase):
         self.assertEqual((precision, recall, f_score), (0.5, 0.5, 0.5))
 
 
+class TestFrameCounts(unittest.TestCase):
+    """The long-term frame counts of :class:`vot.analysis.longterm.CountFrames`."""
+
+    def test_the_threshold_decides_between_tracking_and_failure(self):
+        from unittest.mock import MagicMock
+
+        from vot.analysis.longterm import CountFrames
+        from vot.experiment.multirun import MultiRunExperiment
+        from vot.region import Rectangle
+
+        groundtruth = [Rectangle(0, 0, 10, 10) for _ in range(3)]
+        # Half of the target, an overlap of one third.
+        prediction = [Rectangle(5, 0, 10, 10) for _ in range(3)]
+
+        sequence = MagicMock()
+        sequence.size = (20, 20)
+        sequence.objects.return_value = ["object1"]
+        sequence.object.side_effect = lambda oid, index=None: groundtruth if oid == "object1" else None
+        sequence.tag_mask.return_value = None
+
+        experiment = MagicMock(spec=MultiRunExperiment)
+        experiment.gather.return_value = [Tests._make_trajectory(prediction)]
+
+        counts = CountFrames().subcompute(experiment, MagicMock(), sequence, [])
+        self.assertEqual(counts, ([(3, 0, 0, 0, 0)],))
+        counts = CountFrames(threshold=0.5).subcompute(experiment, MagicMock(), sequence, [])
+        self.assertEqual(counts, ([(0, 3, 0, 0, 0)],))
+
+
 class TestFailureStates(unittest.TestCase):
     """Failures, crashes and tracked frames by the state of the target."""
 

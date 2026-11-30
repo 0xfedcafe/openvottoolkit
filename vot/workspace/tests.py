@@ -112,6 +112,20 @@ class TestStacks(unittest.TestCase):
 
             self.assertRaises(KeyError, lambda: cache["test"])
 
+    def test_evicted_item_stays_on_disk(self) -> None:
+        """An item evicted from memory when the cache is full is read back from its file."""
+
+        with tempfile.TemporaryDirectory() as testdir:
+
+            cache = Cache(LocalStorage(testdir))
+            cache["first"] = 1
+            cache["second"] = 2
+
+            self.assertEqual(cache.popitem(), ("first", 1))
+            self.assertEqual(cache.currsize, 1)
+            self.assertEqual(sorted(os.listdir(testdir)), ["first", "second"])
+            self.assertEqual(cache["first"], 1)
+
     def test_cache_nested_key(self) -> None:
         """Test if persistent cache tuple keys are stored as relative paths."""
 

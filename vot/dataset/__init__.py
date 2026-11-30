@@ -195,7 +195,8 @@ class Frame(object):
 
     def object(self, id: str) -> Region | None:
         """Returns the object region for the given object id and frame index, or
-        ``None`` if the object is not visible in this frame.
+        ``None`` if the sequence has no object with this id. In a frame without an
+        annotation of the object the region is ``Special(SpecialCode.UNKNOWN)``.
 
         :param id: Id of the object
 

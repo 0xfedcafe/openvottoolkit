@@ -481,6 +481,19 @@ class Cache(cachetools.Cache[typing.Any, typing.Any]):
         except IOError:
             pass
 
+    def popitem(self) -> tuple[CacheKey, typing.Any]:
+        """Drops the oldest item from memory when the cache is full. Its file stays in the
+        storage, where the next lookup finds it; only ``del`` removes the file.
+
+        :returns: The key and the value of the item"""
+        try:
+            key = next(iter(self))
+        except StopIteration:
+            raise KeyError("The cache is empty") from None
+        value = super().__getitem__(key)
+        super().__delitem__(key)
+        return key, value
+
     def __contains__(self, key: object) -> bool:
         """Magic method, does the cache include an item for a given key.
 

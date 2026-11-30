@@ -457,7 +457,7 @@ def count_frames(trajectory: list[Region], groundtruth: list[Region],
 
 def mean_frame_counts(trajectories: TSequence[Iterable[Region]], groundtruth: list[Region],
     bounds: Bounds | None, ignore_masks: list[Region] | None,
-    frame_mask: list[bool] | None) -> FrameCounts:
+    frame_mask: list[bool] | None, threshold: float = 0) -> FrameCounts:
     """Averages :func:`count_frames` over a set of runs for one object, applying the
     optional per-frame filter to every trajectory."""
     gt_regions = filter_by_mask(groundtruth, frame_mask)
@@ -468,7 +468,7 @@ def mean_frame_counts(trajectories: TSequence[Iterable[Region]], groundtruth: li
     for trajectory in trajectories:
         traj_regions = filter_by_mask(trajectory, frame_mask)
         assert traj_regions is not None
-        counts.append(count_frames(traj_regions, gt_regions, bounds=bounds, ignore_masks=masks))
+        counts.append(count_frames(traj_regions, gt_regions, bounds=bounds, threshold=threshold, ignore_masks=masks))
     return FrameCounts.mean(counts)
 
 class SafeAverage(object):
@@ -512,7 +512,7 @@ class _FrameCountAnalysis(MultiRunAnalysis):
             object_groundtruth = sequence.object(obj)
             assert object_groundtruth is not None, f"Missing groundtruth for object {obj}"
 
-            yield mean_frame_counts(trajectories, object_groundtruth, bounds, ignore_masks, frame_mask)
+            yield mean_frame_counts(trajectories, object_groundtruth, bounds, ignore_masks, frame_mask, self.threshold)
 
 
 class CountFrames(_FrameCountAnalysis):

@@ -89,6 +89,11 @@ class Run(NamedTuple):
     """Whether a failure or a crash ended the run."""
 
 
+def property_name(name: str, propertyfile: str) -> str:
+    """The property stored in ``<name>_<property>.value``."""
+    return os.path.splitext(os.path.basename(propertyfile))[0][len(name) + 1:]
+
+
 class Trajectory(object):
     """Trajectory class for storing and retrieving tracker trajectories."""
 
@@ -153,13 +158,15 @@ class Trajectory(object):
                 return None
             return float(line.strip())
 
-        if results.exists(name + ".bin"):
-            fp = results.read(name + ".bin")
+        # The text file first, as the official toolkit reads it. A write removes the file
+        # in the other format, so only older results can have both.
+        if results.exists(name + ".txt"):
+            fp = results.read(name + ".txt")
             assert fp is not None, "read() returned None despite exists() returning True"
             with fp:
                 regions = read_trajectory(fp)
-        elif results.exists(name + ".txt"):
-            fp = results.read(name + ".txt")
+        elif results.exists(name + ".bin"):
+            fp = results.read(name + ".bin")
             assert fp is not None, "read() returned None despite exists() returning True"
             with fp:
                 regions = read_trajectory(fp)
@@ -173,7 +180,7 @@ class Trajectory(object):
             filehandle = results.read(propertyfile)
             assert filehandle is not None, "read() returned None despite find() reporting the file"
             with filehandle:
-                propertyname = os.path.splitext(os.path.basename(propertyfile))[0][len(name)+1:]
+                propertyname = property_name(name, propertyfile)
                 lines = list(filehandle.readlines())
                 try:
                     trajectory._properties[propertyname] = [parse_float(line) for line in lines]
@@ -371,10 +378,14 @@ class Trajectory(object):
                 write_trajectory(fp, self._regions)
             other = name + ".bin"
 
-        # A file in the other format, from a run with the other setting, would be read
-        # instead of this one.
+        # A file in the other format, from a run with the other setting, could be read
+        # instead of this one; so could the properties this run does not have.
         if results.exists(other):
             results.delete(other)
+
+        for propertyfile in results.find(name + "_*.value"):
+            if property_name(name, propertyfile) not in self._properties:
+                results.delete(propertyfile)
 
         for k, v in self._properties.items():
             with results.write(name + "_" + k + ".value") as fp:

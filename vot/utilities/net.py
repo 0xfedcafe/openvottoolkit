@@ -33,6 +33,13 @@ class NetworkException(ToolkitException):
     pass
 
 
+def range_start(response: requests.Response) -> int | None:
+    """The first byte of a partial response, from its ``Content-Range: bytes a-b/n``
+    header, or ``None`` without one."""
+    match = re.match(r"bytes (\d+)-", response.headers.get("Content-Range", ""))
+    return int(match.group(1)) if match else None
+
+
 def get_base_url(url: str) -> str:
     """Returns the base url of a given url.
 
@@ -286,14 +293,15 @@ class _Transfer:
 
     def _resume(self, sink: _DownloadSink, error: Exception) -> requests.Response:
         """Asks for the rest of the file, from the position reached so far. A server that
-        ignores the range sends the whole file, which then replaces what was received; any
-        other answer counts as a failed attempt."""
+        ignores the range sends the whole file, which then replaces what was received; a
+        part that does not start at the position, or any other answer, counts as a failed
+        attempt."""
         get_logger().warning("Error when downloading file, trying to resume download")
 
         headers = {'Range': f'bytes={self._position}-'} if self._position > 0 else None
         response = self._request(headers)
 
-        if response.status_code == HTTP_PARTIAL_CONTENT:
+        if response.status_code == HTTP_PARTIAL_CONTENT and range_start(response) == self._position:
             return response
 
         if response.status_code == HTTP_OK:
@@ -305,17 +313,15 @@ class _Transfer:
         return self._restart(sink, error)
 
     def _restart(self, sink: _DownloadSink, error: Exception) -> requests.Response:
-        """Asks for the file again from its start, as long as restarts are left."""
+        """Asks for the file again from its start, as long as restarts are left. Transient
+        statuses are waited out as for the first request."""
         get_logger().warning("Error when downloading file, retrying")
 
         self._restarts -= 1
         if self._restarts < 1:
             raise NetworkException("Unable to download file {}".format(error))
 
-        response = self._request()
-        if response.status_code != HTTP_OK:
-            response.close()
-            raise NetworkException("File not available (HTTP {}) for {}".format(response.status_code, self._url))
+        response = self.open()
 
         sink.reset()
         self._position = 0

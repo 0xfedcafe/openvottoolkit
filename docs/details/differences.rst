@@ -87,6 +87,17 @@ aborts the sequence. Such an error is a tracker error like any other, so
 ``vot evaluate --persist`` goes on with the next sequence and the output of the tracker is
 written to a log file. In 0.9.0 it ended the evaluation.
 
+A recovered crash is a result. A later ``vot evaluate`` skips the sequence, as it skips
+every sequence with results, so a crash with a passing cause, such as a timeout on a busy
+machine, stays in the scores. After each experiment ``vot evaluate`` lists the sequences
+whose results hold a crash, from this run or an earlier one, with the command that runs
+them again: ``vot evaluate --force --sequences <names>``.
+
+**Folder trackers.** A tracker run through a folder of files can run several times on one
+sequence, once for every repetition of an unsupervised experiment and every prompt of a
+referral one; each run gets a new folder. In 0.9.0 the folder of a successful run was kept,
+and the next run stopped the evaluation with "Tracker is already running".
+
 **Python trackers.** The ``python`` protocol differs in these ways:
 
 * A single-object tracker in an unsupervised experiment always runs as a single-object
@@ -104,6 +115,10 @@ written to a log file. In 0.9.0 it ended the evaluation.
 * Any exception in the tracker process is reported at once with its traceback. In 0.9.0
   only some exception types were; the others ended the process silently and the run
   waited for the timeout, or forever without one.
+* A tracker can answer ``None``, the form in which it is given an unknown region; it is
+  stored as an unknown region. An answer that is not a region is a tracker error, so
+  ``vot evaluate --persist`` goes on with the next sequence. In 0.9.0 either one ended the
+  evaluation with a ``ValueError``.
 
 **TraX trackers.** A ``paths`` entry is accepted with the plain ``trax`` protocol and
 added to the library path; 0.9.0 stopped with an error. The library path no longer grows by
@@ -125,10 +140,10 @@ and folder runtimes and by the re-detection transformer:
 * A rectangle converted to a mask is placed at the rectangle. 0.9.0 added the offset
   twice, so the mask landed at twice the coordinates.
 * A mask converted to a rectangle is a rectangle that covers every pixel of the mask.
-  0.9.0 returned a polygon one pixel narrower and one pixel shorter than the mask.
-* A polygon converted to a rectangle, and a rectangle converted to a polygon, are rounded
-  to whole pixels. 0.9.0 kept the fractional coordinates. Integer coordinates are not
-  affected.
+  0.9.0 returned a polygon one pixel narrower and one pixel shorter than the mask. A mask
+  converted to a polygon is unchanged: its corners are on the first and last pixel of the
+  mask, and rasterized it covers the same pixels as the rectangle. Converted from that
+  polygon to a rectangle, it is therefore one pixel narrower and shorter.
 
 **Order of objects.** The objects of a multi-object sequence are read in the order of
 their names. 0.9.0 used the order in which the file system listed the
@@ -139,10 +154,13 @@ the order in which they are given to the tracker.
 Reading data and results
 ------------------------
 
-**The binary trajectory is read first.** When a results folder holds both ``name.bin`` and
-``name.txt`` for a trajectory, for example after ``results_binary`` was changed between
-runs, the analyses read the binary file. 0.9.0 read the text file, although the lookup of
-results already listed the binary one first.
+**Results of earlier runs are removed.** Writing a trajectory removes the file of the
+other format (``name.txt`` next to ``name.bin`` or the reverse) and the property files
+(``name_<property>.value``) of properties the new run does not report. In 0.9.0 they
+stayed: after ``results_binary`` was changed between runs the analyses read the text file,
+which could be the older one, and a property of an earlier run, such as a confidence that
+the tracker no longer reports, was read with the new trajectory. A results folder that
+already holds both files is read as in 0.9.0, the text file first.
 
 **Result files with crashes are not portable.** Crash frames are stored with the special
 code 3. The official toolkit reads the code but its analyses do not know it, so it would
@@ -176,7 +194,13 @@ put ``None`` in the trajectory.
 **Downloads.**
 
 * Temporary HTTP errors (429, 500, 502, 503, 504) are retried up to ten times, waiting as
-  long as the server asks, or otherwise up to 30 seconds. 0.9.0 failed at once.
+  long as the server asks, or otherwise up to 30 seconds. 0.9.0 failed at once. This also
+  applies when a download that broke off is started again from the beginning.
+* A download that broke off goes on only with a part that starts where the received bytes
+  end (``206`` with a matching ``Content-Range``). A server that sends the whole file
+  (``200``) replaces what was received; any other answer starts the file over. 0.9.0
+  appended whatever the server answered, and kept the answer to a new start whatever its
+  status, so an error page could be stored as the file.
 * A response without a ``Content-Length`` fails that sequence only. In 0.9.0 it stopped
   the whole download with an error.
 * A sequence whose channel could not be downloaded is downloaded again next time. 0.9.0
@@ -251,6 +275,10 @@ defaults (``bounded: true``, ``burnin: 10``) and are not affected.
 **Other edge cases.**
 
 * ``multistart_fragments`` runs. In 0.9.0 it always stopped with a ``TypeError``.
+* The ``threshold`` of ``CountFrames`` and ``QualityAuxiliary`` is applied: a frame where
+  the target is present counts as tracked when its overlap is above the threshold, and
+  otherwise as a failure or a miss. In 0.9.0 the option only changed the name of the cached
+  result, and every overlap above zero counted as tracked. The stacks keep the default 0.
 * With ``filter_tag``, the accuracy, success, long-term AR and quality analyses run on
   sequences without an ``_ignore`` object. In 0.9.0 they stopped with a ``TypeError``. The
   VOTS2024 and VOTS2025 ``votstval`` stacks set ``filter_tag``.
@@ -289,6 +317,16 @@ This toolkit never writes such a trajectory.
 * A result that cannot be stored in the cache is computed again next time. In 0.9.0 it
   left an empty file behind, and every later run stopped on it until the file was deleted.
 * Looking up the cache no longer creates empty folders in ``cache/analysis``.
+* A result dropped from memory, when a run holds more than 10,000 of them, stays in
+  ``cache/analysis``. In 0.9.0 dropping it deleted its file, so the next run computed it
+  again.
+
+**The results document lists the sequences of every experiment.** The file written by
+``vot analysis`` gives each experiment a ``sequences`` list, in the order of its results:
+the sequences the experiment selects, as its transformers give them. The top-level
+``sequences`` still describes every sequence of the dataset, or of ``--sequences``. In
+0.9.0 only the top-level list exists, and it does not match the results of an experiment
+whose transformers split or rename sequences.
 
 **Worker processes.** With ``worker_pool_size`` above one, the analysis workers exit when
 the ``vot`` process that started them ends.

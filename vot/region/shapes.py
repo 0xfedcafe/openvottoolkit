@@ -273,6 +273,9 @@ class Polygon(Shape):
         elif isinstance(region, Mask):
             from vot.region.raster import bounds_mask
 
+            # Corners on the first and last pixel, as in the official toolkit. The
+            # polygon is rasterized with its last pixel, so it covers the pixels of the
+            # mask, as the rectangle of the mask (one pixel wider and taller) does.
             mask_bounds = bounds_mask(region.mask, region.offset)
             return Polygon(Rectangle.populate_points(*mask_bounds))
         else:
@@ -525,6 +528,10 @@ def region_extent(region: Region | None) -> tuple[float, float, float] | None:
     or ``None`` if the region has no shape."""
     if not isinstance(region, Shape):
         return None
+
+    if isinstance(region, Mask):
+        # Mask bounds are pixel indices; the rectangle covers the last pixel too.
+        region = Rectangle.convert(region)
 
     if isinstance(region, Rectangle):
         # bounds() rounds to whole pixels: too coarse for tiny targets.

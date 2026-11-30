@@ -452,6 +452,23 @@ class TestUnsupervisedExperiment(_ExperimentTempCase):
         self.assertEqual(self._codes(experiment, tracker, sequence),
                          [SpecialCode.CRASH] + [SpecialCode.UNKNOWN] * 3)
 
+    def test_a_stored_crash_is_listed_after_every_evaluation(self):
+        """A crash is a result, so a later evaluation skips the sequence; the sequence is
+        listed so that it can be run again."""
+        from vot import get_logger
+        from vot.dataset.dummy import generate_dummy
+        from vot.experiment import run_experiment
+
+        sequence = generate_dummy(length=6, objects=1)
+        tracker, _ = self._crashing(crash_at=3)
+        experiment = self._make_experiment(repetitions=1)
+
+        for _ in range(2):
+            with self.assertLogs(get_logger(), "WARNING") as logs:
+                run_experiment(experiment, tracker, [sequence])
+            self.assertIn("hold crashes on 1 sequences", logs.output[-1])
+            self.assertIn("--sequences " + sequence.name, logs.output[-1])
+
     def test_crash_is_raised_when_recovery_is_disabled(self):
         from vot.dataset.dummy import generate_dummy
         from vot.tracker import TrackerException

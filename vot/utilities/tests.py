@@ -409,7 +409,7 @@ class TestDownload(unittest.TestCase):
         from vot import get_logger
 
         # A server answers a range with 206 Partial Content and the rest of the file.
-        rest = _ScriptedResponse(206, chunks=(self.CONTENT[4:],))
+        rest = _ScriptedResponse(206, {"Content-Range": "bytes 4-9/10"}, chunks=(self.CONTENT[4:],))
         with self.assertLogs(get_logger(), "WARNING"):
             content, session, _ = self._download(self._file(break_after=1), rest)
 
@@ -425,6 +425,28 @@ class TestDownload(unittest.TestCase):
 
         self.assertEqual(content, self.CONTENT)
         self.assertEqual(session.requests, [None, {"Range": "bytes=4-"}])
+
+    def test_a_part_from_elsewhere_in_the_file_starts_it_over(self) -> None:
+        from vot import get_logger
+
+        # The part of a 206 must start where the received bytes end.
+        elsewhere = _ScriptedResponse(206, {"Content-Range": "bytes 0-9/10"}, chunks=(self.CONTENT,))
+        with self.assertLogs(get_logger(), "WARNING"):
+            content, session, _ = self._download(self._file(break_after=1), elsewhere, self._file())
+
+        self.assertEqual(content, self.CONTENT)
+        self.assertEqual(session.requests, [None, {"Range": "bytes=4-"}, None])
+
+    def test_a_restart_waits_out_a_transient_status(self) -> None:
+        from vot import get_logger
+
+        busy = _ScriptedResponse(503, {"Retry-After": "3"})
+        with self.assertLogs(get_logger(), "WARNING"):
+            content, session, waits = self._download(self._file(break_after=0), busy, self._file())
+
+        self.assertEqual(content, self.CONTENT)
+        self.assertEqual(waits, [3.0])
+        self.assertEqual(len(session.requests), 3)
 
     def test_missing_length_is_an_error(self) -> None:
         from vot.utilities.net import NetworkException
