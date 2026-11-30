@@ -113,8 +113,10 @@ class RegistryLoader(Loader):
         list_loader: List = typing.cast(List, List(String(transformer=lambda x, ctx: normalize_path(x, ctx.parent.directory))))
         paths = list(list_loader.coerce(value, context))
 
-        # Combine the paths with the global registry search paths (relative to the current directory)
-        registry = Registry(paths + [normalize_path(x, os.curdir) for x in config.registry], root=parent_directory)
+        # Combine the paths with the global registry search paths (relative to the current
+        # directory; an empty entry stands for the workspace)
+        searched = [normalize_path(x) if x else os.curdir for x in config.registry]
+        registry = Registry(paths + searched, root=parent_directory)
         registry.workspace_paths = paths
 
         get_logger().debug("Found data for %d trackers", len(registry))

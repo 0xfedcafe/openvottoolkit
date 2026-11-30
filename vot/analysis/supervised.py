@@ -59,7 +59,7 @@ def compute_accuracy(trajectory: list[Region], sequence: Sequence, burnin: int =
         return float(np.mean(overlaps[mask])), int(np.sum(mask))
     return 0.0, 0
 
-def compute_eao_curve(overlaps: list[list[float]], weights: list[float], success: list[bool], min_length: int = 0) -> npt.NDArray[np.float32]:
+def compute_eao_curve(overlaps: list[list[float]], weights: list[float], success: list[bool], min_length: int = 0) -> npt.NDArray[np.float64]:
     """Computes EAO curve from a list of overlaps, weights and success flags.
 
     The curve has at least ``min_length`` columns: failed runs are zero-padded to any
@@ -99,10 +99,12 @@ def compute_eao_curve(overlaps: list[list[float]], weights: list[float], success
 
     # Columns with no active run (a tracker that never failed, past its longest
     # success) are 0/0 -> NaN: the definition removes all segments there.
+    expected = np.sum(weights_vector * overlaps_array_sum * mask_array, axis=0, dtype=np.float32)
+    active = np.sum(mask_array * weights_vector, axis=0, dtype=np.float32)
+
+    # Divided in double precision, as the official toolkit does.
     with np.errstate(invalid='ignore'):
-        # The arrays are float32; the dtype keeps numpy's stubs from typing the result as float64.
-        return (np.sum(weights_vector * overlaps_array_sum * mask_array, axis=0, dtype=np.float32)
-                / np.sum(mask_array * weights_vector, axis=0, dtype=np.float32))
+        return expected.astype(np.float64) / active.astype(np.float64)
     
 class AccuracyRobustness(SeparableAnalysis):
     """Accuracy-Robustness analysis of a supervised experiment on one sequence.

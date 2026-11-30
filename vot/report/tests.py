@@ -1009,6 +1009,70 @@ class TestReportWithoutResults(unittest.TestCase):
             shutil.rmtree(directory, ignore_errors=True)
 
 
+class TestReportOfSelectedSequences(unittest.TestCase):
+    """Experiments that run on different sequences, in a report of a few sequences."""
+
+    STACK = {"title": "selections", "experiments": {
+        "a": {"type": "unsupervised", "repetitions": 1, "sequences": ["first"],
+              "analyses": [{"type": "average_accuracy"}]},
+        "b": {"type": "unsupervised", "repetitions": 1, "sequences": ["second"],
+              "analyses": [{"type": "average_accuracy"}]}}}
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        import tempfile
+        from pathlib import Path
+
+        import vot.stack.tests as harness
+
+        cls.directory = Path(tempfile.mkdtemp(prefix="vot_report_test_"))
+        cls.stack_run = harness._StackRun(cls.directory, cls.STACK, harness._OracleTracker("perfect"), kind="single")
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        import shutil
+        shutil.rmtree(cls.directory, ignore_errors=True)
+
+    def _report(self, name: str, sequences: list[str]) -> list[typing.Any]:
+        """Writes the default report of the given sequences in a thread, so that a report
+        that never ends fails the test; returns its text, or the error it stopped with."""
+        import threading
+
+        from vot.report import generate_document
+
+        outcome: list[typing.Any] = []
+
+        def write() -> None:
+            try:
+                generate_document(self.stack_run.workspace, [self.stack_run.tracker], "html", name,
+                                  select_sequences=sequences)
+                outcome.append((self.directory / "reports" / name / "report.html").read_text())
+            except Exception as error:
+                outcome.append(error)
+
+        worker = threading.Thread(target=write, daemon=True)
+        worker.start()
+        worker.join(120)
+        return outcome
+
+    def test_an_experiment_without_selected_sequences_is_left_out(self):
+        with self.assertLogs("vot", level="WARNING") as logs:
+            outcome = self._report("first_only", ["first"])
+
+        self.assertEqual(len(outcome), 1)
+        self.assertIsInstance(outcome[0], str)
+        self.assertTrue(any("Experiment b has no sequences" in line for line in logs.output))
+
+    def test_a_selection_of_no_sequences_is_an_error(self):
+        from vot import ToolkitException
+
+        with self.assertLogs("vot", level="WARNING"):
+            outcome = self._report("typo", ["frist"])
+
+        self.assertEqual(len(outcome), 1)
+        self.assertIsInstance(outcome[0], ToolkitException)
+
+
 class TestOverlayRegions(unittest.TestCase):
     """Region data an interactive preview hands to the report page."""
 
@@ -1338,6 +1402,62 @@ class TestSpeedPlotReports(_ThreeTrackerWorkspace):
         self.assertEqual(marked, [float(frame) for frame in restarts])
 
 
+class TestSpeedPlotsOfPartialResults(unittest.TestCase):
+    """The default report when a tracker has no results in an experiment without analyses."""
+
+    STACK = {"title": "partial", "experiments": {
+        "scored": {"type": "unsupervised", "repetitions": 1, "analyses": [{"type": "average_accuracy"}]},
+        "unscored": {"type": "unsupervised", "repetitions": 1}}}
+
+    def test_the_report_shows_the_trackers_that_were_evaluated(self):
+        import shutil
+        import tempfile
+        from pathlib import Path
+
+        import vot.stack.tests as harness
+        from vot.experiment import run_experiment
+        from vot.report import generate_document
+
+        directory = Path(tempfile.mkdtemp(prefix="vot_report_test_"))
+        try:
+            everywhere, scored_only = harness._OracleTracker("everywhere"), harness._OracleTracker("scored_only")
+            run = harness._StackRun(directory, self.STACK, everywhere, kind="single")
+            scored = run.experiment("scored")
+            run_experiment(scored, scored_only, scored.select(list(run.workspace.dataset)))
+
+            generate_document(run.workspace, [everywhere, scored_only], "plots", "partial")
+
+            files = sorted(path.name for path in (directory / "reports" / "partial").rglob("*.pdf"))
+            speed_plots = [name for name in files if "fps_" in name]
+            self.assertEqual(len([name for name in speed_plots if "fps_scored_" in name]), 2)
+            self.assertEqual(len([name for name in speed_plots if "fps_unscored_" in name]), 2)
+        finally:
+            shutil.rmtree(directory, ignore_errors=True)
+
+    def test_a_sequence_nobody_was_evaluated_on_gets_no_plot(self):
+        import asyncio
+        import shutil
+        import tempfile
+        from pathlib import Path
+
+        import vot.stack.tests as harness
+        from vot.report.common import SequenceSpeedPlots
+
+        directory = Path(tempfile.mkdtemp(prefix="vot_report_test_"))
+        try:
+            run = harness._StackRun(directory, self.STACK, harness._OracleTracker("everywhere"), kind="single")
+            experiment = run.experiment("unscored")
+            sequences = experiment.transform(experiment.select(list(run.workspace.dataset)))
+            absent = harness._OracleTracker("absent")
+
+            report = SequenceSpeedPlots()
+            self.assertEqual(asyncio.run(report.perexperiment(experiment, [absent], sequences)), [])
+            plots = asyncio.run(report.perexperiment(experiment, [absent, run.tracker], sequences))
+            self.assertEqual(len(plots), len(sequences))
+        finally:
+            shutil.rmtree(directory, ignore_errors=True)
+
+
 class TestFFmpegWriter(unittest.TestCase):
     """The ffmpeg-based writer."""
 
@@ -1392,6 +1512,35 @@ class TestFFmpegWriter(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(RuntimeError):
                 self._write(os.path.join(directory, "missing", "video.mp4"), None)
+
+
+class TestVegaEmbedding(unittest.TestCase):
+    """A Vega-Lite spec is inlined into a script of the page."""
+
+    def test_a_label_cannot_end_the_script(self):
+        import json
+        import re
+        import tempfile
+
+        from dominate.tags import div
+
+        from vot.report import VegaSpec
+        from vot.report.html import Media
+        from vot.workspace.storage import LocalStorage
+
+        label = "</script><script>alert(1)</script> & <b>"
+        spec = {"data": {"values": [{"Row": label}]}}
+
+        with tempfile.TemporaryDirectory() as directory:
+            with div() as page:
+                Media(LocalStorage(directory), videos=0).insert(VegaSpec("heatmap", spec))
+            html = page.render()
+
+        self.assertEqual(html.count("</script>"), 1)
+        self.assertNotIn("<script>alert", html)
+        embedded = re.search(r"vegaEmbed\('#vega_heatmap', (.*), \{actions: true\}\)", html)
+        assert embedded is not None
+        self.assertEqual(json.loads(embedded.group(1)), spec)
 
 
 class TestFailureRateReports(_ThreeTrackerWorkspace):

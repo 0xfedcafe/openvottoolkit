@@ -605,6 +605,69 @@ class TestListRegistration(_TempCase):
         self.assertEqual(SequenceList(self.tmp).read(), ["dst"])
 
 
+class TestOutputReplacement(_TempCase):
+    """An output directory is replaced only when it is an earlier output, never a source."""
+
+    def test_baseline_slice_refuses_the_source(self) -> None:
+        source = _make_sequence(self.tmp / "sequences" / "src", length=6)
+        with self.assertRaises(ValueError):
+            prep.create_baseline_slice(source, source)
+        self.assertEqual(len(load_sequence(str(source))), 6)
+
+    def test_baseline_slice_refuses_the_parent_of_the_source(self) -> None:
+        source = _make_sequence(self.tmp / "sequences" / "src", length=6)
+        other = _make_sequence(self.tmp / "sequences" / "other", length=6)
+        with self.assertRaises(ValueError):
+            prep.create_baseline_slice(source, self.tmp / "sequences")
+        self.assertTrue((source / METADATA_FILE).is_file())
+        self.assertTrue((other / METADATA_FILE).is_file())
+
+    def test_baseline_slice_refuses_the_concatenated_sequence(self) -> None:
+        source = _make_sequence(self.tmp / "src", length=6)
+        appended = _make_sequence(self.tmp / "appended", length=4)
+        with self.assertRaises(ValueError):
+            prep.create_baseline_slice(source, appended, concatenate_path=appended)
+        self.assertEqual(len(load_sequence(str(appended))), 4)
+
+    def test_baseline_slice_refuses_a_folder_that_is_not_a_sequence(self) -> None:
+        source = _make_sequence(self.tmp / "src", length=6)
+        results = self.tmp / "results"
+        results.mkdir()
+        (results / "scores.json").write_text("{}")
+        with self.assertRaises(ValueError):
+            prep.create_baseline_slice(source, results)
+        self.assertTrue((results / "scores.json").is_file())
+
+    def test_baseline_slice_writes_into_an_empty_folder(self) -> None:
+        source = _make_sequence(self.tmp / "src", length=6)
+        (self.tmp / "dst").mkdir()
+        prep.create_baseline_slice(source, self.tmp / "dst")
+        self.assertEqual(len(load_sequence(str(self.tmp / "dst"))), 6)
+
+    def test_speedup_sequence_refuses_the_source(self) -> None:
+        source = _make_sequence(self.tmp / "src", length=6)
+        with self.assertRaises(ValueError):
+            prep.create_speedup_sequence(source, 2, source)
+        self.assertEqual(len(load_sequence(str(source))), 6)
+
+    def test_reverse_keeps_frames_stored_outside_the_source(self) -> None:
+        """A channel beside the sequence folder is copied into the output, not written back."""
+        pattern = "../shared/" + DEFAULT_FRAME_MASK
+        source = _make_sequence(self.tmp / "data" / "src", length=4, channels={"color": pattern})
+        frames = sorted((self.tmp / "data" / "shared").iterdir())
+        before = [frame.read_bytes() for frame in frames]
+
+        prep.reverse_sequence(source, self.tmp / "data" / "reversed")
+
+        self.assertEqual([frame.read_bytes() for frame in frames], before)
+        self.assertEqual(sorted(path.name for path in (self.tmp / "data").iterdir()),
+                         ["list.txt", "reversed", "shared", "src"])
+        reversed_sequence = load_sequence(str(self.tmp / "data" / "reversed"))
+        self.assertEqual(len(reversed_sequence), 4)
+        first = Path(reversed_sequence.frame(0).filename())
+        self.assertEqual(first.read_bytes(), before[-1])
+
+
 class TestConcatenate(_TempCase):
     """Appending one sequence after another via ``_concatenate_sequence``: appended
     frames must follow the directory and filename mask of the target channel."""

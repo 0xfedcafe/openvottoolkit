@@ -264,8 +264,9 @@ class ObjectFilterSequence(ProxySequence):
     @overload
     def object(self, oid: str, index: int) -> Region | None: ...
     def object(self, oid: str, index: int | None = None) -> Region | list[Region] | None:
-        """Returns an object for the given id (only ``self._id`` is visible)."""
-        if oid != self._id:
+        """Returns an object for the given id: ``self._id``, or a special object such
+        as the ``_ignore`` mask, which belongs to every part of the sequence."""
+        if oid != self._id and not oid.startswith("_"):
             return None
         return self._source.object(oid, index)
 

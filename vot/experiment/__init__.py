@@ -10,6 +10,7 @@ from typing import Any, Callable, TYPE_CHECKING
 from attributee import Attributee, CoerceContext, Object, Integer, Float, Nested, List, Boolean, String
 
 from vot.tracker import TrackerException, ObjectStatus
+from vot.tracker.results import UnreadableResults
 from vot.utilities import Progress, to_number, Registry, timestamp
 from vot.dataset.proxy import IgnoreSpecialObjects
 
@@ -381,15 +382,19 @@ def run_experiment(
 
     logger = get_logger()
 
-    transformed: list["Sequence"] = []
-    for sequence in experiment.select(sequences):
-        transformed.extend(experiment.transform(sequence))
-    sequences = transformed
+    # Every sequence the experiment runs on, with the name of the dataset sequence it was
+    # made of: that name is what ``--sequences`` selects.
+    parts: list[tuple["Sequence", str]] = []
+    for source in experiment.select(sequences):
+        parts.extend((part, source.name) for part in experiment.transform(source))
 
-    progress = EvaluationProgress("{}/{}".format(tracker.identifier, experiment.identifier), len(sequences))
-    for sequence in sequences:
+    progress = EvaluationProgress("{}/{}".format(tracker.identifier, experiment.identifier), len(parts))
+    for sequence, _ in parts:
         try:
             experiment.execute(tracker, sequence, force=force, callback=progress)
+        except UnreadableResults as error:
+            # Listed below with the other sequences whose results cannot be read.
+            logger.debug("Sequence %s skipped: %s", sequence.name, error)
         except TrackerException as te:
             logger.error("Tracker %s encountered an error at sequence %s: %s", te.tracker.identifier, sequence.name, te)
             logger.debug(te, exc_info=True)
@@ -403,13 +408,48 @@ def run_experiment(
 
     progress.close()
 
+    crashed, unreadable = _stored_problems(experiment, tracker, parts)
+
     # A stored crash counts as a result, so a later evaluation does not run the sequence
     # again; a crash that had a passing cause stays in the scores until it is rerun.
-    crashed = [sequence.name for sequence in sequences if experiment.crashed(tracker, sequence)]
     if crashed:
         logger.warning("The results of tracker %s hold crashes on %d sequences of experiment %s: %s. The crashes "
-                       "are scored; vot evaluate --force --sequences %s runs these sequences again.",
-                       tracker.identifier, len(crashed), experiment.identifier, ", ".join(crashed), ",".join(crashed))
-    
+                       "are scored; vot evaluate --force --sequences %s runs these sequences again. %s",
+                       tracker.identifier, len(crashed), experiment.identifier, ", ".join(crashed), ",".join(crashed),
+                       _CACHE_ADVICE)
+
+    if unreadable:
+        logger.warning("The results of tracker %s cannot be read on %d sequences of experiment %s, as after an "
+                       "interrupted run: %s. vot evaluate --force --sequences %s runs these sequences again. %s",
+                       tracker.identifier, len(unreadable), experiment.identifier, ", ".join(unreadable),
+                       ",".join(unreadable), _CACHE_ADVICE)
+
+
+#: The analysis cache is keyed by sequence, not by result files, so it outlives a rerun.
+_CACHE_ADVICE = "Delete cache/analysis in the workspace afterwards: it keeps the scores of the old results."
+
+
+def _stored_problems(experiment: Experiment, tracker: "Tracker",
+                     parts: "list[tuple[Sequence, str]]") -> tuple[list[str], list[str]]:
+    """Looks through the stored results of a tracker for what a rerun would mend.
+
+    :param parts: The sequences of the experiment, each with the name of its dataset sequence.
+
+    :returns: The dataset sequences whose results hold a crash, and those whose results
+        cannot be read."""
+    crashed: list[str] = []
+    unreadable: list[str] = []
+
+    for sequence, source in parts:
+        try:
+            if experiment.crashed(tracker, sequence) and source not in crashed:
+                crashed.append(source)
+        except UnreadableResults:
+            if source not in unreadable:
+                unreadable.append(source)
+
+    return crashed, unreadable
+
+
 experiment_registry = Registry("experiment")
 transformer_registry = Registry("transformer")

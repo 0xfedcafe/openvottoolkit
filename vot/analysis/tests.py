@@ -811,6 +811,19 @@ class Tests(unittest.TestCase):
 
         self.assertEqual(curve.tolist(), [1.0, 0.25, 0.25, 0.25])
 
+    def test_eao_curve_is_divided_in_double_precision(self):
+        """The sums are single precision and their quotient is double precision, as in
+        the official toolkit, so the scores of the two agree to the last digit."""
+        import numpy as np
+        from vot.analysis.supervised import compute_eao_curve
+
+        curve = compute_eao_curve([[1, .3], [1, .6], [1, .7]], [1.0, 1.0, 1.0], [False, False, False])
+
+        total = np.float32(.3) + np.float32(.6) + np.float32(.7)
+        self.assertEqual(curve.dtype, np.float64)
+        self.assertEqual(curve[1], float(total) / 3.0)
+        self.assertNotEqual(curve[1], float(total / np.float32(3.0)))
+
     def test_eao_curve_subcompute_extends_to_sequence_length(self):
         """``EAOCurve`` spans the longest sequence, not the longest run, so a
         score interval is averaged over the same columns for every tracker."""
@@ -1031,6 +1044,26 @@ class Tests(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             _extend_crash_to_end(regions)
+
+    def test_initialization_frame_is_scored_alike_wherever_the_object_appears(self):
+        """Without ``burnin`` the initialization frame counts with zero overlap, as in the
+        official toolkit, for an object of frame 0 and for one that appears later."""
+        from vot.analysis.accuracy import gather_overlaps
+        from vot.region import Rectangle, Special, SpecialCode
+
+        box = Rectangle(10, 10, 20, 20)
+        unknown, initialization = Special(SpecialCode.UNKNOWN), Special(SpecialCode.INITIALIZATION)
+        cases = {
+            "from frame 0": ([initialization, box, box], [box, box, box]),
+            "appears later": ([unknown, unknown, initialization, box, box], [unknown, unknown, box, box, box]),
+        }
+
+        for name, (trajectory, groundtruth) in cases.items():
+            with self.subTest(name):
+                scored, _ = gather_overlaps(trajectory, groundtruth, burnin=0, bounds=(100, 100))
+                self.assertEqual(scored.tolist(), [0.0, 1.0, 1.0])
+                skipped, _ = gather_overlaps(trajectory, groundtruth, burnin=1, bounds=(100, 100))
+                self.assertEqual(skipped.tolist(), [1.0, 1.0])
 
     def test_gather_overlaps_scores_crashed_frames_as_zero(self):
         """In a one-pass experiment a crash at frame 3 of 6 leaves three frames
@@ -1887,6 +1920,47 @@ class TestSeparableAnalysis(unittest.TestCase):
             worker.join(60)
 
         self.assertEqual(outcome, [0.25])
+
+    def test_an_analysis_of_no_sequences_ends(self):
+        """Without sequences there are no parts to wait for; the join still gets its argument."""
+        import threading
+
+        from cachetools import LRUCache
+
+        from vot.analysis import AnalysisProcessor
+
+        Weight, _, _, _, _, _ = _toy_analyses()
+        outcome: list[typing.Any] = []
+
+        def analyse() -> None:
+            with AnalysisProcessor(cache=LRUCache(100)):
+                try:
+                    outcome.append(Weight().run(self.experiment, self.trackers, []).size())
+                except Exception as error:
+                    outcome.append(error)
+
+        worker = threading.Thread(target=analyse, daemon=True)
+        worker.start()
+        worker.join(60)
+
+        self.assertEqual(outcome, [(2, 0)])
+
+    def test_experiments_without_sequences_are_left_out(self):
+        from vot import ToolkitException
+        from vot.analysis import with_sequences
+        from vot.experiment import Experiment
+
+        other = _named(Experiment, identifier="other")
+
+        with self.assertLogs("vot", level="WARNING") as logs:
+            kept = with_sequences([(self.experiment, self.sequences), (other, [])])
+
+        self.assertEqual(kept, [(self.experiment, self.sequences)])
+        self.assertIn("other", logs.output[0])
+        self.assertEqual(with_sequences([]), [])
+
+        with self.assertLogs("vot", level="WARNING"), self.assertRaises(ToolkitException):
+            with_sequences([(self.experiment, []), (other, [])])
 
     def test_part_keys_of_standalone_analyses_hold_no_scope(self):
         from vot.analysis.processor import shared_scope

@@ -25,7 +25,7 @@ from vot import ToolkitException
 from vot.dataset import Sequence
 from vot.tracker import Tracker
 from vot.experiment import Experiment
-from vot.analysis import Axes, SeparableAnalysis, SeparablePart, Analysis, require_results
+from vot.analysis import Axes, SeparableAnalysis, SeparablePart, Analysis, require_results, with_sequences
 from vot.utilities import arg_hash, class_fullname, Progress
 from vot.utilities.data import Grid
 
@@ -296,7 +296,8 @@ class ExecutorWrapper(object):
             self._total += 1
 
             if len(futures) == 0:
-                return self._executor.submit(fn)
+                arguments = [] if mapping is None else mapping()
+                return self._executor.submit(fn, *arguments)
 
             depend = FuturesAggregator(*futures)
 
@@ -770,9 +771,10 @@ class AnalysisProcessor(object):
 
             result: Any = None
             error: BaseException | None = None
+            # Any error is passed on: a promise left unresolved is waited for forever.
             try:
                 result = future.result()
-            except (AnalysisError, RuntimeError) as e:
+            except Exception as e:
                 error = e
 
             if error is None and self._cache is not None and getattr(future, "cached", False):
@@ -991,6 +993,7 @@ def process_stack_analyses(
 
     :raises MissingResultsException: If a tracker has no results for a sequence of a
         selected experiment. This is checked before any analysis is started.
+    :raises ToolkitException: If no selected experiment has a sequence.
     :returns: A nested dict mapping each :class:`Experiment` to a per-analysis result grid,
         or ``None`` if the run was interrupted or one or more analyses errored.
     """
@@ -1032,8 +1035,8 @@ def process_stack_analyses(
     selected_sequences: list[Sequence] = list(workspace.dataset) if sequences is None \
         else [s for s in workspace.dataset if s.name in sequences]
 
-    selection = [(experiment, experiment.transform(experiment.select(selected_sequences)))
-                 for experiment in selected_experiments]
+    selection = with_sequences([(experiment, experiment.transform(experiment.select(selected_sequences)))
+                                for experiment in selected_experiments])
 
     require_results(selection, trackers_list)
 

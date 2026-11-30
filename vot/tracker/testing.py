@@ -165,8 +165,9 @@ def run_tracker_test(runtime: TrackerRuntime, visualize: bool = False, sequence:
 
     except TrackerException as te:
         logger.error(f"Error during tracker execution: {te}")
-        if runtime:
-            runtime.stop()
     except KeyboardInterrupt:
+        pass
+    finally:
+        # After any error: a tracker process left running keeps the command from exiting.
         if runtime:
             runtime.stop()

@@ -469,6 +469,72 @@ class TestUnsupervisedExperiment(_ExperimentTempCase):
             self.assertIn("hold crashes on 1 sequences", logs.output[-1])
             self.assertIn("--sequences " + sequence.name, logs.output[-1])
 
+    def test_the_crash_warning_names_the_sequence_of_the_dataset(self):
+        """A single-object experiment runs a sequence of two targets as two sequences;
+        the command in the warning names the one that ``--sequences`` selects."""
+        from vot import get_logger
+        from vot.dataset.dummy import generate_dummy
+        from vot.experiment import run_experiment
+
+        sequence = generate_dummy(length=6, objects=2)
+        tracker, _ = self._crashing(crash_at=3)
+        experiment = self._make_experiment(repetitions=1)
+        self.assertEqual(len(experiment.transform(sequence)), 2)
+
+        with self.assertLogs(get_logger(), "WARNING") as logs:
+            run_experiment(experiment, tracker, [sequence])
+
+        self.assertIn("hold crashes on 1 sequences", logs.output[-1])
+        self.assertIn("--sequences %s runs" % sequence.name, logs.output[-1])
+
+    def test_results_cut_short_are_listed_and_a_forced_evaluation_mends_them(self):
+        """A result file that an interrupted run left incomplete does not stop the
+        evaluation: its sequence is listed, and running it again with ``force`` mends it."""
+        from vot import get_logger
+        from vot.dataset.dummy import generate_dummy
+        from vot.experiment import run_experiment
+        from vot.tracker.results import UnreadableResults
+
+        sequence = generate_dummy(length=6, objects=1)
+        tracker, _ = self._crashing(crash_at=len(sequence))
+        experiment = self._make_experiment(repetitions=5, early_stop=True)
+        run_experiment(experiment, tracker, [sequence])
+        self.assertEqual(self._stored_runs(experiment, tracker, sequence), 3)
+
+        stored = list((self.tmp / "workspace").rglob(sequence.name + "_002.bin"))
+        self.assertEqual(len(stored), 1)
+        stored[0].write_bytes(stored[0].read_bytes()[:20])
+        with self.assertRaises(UnreadableResults):
+            experiment.gather(tracker, sequence)
+
+        for _ in range(2):
+            with self.assertLogs(get_logger(), "WARNING") as logs:
+                run_experiment(experiment, tracker, [sequence])
+            self.assertIn("cannot be read on 1 sequences", logs.output[-1])
+            self.assertIn("--force --sequences %s runs" % sequence.name, logs.output[-1])
+
+        with self.assertNoLogs(get_logger(), "WARNING"):
+            run_experiment(experiment, tracker, [sequence], force=True)
+        self.assertEqual(len(experiment.gather(tracker, sequence)), 3)
+
+    def test_a_forced_evaluation_leaves_no_run_of_the_earlier_one(self):
+        """Five stored runs with a crash, then a mended tracker that stops after three
+        identical runs: the fourth and the fifth run of the earlier evaluation are gone."""
+        from vot.dataset.dummy import generate_dummy
+
+        sequence = generate_dummy(length=6, objects=1)
+        crashing, _ = self._crashing(crash_at=3)
+        self._make_experiment(repetitions=5, early_stop=False).execute(crashing, sequence)
+        experiment = self._make_experiment(repetitions=5, early_stop=True)
+        self.assertEqual(self._stored_runs(experiment, crashing, sequence), 5)
+        self.assertTrue(experiment.crashed(crashing, sequence))
+
+        mended, _ = self._crashing(crash_at=len(sequence))
+        experiment.execute(mended, sequence, force=True)
+
+        self.assertEqual(self._stored_runs(experiment, mended, sequence), 3)
+        self.assertFalse(experiment.crashed(mended, sequence))
+
     def test_a_forced_evaluation_replaces_identical_stored_runs(self):
         """Three identical stored runs stop an evaluation early, but not one with
         ``force``: the crashed runs that the warning asks to run again are replaced."""
@@ -503,6 +569,23 @@ class TestUnsupervisedExperiment(_ExperimentTempCase):
 
         self.assertEqual([part.objects() for part in transformed], [["000"]])
         self.assertIsNotNone(transformed[0].object("_ignore", 0))
+
+    def test_every_target_of_a_single_object_experiment_reads_the_ignore_mask(self):
+        from vot.dataset import load_sequence
+        from vot.dataset.dummy import generate_dummy
+
+        folder = self.tmp / "ignored_two"
+        shutil.copytree(str(generate_dummy(length=4, objects=3).metadata("root")), folder)
+        (folder / "groundtruth_002.txt").rename(folder / "groundtruth__ignore.txt")
+        sequence = load_sequence(str(folder))
+
+        transformed = self._make_experiment().transform(sequence)
+
+        self.assertEqual([part.objects() for part in transformed], [["000"], ["001"]])
+        for part in transformed:
+            self.assertEqual(part.object("_ignore"), sequence.object("_ignore"))
+        # The other target stays hidden.
+        self.assertIsNone(transformed[0].object("001"))
 
     def test_a_late_object_of_a_multi_object_run_is_initialized_where_it_appears(self):
         """The initialization marker of an object that appears on frame 2 is on frame 2,

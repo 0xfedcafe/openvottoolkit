@@ -46,6 +46,31 @@ def _sequence_length(sequence_dir: str | Path) -> int:
     return len(load_sequence(str(sequence_dir)))
 
 
+def _replace_output(output_dir: Path, *inputs: Path) -> None:
+    """Removes the sequence an earlier call wrote to ``output_dir``, to write it again.
+
+    :param output_dir: The directory that is about to be written.
+    :param inputs: The sequences that are read; none of them may be in ``output_dir``.
+
+    :raises ValueError: If ``output_dir`` is an input or holds one, or is not a sequence.
+    """
+    if not output_dir.exists():
+        return
+
+    target = output_dir.resolve()
+    for source in inputs:
+        source = source.resolve()
+        if target == source or target in source.parents:
+            raise ValueError("Output directory {} would replace the source {}".format(output_dir, source))
+
+    is_sequence = (output_dir / METADATA_FILE).is_file() or (output_dir / GROUNDTRUTH_FILE).is_file()
+    is_empty = output_dir.is_dir() and not any(output_dir.iterdir())
+    if not is_sequence and not is_empty:
+        raise ValueError("Output directory {} exists and is not a sequence".format(output_dir))
+
+    shutil.rmtree(output_dir)
+
+
 def _rewrite_sequence(source: Sequence, dest_dir: str | Path, frame_map: Iterable[int],
                       preserve_layout: bool = False) -> Path:
     """Writes a frame-remapped copy of a loaded sequence to a new directory.
@@ -659,8 +684,7 @@ def create_size_slices(sequence_dir: str | Path,
         end = best["end_frame"]
         slice_name = "{}_{}_{}f_frames{}-{}".format(sequence_dir.name, label, target_frames, start, end)
         slice_path = output_dir / slice_name
-        if slice_path.exists():
-            shutil.rmtree(slice_path)
+        _replace_output(slice_path, sequence_dir)
 
         speed_up = best["speed_up_needed"]
         if speed_up == 1:
@@ -709,18 +733,18 @@ def create_speedup_sequence(source_dir: str | Path, speedup_factor: int,
 
     :param source_dir: Source VOT sequence directory.
     :param speedup_factor: Subsampling factor (2 = every 2nd frame).
-    :param output_dir: Destination directory; recreated if it already exists.
+    :param output_dir: Destination directory; a sequence already there is replaced.
     :param start_frame: First frame to include (0-based). Defaults to 0.
     :param end_frame: Last frame to include (0-based). Defaults to the last frame.
 
+    :raises ValueError: If ``output_dir`` holds the source or something that is not a sequence.
     :returns: The destination directory.
     """
     source_dir = Path(source_dir)
     output_dir = Path(output_dir)
+    _replace_output(output_dir, source_dir)
     if end_frame is None:
         end_frame = _sequence_length(source_dir) - 1
-    if output_dir.exists():
-        shutil.rmtree(output_dir)
 
     if speedup_factor == 1:
         take_slice(source_dir, start_frame + 1, end_frame + 1, output_dir)
@@ -785,17 +809,18 @@ def create_baseline_slice(source_dir: str | Path, output_dir: str | Path,
     The new sequence is also added to ``<output_dir>/../list.txt``.
 
     :param source_dir: Source VOT sequence directory.
-    :param output_dir: Destination directory; recreated if it already exists.
+    :param output_dir: Destination directory; a sequence already there is replaced.
     :param start_frame: First frame to include (0-based). Defaults to 0.
     :param end_frame: Last frame to include (0-based). Defaults to the last frame.
     :param concatenate_path: Optional sequence directory whose frames are appended after the slice.
 
+    :raises ValueError: If ``output_dir`` holds a source or something that is not a sequence.
     :returns: The destination directory.
     """
     source_dir = Path(source_dir)
     output_dir = Path(output_dir)
-    if output_dir.exists():
-        shutil.rmtree(output_dir)
+    inputs = [source_dir] if concatenate_path is None else [source_dir, Path(concatenate_path)]
+    _replace_output(output_dir, *inputs)
     if end_frame is None:
         end_frame = _sequence_length(source_dir) - 1
 

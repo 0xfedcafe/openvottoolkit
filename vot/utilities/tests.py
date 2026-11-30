@@ -532,6 +532,69 @@ class TestCommandLine(unittest.TestCase):
             config.debug_mode, config.registry = saved
             get_logger().setLevel(level)
 
+    def test_registry_paths_are_relative_to_the_current_folder(self) -> None:
+        """Not to the workspace: ``--registry mine`` is ``./mine`` wherever the workspace is."""
+        import argparse
+        from unittest import mock
+
+        from vot import config
+        from vot.utilities.cli import Program
+        from vot.workspace import Workspace
+
+        saved, current = list(config.registry), os.getcwd()
+        with tempfile.TemporaryDirectory() as folder:
+            folder = os.path.realpath(folder)
+            workspace, here = os.path.join(folder, "workspace"), os.path.join(folder, "here")
+            os.makedirs(os.path.join(here, "mine"))
+            os.makedirs(os.path.join(workspace, "sequences", "one"))
+            for registry, tracker in ((here, "current"), (os.path.join(here, "mine"), "named")):
+                with open(os.path.join(registry, "trackers.ini"), "w") as handle:
+                    handle.write("[%s]\nlabel = %s\nprotocol = python\ncommand = tracker\n" % (tracker, tracker))
+            with open(os.path.join(workspace, "config.yaml"), "w") as handle:
+                handle.write("stack: tests/basic\nregistry: []\n")
+            # One sequence, described by its metadata only; it is not read here.
+            with open(os.path.join(workspace, "sequences", "list.txt"), "w") as handle:
+                handle.write("one\n")
+            with open(os.path.join(workspace, "sequences", "one", "sequence"), "w") as handle:
+                handle.write("name=one\nfps=30\nformat=default\nchannels.color=color/%08d.jpg\n"
+                             "length=2\nwidth=16\nheight=12\n")
+            with open(os.path.join(workspace, "sequences", "one", "groundtruth.txt"), "w") as handle:
+                handle.write("1,1,4,4\n2,2,4,4\n")
+
+            try:
+                os.chdir(here)
+                with mock.patch.dict(os.environ):
+                    os.environ.pop("VOT_REGISTRY", None)
+                    options = argparse.Namespace(debug=False, registry=os.pathsep.join([".", "mine"]))
+                    Program._apply_global_options(options)
+                    self.assertEqual(list(config.registry), [here, os.path.join(here, "mine")])
+                    self.assertEqual(os.environ["VOT_REGISTRY"], os.pathsep.join(config.registry))
+                    found = Workspace.load(workspace).registry.identifiers()
+            finally:
+                os.chdir(current)
+                config.registry = saved
+
+        self.assertEqual(sorted(found), ["current", "named"])
+
+    def test_evaluate_warns_about_sequences_the_dataset_does_not_have(self) -> None:
+        from types import SimpleNamespace
+        from typing import cast
+
+        from vot.utilities.cli.workspace import EvaluateCommand
+        from vot.workspace import Workspace
+
+        dataset = [SimpleNamespace(name="first"), SimpleNamespace(name="second")]
+        workspace = cast(Workspace, SimpleNamespace(dataset=dataset))
+
+        with self.assertLogs("vot", level="WARNING") as logs:
+            selected = EvaluateCommand._sequences(workspace, "first,frist")
+
+        self.assertEqual(selected, dataset[:1])
+        self.assertIn("frist", logs.output[0])
+
+        with self.assertNoLogs("vot", level="WARNING"):
+            self.assertEqual(EvaluateCommand._sequences(workspace, None), dataset)
+
     def test_the_sequences_of_a_workspace_are_where_its_configuration_says(self) -> None:
         from vot.utilities.cli.base import sequences_directory
 

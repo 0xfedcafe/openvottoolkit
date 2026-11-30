@@ -87,7 +87,10 @@ class Program:
         from vot import config, print_config
 
         if args.registry:
-            registry = os.environ.get("VOT_REGISTRY", "").split(os.pathsep) + [args.registry]
+            # Relative to the current folder, and not to the workspace that reads them.
+            given = [os.path.abspath(entry) for entry in args.registry.split(os.pathsep) if entry]
+            inherited = [entry for entry in os.environ.get("VOT_REGISTRY", "").split(os.pathsep) if entry]
+            registry = inherited + given
             os.environ["VOT_REGISTRY"] = os.pathsep.join(registry)
             config.registry = registry
 

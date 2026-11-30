@@ -91,3 +91,16 @@ first column or row for no box at all. Both are in the official toolkit as well:
   binary results file keeps it. A mask that is one pixel high is always kept.
 
 Rectangles and polygons are not affected.
+
+Analysis cache and results that change
+--------------------------------------
+
+The results of the analyses are kept in ``cache/analysis`` of the workspace, by analysis,
+experiment, tracker and sequence. The cache does not look at the result files. After a
+tracker was run again on a sequence, with ``vot evaluate --force``, the analyses and the
+reports still show the scores of its earlier results until ``cache/analysis`` is deleted.
+``vot evaluate`` says so when it lists sequences to run again.
+
+Result files are written in place. A run that is interrupted while it writes one, or a
+full disk, leaves a file that cannot be read; ``vot evaluate`` lists its sequence and
+running it again with ``--force`` replaces the file.

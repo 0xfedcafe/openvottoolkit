@@ -12,7 +12,7 @@ from abc import ABC, abstractmethod
 
 from attributee import Attributee, String
 
-from vot import ToolkitException, __version__
+from vot import ToolkitException, __version__, get_logger
 from vot.tracker import Tracker
 from vot.dataset import Sequence
 from vot.experiment import Experiment
@@ -96,6 +96,25 @@ def require_results(selection: Iterable[tuple[Experiment, TSequence[Sequence]]],
             "Results are missing for {} tracker/sequence pairs, so nothing was computed:\n{}\n"
             "Evaluate them first, or restrict the analysis to the experiments, sequences and "
             "trackers that have results.".format(pairs, "\n".join(lines)))
+
+def with_sequences(selection: Iterable[tuple[Experiment, list[Sequence]]]) -> list[tuple[Experiment, list[Sequence]]]:
+    """Leaves out the experiments that have no sequences, so nothing to analyse.
+
+    :param selection: The experiments to analyse, each with its (transformed) sequences.
+
+    :raises ToolkitException: If no experiment has a sequence.
+    :returns: The experiments that have sequences, each with its sequences."""
+    selection = list(selection)
+    kept = [(experiment, sequences) for experiment, sequences in selection if len(sequences) > 0]
+
+    for experiment, sequences in selection:
+        if len(sequences) == 0:
+            get_logger().warning("Experiment %s has no sequences in the selection and is left out", experiment.identifier)
+
+    if selection and not kept:
+        raise ToolkitException("No sequences selected: no experiment has a sequence to analyse")
+
+    return kept
 
 class Sorting(Enum):
     """Sorting direction enumeration class."""

@@ -90,10 +90,19 @@ written to a log file. In 0.9.0 it ended the evaluation.
 A recovered crash is a result. A later ``vot evaluate`` skips the sequence, as it skips
 every sequence with results, so a crash with a passing cause, such as a timeout on a busy
 machine, stays in the scores. After each experiment ``vot evaluate`` lists the sequences
-whose results hold a crash, from this run or an earlier one, with the command that runs
-them again: ``vot evaluate --force --sequences <names>``. With ``--force`` the stored runs
-are replaced even when the experiment stopped early after three identical runs. In 0.9.0
-``--force`` found those three runs identical and stopped again before running anything.
+whose results hold a crash, from this run or an earlier one, by their names in the dataset
+and with the command that runs them again: ``vot evaluate --force --sequences <names>``.
+With ``--force`` the stored runs of a sequence are removed before it is run again, so none
+of them is left when the new evaluation stops early after three identical runs. In 0.9.0
+``--force`` found the three stored runs identical and stopped again before running
+anything. The analysis cache does not notice new results: delete ``cache/analysis`` in the
+workspace after running sequences again (see :doc:`limitations`).
+
+A result file that cannot be read, such as one cut short when a run was interrupted, does
+not stop ``vot evaluate``: the sequence is listed in the same way, and running it again
+with ``--force`` replaces the file. In 0.9.0 the evaluation stopped with an error when it
+read such a file to compare the stored runs. ``vot evaluate`` also warns about names
+given with ``--sequences`` that the dataset does not have.
 
 **Folder trackers.** A tracker run through a folder of files can run several times on one
 sequence, once for every repetition of an unsupervised experiment and every prompt of a
@@ -167,8 +176,11 @@ the order in which they are given to the tracker.
 that first appears after frame 0 is marked as initialized on the frame it appears in, and
 the frames before it have no output, as with a single-object tracker. In 0.9.0 every
 object was marked on frame 0, so the frame where the tracker is given the object was
-scored and the ``burnin`` of the accuracy was counted from frame 0. The tracked objects
-of the VOTS2025 validation sequences all start in frame 0.
+scored with the answer of the tracker and the ``burnin`` of the accuracy was counted from
+frame 0. Here that frame is scored as the initialization frame of every other object is
+in both toolkits: it is left out with the ``burnin`` frames, and where ``burnin`` is 0, as
+in the VOTS stacks, it counts with an overlap of zero. The tracked objects of the VOTS2025
+validation sequences all start in frame 0.
 
 
 Reading data and results
@@ -268,7 +280,9 @@ runs differently in these cases:
   made it one successful run.
 * A failure or crash marker without an initialization before it is a failed run of one
   frame. 0.9.0 paired the n-th failure with the n-th initialization, which dropped a run or
-  stopped with an error. Neither toolkit writes such markers.
+  stopped with an error. 0.9.0 writes no such marker. This toolkit writes one when the
+  tracker crashes while it is initialized, so every failed initialization is a failed run
+  of one frame and lowers the expected average overlap.
 
 The multistart EAO is unchanged, including two small departures from its definition that
 are described in :doc:`limitations`. Two cases that no stack runs into behave differently:
@@ -320,6 +334,9 @@ defaults (``bounded: true``, ``burnin: 10``) and are not affected.
   same.
 * With no sequences selected the average accuracy is zero. 0.9.0 stopped with a
   ``ZeroDivisionError``.
+* ``vot analysis`` and ``vot report`` leave out an experiment that runs on none of the
+  selected sequences, with a warning, and stop with an error when no experiment has a
+  sequence left, as after a misspelt ``--sequences``.
 * The multistart average accuracy of a tracker without a single tracked frame is zero.
   0.9.0 stopped with a ``ZeroDivisionError``.
 
@@ -373,7 +390,8 @@ Reports
 configuration, a report holds the table, the plots and, new in this fork, one frame rate
 plot per sequence and experiment. They run the ``sequence_speed`` analysis and show the
 frame rate of every frame, a rolling median and the frames where the tracker was
-restarted. Trackers without stored frame times get empty plots.
+restarted. Trackers without stored frame times get empty plots, and a plot shows only the
+trackers that have results for its sequence.
 
 **HTML reports.**
 
@@ -435,12 +453,13 @@ Command line and installation
 -----------------------------
 
 * Python 3.10 or later is required (0.9.0: 3.7). The requirements are ``numpy>=1.21``,
-  ``attributee>=0.1.8,!=0.1.10`` and ``typing_extensions>=4.4``.
+  ``matplotlib>=3.6``, ``attributee>=0.1.8,!=0.1.10`` and ``typing_extensions>=4.4``.
 * ``vot evaluate all`` evaluates every tracker in the registry. In 0.9.0 ``all`` was taken
   as a tracker name.
 * ``--debug`` turns on the debug mode: errors are printed with their traceback, and reports
-  run their analyses in the debug executor. ``--registry`` adds its folder to the tracker
-  registry, after the registry of the workspace. In 0.9.0 both options only set environment
+  run their analyses in the debug executor. ``--registry`` adds its folders to the tracker
+  registry, after the registry of the workspace; relative paths are taken from the current
+  folder and several are joined with the path separator (``:``, ``;`` on Windows). In 0.9.0 both options only set environment
   variables, after the toolkit had read them at import. So ``--debug`` only raised the log
   level, and ``--registry`` did nothing, not even with its default, the current folder,
   whose ``trackers.ini`` is now found.
@@ -505,7 +524,9 @@ These are off unless configured, see the :doc:`report tutorial <../tutorials/rep
 * a ``sequences`` list of names or patterns per experiment, and
   ``vot evaluate --sequences``;
 * an ``experiments`` filter for ``StackAnalysesTable``;
-* ``vot sequences`` for preparing sequences, and ``vot --version``.
+* ``vot sequences`` for preparing sequences, and ``vot --version``. The commands that
+  replace an output folder (``baseline``, ``speedup``, ``size-slices``) only replace a
+  sequence, and never the folder of their source.
 
 Failure rates by target size and motion (``failure_rate_heatmap``) are the closest this
 fork has to the per-attribute results asked for in

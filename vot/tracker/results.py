@@ -5,12 +5,17 @@ import fnmatch
 from collections.abc import Iterator
 from typing import IO, Any, NamedTuple, TYPE_CHECKING, overload
 from copy import copy
+from vot import ToolkitException
 from vot.region import Region, Special, SpecialCode, calculate_overlap, is_special
 from vot.region.io import write_trajectory, read_trajectory
 from vot.utilities import to_string
 
 if TYPE_CHECKING:
     from vot.workspace.storage import Storage
+
+
+class UnreadableResults(ToolkitException):
+    """A stored result that cannot be read, such as a file cut short when a run was interrupted."""
 
 
 class Results(object):
@@ -144,6 +149,7 @@ class Trajectory(object):
         :param name: Trajectory name (without extension)
         :type name: str
 
+        :raises UnreadableResults: If the trajectory file cannot be read.
         :returns: Trajectory
         :rtype: Trajectory"""
 
@@ -159,18 +165,22 @@ class Trajectory(object):
                 return None
             return float(line.strip())
 
+        def read_regions(filename: str) -> list[Region]:
+            """Reads the regions of a trajectory file."""
+            fp = results.read(filename)
+            assert fp is not None, "read() returned None despite exists() returning True"
+            try:
+                with fp:
+                    return read_trajectory(fp)
+            except Exception as error:
+                raise UnreadableResults("Result file {} cannot be read: {}".format(filename, error)) from error
+
         # The text file first, as the official toolkit reads it. A write removes the file
         # in the other format, so only older results can have both.
         if results.exists(name + ".txt"):
-            fp = results.read(name + ".txt")
-            assert fp is not None, "read() returned None despite exists() returning True"
-            with fp:
-                regions = read_trajectory(fp)
+            regions = read_regions(name + ".txt")
         elif results.exists(name + ".bin"):
-            fp = results.read(name + ".bin")
-            assert fp is not None, "read() returned None despite exists() returning True"
-            with fp:
-                regions = read_trajectory(fp)
+            regions = read_regions(name + ".bin")
         else:
             raise FileNotFoundError("Trajectory data not found: {}".format(name))
 

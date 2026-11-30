@@ -218,6 +218,26 @@ class TestTrackerCheck(unittest.TestCase):
 
         run_tracker_test(DummyFolderTracker.runtime(log=False))
 
+    def test_the_tracker_is_stopped_after_any_error(self) -> None:
+        from unittest import mock
+
+        from vot.tracker import OnlineTrackerRuntime, TrackerException
+        from vot.tracker.testing import run_tracker_test
+
+        for error, raised in ((AssertionError("not a region"), True), (TrackerException("crashed", tracker=mock.MagicMock()), False)):
+            runtime = mock.MagicMock(spec=OnlineTrackerRuntime)
+            runtime.multiobject = False
+            runtime.initialize.side_effect = error
+
+            if raised:
+                with self.assertRaises(AssertionError):
+                    run_tracker_test(runtime)
+            else:
+                with self.assertLogs("vot", level="ERROR"):
+                    run_tracker_test(runtime)
+
+            runtime.stop.assert_called_once_with()
+
 
 class TestTrackerAdapters(unittest.TestCase):
     """Tests for the Matlab and Octave tracker adapters: command and script generation

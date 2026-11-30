@@ -235,7 +235,12 @@ class Media:
 
         div(id=target)
         with script(type="text/javascript"):
-            raw("vegaEmbed('#%s', %s, {actions: true}).catch(console.error);" % (target, spec))
+            raw("vegaEmbed('#%s', %s, {actions: true}).catch(console.error);" % (target, self._inline_json(spec)))
+
+    @staticmethod
+    def _inline_json(document: str) -> str:
+        """Escapes JSON for a ``<script>`` element, which a ``</script>`` in a label would end."""
+        return document.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
 
     @staticmethod
     def _figure(item: Plot) -> None:

@@ -147,6 +147,14 @@ class MultiRunExperiment(Experiment):
         """Whether a stored trajectory of the tracker on the sequence holds a crash."""
         return any(trajectory.crashes() for trajectory in self.gather(tracker, sequence))
 
+    def _discard(self, tracker: Tracker, sequence: Sequence) -> None:
+        """Removes the stored runs of a tracker on a sequence, for an evaluation with
+        ``force`` to write them anew: it may stop early and leave later runs unwritten."""
+        results = self.results(tracker, sequence)
+
+        for name in results.find(sequence.name + "_*"):
+            results.delete(name)
+
     def execute(
         self,
         tracker: Tracker,
@@ -240,6 +248,9 @@ class UnsupervisedExperiment(MultiRunExperiment):
                 queries_keys.append(o)
 
         with self._get_runtime(tracker, sequence, self._multiobject) as runtime:
+
+            if force:
+                self._discard(tracker, sequence)
 
             for i in range(1, self.repetitions+1):
 
@@ -366,6 +377,9 @@ class SupervisedExperiment(MultiRunExperiment):
 
             if not isinstance(runtime, OnlineTrackerRuntime):
                 raise ValueError("SupervisedExperiment requires an online tracker runtime.")
+
+            if force:
+                self._discard(tracker, sequence)
 
             for i in range(1, self.repetitions + 1):
                 name = self._result_name(sequence, "", i, multiobject=False)

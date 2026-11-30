@@ -245,6 +245,12 @@ class EvaluateCommand(Command):
             return sequences
 
         names = comma_separated(selection)
+
+        known = {sequence.name for sequence in sequences}
+        unknown = [name for name in names if name not in known]
+        if unknown:
+            logger.warning("The dataset has no sequence named %s", ", ".join(unknown))
+
         return [sequence for sequence in sequences if sequence.name in names]
 
 

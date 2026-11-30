@@ -1,4 +1,5 @@
 """Common functions for document generation."""
+import asyncio
 import os
 import re
 import math
@@ -302,22 +303,32 @@ class SequenceSpeedPlots(SeparableReport):
 
         return sorted(frames)
 
+    @staticmethod
+    def _evaluated(experiment: Any, trackers: list["Tracker"], sequence: "Sequence") -> list["Tracker"]:
+        """The trackers that have results for a sequence."""
+        return [tracker for tracker in trackers if experiment.scan(tracker, sequence)[1]]
+
     async def perexperiment(self, experiment: "Experiment", trackers: list["Tracker"], sequences: list["Sequence"]) -> list[ReportPlot]:
 
         from vot.analysis.speed import SequenceSpeed
         from vot.report.speedplot import SpeedCurve, SpeedPlot
 
         analysis = SequenceSpeed(skip_initial=int(self.skip_initial))
-        results = await self._single_result(analysis, experiment, trackers, sequences)
-        if results is None:
-            return []
+
+        # A plot per sequence, of the trackers evaluated on it: an experiment that declares
+        # no analyses is not checked for missing results before the report.
+        evaluated = [self._evaluated(experiment, trackers, sequence) for sequence in sequences]
+        shown = [(sequence, group) for sequence, group in zip(sequences, evaluated) if group]
+
+        speeds = await asyncio.gather(*[self._single_result(analysis, experiment, group, [sequence])
+                                        for sequence, group in shown])
 
         plots: list[ReportPlot] = []
-        for s, sequence in enumerate(sequences):
+        for (sequence, group), results in zip(shown, speeds):
             plot = SpeedPlot("fps_%s_%s" % (experiment.identifier, sequence.name), self.smooth)
 
-            for t, tracker in enumerate(trackers):
-                cell = results[t, s]
+            for t, tracker in enumerate(group):
+                cell = results[t, 0]
                 if cell is None:
                     continue
 

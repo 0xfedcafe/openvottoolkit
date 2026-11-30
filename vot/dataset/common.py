@@ -362,6 +362,12 @@ def _source_channel_layout(source_channel: Channel | None, channel_name: str,
             rel = os.path.relpath(base, root)
         except ValueError:
             return channel_name, DEFAULT_FRAME_MASK
+
+        # Outside the root: repeating the path would write next to the copy, onto the source.
+        outside = os.path.isabs(rel) or rel.split(os.sep)[0] == os.pardir
+        if outside:
+            return channel_name, DEFAULT_FRAME_MASK
+
         return ("" if rel in (".", "") else rel), pattern
     return channel_name, DEFAULT_FRAME_MASK
 
