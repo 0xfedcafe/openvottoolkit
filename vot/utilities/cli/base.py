@@ -131,7 +131,7 @@ def warn_about_updates() -> None:
     update, version = check_updates()
 
     if update:
-        logger.warning("A newer version of the VOT toolkit is available (%s), please update.", version)
+        logger.warning("A newer version of this fork of the VOT toolkit is available (%s), please update.", version)
 
 
 def add_workspace_option(parser: argparse.ArgumentParser, help: str = "Workspace path") -> None:
