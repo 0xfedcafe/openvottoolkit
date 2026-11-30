@@ -6,8 +6,8 @@ import json
 import re
 
 # PyPI renders the README on its own, so relative links have to point at GitHub.
-REPOSITORY = "0xfedcafe/toolkit"
-BRANCH = "publish"
+REPOSITORY = "0xfedcafe/openvottoolkit"
+BRANCH = "master"
 
 def absolute_links(text):
     """Rewrite relative Markdown links to absolute GitHub URLs (raw URLs for images)."""

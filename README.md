@@ -117,4 +117,4 @@ You should have received a copy of the GNU General Public License along with thi
 Enquiries, Question and Comments
 --------------------------------
 
-To file a bug report or a feature request for this fork, use its [Github issue tracker](https://github.com/0xfedcafe/toolkit/issues), not the one of the official toolkit. **The issue tracker is for toolkit issues only.** For questions about the VOT challenge itself, refer to the contact information on the [VOT homepage](http://votchallenge.net/).
+To file a bug report or a feature request for this fork, use its [Github issue tracker](https://github.com/0xfedcafe/openvottoolkit/issues), not the one of the official toolkit. **The issue tracker is for toolkit issues only.** For questions about the VOT challenge itself, refer to the contact information on the [VOT homepage](http://votchallenge.net/).
