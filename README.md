@@ -1,7 +1,9 @@
 
 The VOT Evaluation Toolkit
 ==========================
-An improved, extended fork of the official evaluation toolkit for the [Visual Object Tracking (VOT) challenge](http://votchallenge.net/), adding type annotations, video export and Python 3.10+ support, plus assorted bug fixes.
+OpenVOT is an improved, extended fork of the official evaluation toolkit for the [Visual Object Tracking (VOT) challenge](http://votchallenge.net/), adding type annotations, video export and Python 3.10+ support, plus assorted bug fixes.
+
+*Open* stands for open to data and experiments beyond the VOT challenge: `vot sequences` turns your own videos and annotations into sequences and derives test variants from them, and the analyses of speed, of crashes and of failures by target size and motion are not part of the challenge's protocol. A separate plugin, the [dataset extension](https://github.com/0xfedcafe/openvottoolkit-datasets), reads Anti-UAV, LaSOT, LSOTB-TIR and the exports of CVAT and other annotation tools where they lie, without conversion.
 
 > **Unofficial fork.** This is *not* the official VOT toolkit and is not affiliated with or endorsed by the VOT initiative. It is a personal fork of [votchallenge/toolkit](https://github.com/votchallenge/toolkit), distributed under the same GPL-3.0 license. For the official, upstream toolkit, use [votchallenge/toolkit](https://github.com/votchallenge/toolkit).
 
