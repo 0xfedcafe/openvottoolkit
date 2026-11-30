@@ -469,6 +469,41 @@ class TestUnsupervisedExperiment(_ExperimentTempCase):
             self.assertIn("hold crashes on 1 sequences", logs.output[-1])
             self.assertIn("--sequences " + sequence.name, logs.output[-1])
 
+    def test_a_forced_evaluation_replaces_identical_stored_runs(self):
+        """Three identical stored runs stop an evaluation early, but not one with
+        ``force``: the crashed runs that the warning asks to run again are replaced."""
+        from vot.dataset.dummy import generate_dummy
+        from vot.region import SpecialCode
+
+        sequence = generate_dummy(length=6, objects=1)
+        crashing, _ = self._crashing(crash_at=3)
+        experiment = self._make_experiment(repetitions=5, early_stop=True)
+        experiment.execute(crashing, sequence)
+        self.assertEqual(self._stored_runs(experiment, crashing, sequence), 3)
+
+        # The same tracker, mended: it no longer crashes on this sequence.
+        mended, _ = self._crashing(crash_at=len(sequence))
+        experiment.execute(mended, sequence, force=True)
+
+        self.assertNotIn(SpecialCode.CRASH, self._codes(experiment, mended, sequence))
+
+    def test_a_single_object_experiment_does_not_track_the_ignore_mask(self):
+        """The ``_ignore`` object of a sequence is no target of its own: the sequence is
+        not split for it, and the mask stays readable for the analyses."""
+        from vot.dataset import load_sequence
+        from vot.dataset.dummy import generate_dummy
+
+        folder = self.tmp / "ignored"
+        shutil.copytree(str(generate_dummy(length=4, objects=2).metadata("root")), folder)
+        (folder / "groundtruth_001.txt").rename(folder / "groundtruth__ignore.txt")
+        sequence = load_sequence(str(folder))
+        self.assertEqual(sorted(sequence.objects()), ["000", "_ignore"])
+
+        transformed = self._make_experiment().transform(sequence)
+
+        self.assertEqual([part.objects() for part in transformed], [["000"]])
+        self.assertIsNotNone(transformed[0].object("_ignore", 0))
+
     def test_a_late_object_of_a_multi_object_run_is_initialized_where_it_appears(self):
         """The initialization marker of an object that appears on frame 2 is on frame 2,
         and the frames before it have no output, as in a single-object run."""

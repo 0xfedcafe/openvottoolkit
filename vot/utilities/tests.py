@@ -512,6 +512,36 @@ class TestCommandLine(unittest.TestCase):
 
         return status, printed.getvalue()
 
+    def test_debug_and_registry_reach_the_configuration(self) -> None:
+        """The configuration is read from the environment when the toolkit is imported,
+        before the options are parsed; the options still take effect."""
+        import argparse
+        from unittest import mock
+
+        from vot import config, get_logger
+        from vot.utilities.cli import Program
+
+        saved, level = (config.debug_mode, list(config.registry)), get_logger().level
+        try:
+            with mock.patch.dict(os.environ):
+                os.environ.pop("VOT_DEBUG_MODE", None)
+                Program._apply_global_options(argparse.Namespace(debug=True, registry="/trackers"))
+                self.assertTrue(config.debug_mode)
+                self.assertIn("/trackers", config.registry)
+        finally:
+            config.debug_mode, config.registry = saved
+            get_logger().setLevel(level)
+
+    def test_the_sequences_of_a_workspace_are_where_its_configuration_says(self) -> None:
+        from vot.utilities.cli.base import sequences_directory
+
+        with tempfile.TemporaryDirectory() as workspace:
+            self.assertEqual(sequences_directory(workspace), os.path.join(workspace, "sequences"))
+            for configured, expected in (("/data/vot2022", "/data/vot2022"), ("data", os.path.join(workspace, "data"))):
+                with open(os.path.join(workspace, "config.yaml"), "w") as handle:
+                    handle.write("stack: vot2022/shortterm\nsequences: {}\n".format(configured))
+                self.assertEqual(sequences_directory(workspace), expected)
+
     def test_command_runs_by_name_and_by_alias(self) -> None:
         command = self._command()
 

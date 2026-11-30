@@ -307,7 +307,8 @@ class Polygon(Shape):
         :param handle: Handle to draw on.
         :type handle: DrawHandle
         """
-        handle.polygon(self._points.tolist())
+        # Tuples of floats: older Pillow releases refuse points given as lists.
+        handle.polygon([(float(x), float(y)) for x, y in self._points])
 
     def resize(self, factor: float = 1.0) -> "Polygon":
         """Resize the polygon by a factor.

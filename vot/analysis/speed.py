@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-from attributee import Integer
+from attributee import Include, Integer
 
 from vot.analysis import (
     Analysis,
@@ -206,7 +206,7 @@ class AverageSpeed(SequenceAggregator):
     dataset and the frame rate is its reciprocal, so the two always agree.
     """
 
-    analysis = SequenceSpeed()
+    analysis = Include(SequenceSpeed)
 
     @property
     def _title_default(self) -> str:

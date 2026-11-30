@@ -555,11 +555,13 @@ class TraxTrackerRuntime(OnlineTrackerRuntime):
 
         pathvar = "PATH" if sys.platform.startswith("win") else "LD_LIBRARY_PATH"
 
+        # The link paths go after the library path the tracker would get anyway: its own
+        # setting or the toolkit's. Without link paths the variable is left alone, so an
+        # inherited library path (from ``module load cuda``, say) still reaches the tracker.
         envvars = dict(envvars) if envvars is not None else {}
-        if pathvar in envvars:
-            envvars[pathvar] = envvars[pathvar] + os.pathsep + os.pathsep.join(linkpaths)
-        else:
-            envvars[pathvar] = os.pathsep.join(linkpaths)
+        if linkpaths:
+            inherited = envvars.get(pathvar, os.environ.get(pathvar, ""))
+            envvars[pathvar] = os.pathsep.join([inherited, *linkpaths] if inherited else linkpaths)
         envvars["TRAX"] = "1"
 
         self._envvars: dict[str, str] = envvars

@@ -963,7 +963,6 @@ def generate_document(workspace: "Workspace", trackers: list[Tracker], format: s
 
     logger.debug("Worker pool size: %d", config.worker_pool_size)
 
-    executor = create_executor(config.debug_mode)
     cache = create_cache(workspace)
 
     if report is None:
@@ -1001,6 +1000,10 @@ def generate_document(workspace: "Workspace", trackers: list[Tracker], format: s
         from vot.analysis import require_results
         require_results([(experiment, experiment.transform(experiment.select(sequences)))
                          for experiment in experiments], trackers)
+
+        # Only now, so that the ``finally`` block below shuts it down: the debug executor
+        # runs a thread that would keep the process alive after an error.
+        executor = create_executor(config.debug_mode)
 
         # ``asyncio.get_event_loop()`` no longer creates a loop (Python 3.12+): make one
         # for the report and close it in the ``finally`` block.

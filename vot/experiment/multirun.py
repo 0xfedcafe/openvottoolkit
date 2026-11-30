@@ -34,7 +34,7 @@ class MultiRunExperiment(Experiment):
     #: Identical stored repetitions after which a tracker is taken to be deterministic.
     _EARLY_STOP_RUNS = 3
 
-    def _can_stop(self, tracker: Tracker, sequence: Sequence) -> bool:
+    def _can_stop(self, tracker: Tracker, sequence: Sequence, runs: int | None = None) -> bool:
         """Check whether the experiment can be stopped early.
 
         True once at least :data:`_EARLY_STOP_RUNS` repetitions are stored for every object
@@ -42,6 +42,8 @@ class MultiRunExperiment(Experiment):
 
         :param tracker: The tracker to be checked.
         :param sequence: The sequence to be checked.
+        :param runs: Only the first this many repetitions count: an evaluation with
+            ``force`` has rewritten those, while the stored runs after them are old.
 
         :returns: True if the experiment can be stopped early, False otherwise."""
         if not self.early_stop:
@@ -49,7 +51,8 @@ class MultiRunExperiment(Experiment):
 
         for o in sequence.objects():
 
-            trajectories = self.gather(tracker, sequence, objects=[o])
+            stored = self.gather(tracker, sequence, objects=[o], pad=True)[:runs]
+            trajectories = [trajectory for trajectory in stored if trajectory is not None]
             if len(trajectories) < self._EARLY_STOP_RUNS:
                 return False
 
@@ -250,7 +253,7 @@ class UnsupervisedExperiment(MultiRunExperiment):
                 if all([Trajectory.exists(results, self._result_name(sequence, o, i, multiobject)) for o in trajectories.keys()]) and not force:
                     continue
 
-                if self._can_stop(tracker, sequence):
+                if self._can_stop(tracker, sequence, i - 1 if force else None):
                     return
 
                 if runtime.multiobject:
@@ -370,7 +373,7 @@ class SupervisedExperiment(MultiRunExperiment):
                 if Trajectory.exists(results, name) and not force:
                     continue
 
-                if self._can_stop(tracker, sequence):
+                if self._can_stop(tracker, sequence, i - 1 if force else None):
                     return
 
                 trajectory = Trajectory(len(sequence))

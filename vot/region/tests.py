@@ -80,6 +80,30 @@ class TestShapesMethods(unittest.TestCase):
         self.assertEqual(m_moved.offset, (7, 4))
         self.assertTrue(not m_moved.is_empty())
 
+class TestPolygonDrawing(unittest.TestCase):
+    """What a polygon hands to the drawing."""
+
+    def test_the_points_are_tuples_of_floats(self):
+        """Older Pillow releases accept points as tuples only."""
+        from typing import cast
+
+        from vot.region import Polygon
+        from vot.utilities.draw import DrawHandle
+
+        drawn: list[list[tuple[float, float]]] = []
+
+        class Recorder:
+            def polygon(self, points: list[tuple[float, float]]) -> "Recorder":
+                drawn.append(points)
+                return self
+
+        Polygon([(0, 0), (10, 0), (10, 10)]).draw(cast(DrawHandle, Recorder()))
+
+        self.assertEqual(drawn, [[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)]])
+        self.assertTrue(all(type(point) is tuple and all(type(value) is float for value in point)
+                            for point in drawn[0]))
+
+
 class TestRasterMethods(unittest.TestCase):
     """Tests for the raster module."""
 

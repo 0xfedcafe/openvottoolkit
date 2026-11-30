@@ -772,10 +772,16 @@ class AnalysisProcessor(object):
             error: BaseException | None = None
             try:
                 result = future.result()
-                if self._cache is not None and getattr(future, "cached", False):
-                    self._cache[key] = result
             except (AnalysisError, RuntimeError) as e:
                 error = e
+
+            if error is None and self._cache is not None and getattr(future, "cached", False):
+                # A result that cannot be stored (disk full, cannot be pickled) is still
+                # delivered; an error here would leave the waiting promises unresolved.
+                try:
+                    self._cache[key] = result
+                except Exception as e:
+                    logger.warning("Unable to cache the result of %s: %s", key, e)
 
             if key not in self._promises:
                 return

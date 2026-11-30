@@ -928,6 +928,13 @@ class Tests(unittest.TestCase):
         self.assertAlmostEqual(average_fps, 2.0)
         self.assertAlmostEqual(average_time_ms, 500.0)
 
+    def test_the_average_speed_takes_the_options_of_the_sequence_speed(self):
+        """A stack can set ``skip_initial`` on ``average_speed``."""
+        from vot.analysis.speed import AverageSpeed
+
+        self.assertEqual(AverageSpeed(skip_initial=0).analysis.skip_initial, 0)
+        self.assertEqual(AverageSpeed().analysis.skip_initial, 5)
+
     def test_average_speed_is_pooled_over_sequences(self):
         """The dataset frame time is the mean over every timed update and the frame
         rate its reciprocal. Averaging per-sequence frame rates would report 3 FPS next
@@ -1853,6 +1860,33 @@ class TestSeparableAnalysis(unittest.TestCase):
                     handle.truncate(3)
 
             self.assertEqual(share(), 0.25)
+
+    def test_a_result_that_cannot_be_stored_is_still_delivered(self):
+        """A failed write to the cache (a full disk) does not leave the analysis waiting."""
+        import tempfile
+        import threading
+
+        from vot.analysis import AnalysisProcessor
+        from vot.workspace.storage import Cache, LocalStorage
+
+        _, _, Share, _, _, _ = _toy_analyses()
+
+        class FullDisk(Cache):
+            def __setitem__(self, key: typing.Any, value: typing.Any) -> None:
+                raise OSError(28, "No space left on device")
+
+        outcome: list[float] = []
+
+        with tempfile.TemporaryDirectory() as folder:
+            def share() -> None:
+                with AnalysisProcessor(cache=FullDisk(LocalStorage(folder))):
+                    outcome.append(Share().run(self.experiment, self.trackers[:1], self.sequences[:2])[0, 0][0])
+
+            worker = threading.Thread(target=share, daemon=True)
+            worker.start()
+            worker.join(60)
+
+        self.assertEqual(outcome, [0.25])
 
     def test_part_keys_of_standalone_analyses_hold_no_scope(self):
         from vot.analysis.processor import shared_scope

@@ -669,6 +669,20 @@ class TestRemoveSequence(_TempCase):
         with self.assertRaises(FileNotFoundError):
             prep.remove_sequence(self.tmp, "nonexistent")
 
+    def test_only_a_single_name_is_removed(self) -> None:
+        """A name that leads to the dataset itself or beside it is refused."""
+        sequences = self.tmp / "sequences"
+        _make_sequence(sequences / "kept")
+        _make_sequence(self.tmp / "beside")
+        SequenceList(sequences).write(["kept"])
+
+        for name in (".", "..", "", "../beside", "kept/..", "kept/color"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                prep.remove_sequence(sequences, name)
+
+        self.assertTrue((sequences / "kept").is_dir())
+        self.assertTrue((self.tmp / "beside").is_dir())
+
 
 class TestStatistics(_TempCase):
     """Tests for the statistics module."""

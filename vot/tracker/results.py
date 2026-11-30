@@ -122,10 +122,11 @@ class Trajectory(object):
         :returns: List of files
         :rtype: list"""
 
-        if results.exists(name + ".bin"):
-            files = [name + ".bin"]
-        elif results.exists(name + ".txt"):
+        # The same file that read() takes: the text one first.
+        if results.exists(name + ".txt"):
             files = [name + ".txt"]
+        elif results.exists(name + ".bin"):
+            files = [name + ".bin"]
         else:
             return []
 

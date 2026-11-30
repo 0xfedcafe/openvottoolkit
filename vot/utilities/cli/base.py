@@ -85,8 +85,22 @@ def names_filter(value: str | None) -> list[str] | None:
 
 
 def sequences_directory(workspace: str) -> str:
-    """The directory a workspace keeps its sequences in."""
-    return os.path.join(workspace, SEQUENCES_DIRECTORY)
+    """The directory a workspace keeps its sequences in: the ``sequences`` entry of its
+    ``config.yaml``, taken from the workspace as :class:`vot.workspace.Workspace` takes it,
+    or ``sequences`` in the workspace."""
+    import yaml
+
+    from vot.utilities import normalize_path, open_utf8
+
+    configured = SEQUENCES_DIRECTORY
+    config_file = os.path.join(workspace, "config.yaml")
+    if os.path.isfile(config_file):
+        with open_utf8(config_file, "r") as handle:
+            config: Any = yaml.load(handle, Loader=yaml.BaseLoader)
+        entry: Any = config.get("sequences") if hasattr(config, "get") else None
+        if isinstance(entry, str):
+            configured = entry
+    return normalize_path(configured, workspace)
 
 
 def load_workspace(directory: str) -> "Workspace":

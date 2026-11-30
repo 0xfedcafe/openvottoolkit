@@ -81,15 +81,19 @@ class Program:
 
     @staticmethod
     def _apply_global_options(args: argparse.Namespace) -> None:
-        """Passes the global options on to the toolkit through its environment variables."""
-        from vot import print_config
+        """Passes the global options on to the toolkit: to its configuration, which the
+        imports have already read from the environment, and to the environment, which
+        worker processes read."""
+        from vot import config, print_config
 
         if args.registry:
             registry = os.environ.get("VOT_REGISTRY", "").split(os.pathsep) + [args.registry]
             os.environ["VOT_REGISTRY"] = os.pathsep.join(registry)
+            config.registry = registry
 
         if args.debug:
             os.environ["VOT_DEBUG_MODE"] = "1"
+            config.debug_mode = True
             logger.setLevel(logging.DEBUG)
         else:
             logger.setLevel(logging.INFO)

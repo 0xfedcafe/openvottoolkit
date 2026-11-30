@@ -55,8 +55,9 @@ def groundtruth_key(obj: str) -> str:
 
 
 def tracker_key(obj: str, tracker: Tracker) -> str:
-    """Key of the regions a tracker reported for an object in a video."""
-    return obj + "_" + tracker.identifier
+    """Key of the regions a tracker reported for an object in a video. The reference
+    holds the version, so that two versions of a tracker are drawn apart."""
+    return obj + "_" + tracker.reference
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,7 +192,7 @@ class Trajectories:
 
     def of(self, tracker: Tracker, sequence: Sequence, obj: str) -> list[Trajectory | None]:
         """The trajectories of an object, one per run; ``None`` where a run is not stored."""
-        key = (sequence.name, tracker.identifier, obj)
+        key = (sequence.name, tracker.reference, obj)
 
         if key not in self._gathered:
             assert isinstance(self._experiment, VIDEO_EXPERIMENTS)
@@ -234,7 +235,7 @@ class AnnotatedPreview:
         frames = run.frames_of(sequence)
 
         if label is None:
-            label = trackers[0].identifier if len(trackers) == 1 else sequence.name
+            label = trackers[0].reference if len(trackers) == 1 else sequence.name
 
         video = AnnotatedObjectVideo(
             identifier, FrameMapSequence(sequence, frames), fps=sequence_fps(sequence), label=label,
@@ -298,7 +299,7 @@ class AnnotatedPreview:
         drawn = [self._draw_trajectory(video, key, trajectory, frames, marks) for trajectory in selected]
 
         if any(drawn) and not self._options.separate:
-            video.set_box_label(key, tracker.identifier)
+            video.set_box_label(key, tracker.reference)
 
     def _draw_trajectory(self, video: AnnotatedObjectVideo, key: str, trajectory: Trajectory,
                          frames: list[int], marks: FrameMarks) -> bool:
@@ -414,7 +415,7 @@ class OverlayPreview:
                     runs.append(None if trajectory is None else [trajectory.region(frame) for frame in frames])
 
                 label = tracker.label if len(objects) == 1 else "{} {}".format(tracker.label, obj)
-                video.track(tracker.identifier, label, colors[position][index], runs,
+                video.track(tracker.reference, label, colors[position][index], runs,
                             reference=truth[obj], bounds=bounds)
 
 
@@ -464,7 +465,7 @@ class PreviewVideos(SeparableReport):
 
         if self.separate:
             for tracker in trackers:
-                yield name + "_" + tracker.identifier, run.title(tracker.identifier), [tracker]
+                yield name + "_" + tracker.reference, run.title(tracker.reference), [tracker]
             return
 
         groups = self._groups(trackers)

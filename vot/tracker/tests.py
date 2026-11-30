@@ -1,7 +1,10 @@
 """Unit tests for the tracker module."""
 
+import os
+import sys
 import unittest
 from typing import Any
+from unittest import mock
 
 import numpy as np
 
@@ -157,6 +160,14 @@ class TestTrajectoryFiles(unittest.TestCase):
         assert isinstance(region, Rectangle)
         self.assertEqual(region.x, 2)
 
+    def test_the_text_file_is_packed_when_both_formats_are_stored(self) -> None:
+        """`vot pack` takes the file that the analysis reads."""
+        from vot.tracker.results import Trajectory
+
+        self._write("seq_001.bin", 1)
+        self._write("seq_001.txt", 2)
+        self.assertEqual(Trajectory.gather(self.results, "seq_001")[0], "seq_001.txt")
+
     def test_a_property_of_an_earlier_run_is_not_read(self) -> None:
         from vot.region import Rectangle
         from vot.tracker.results import Trajectory
@@ -170,6 +181,32 @@ class TestTrajectoryFiles(unittest.TestCase):
         trajectory = Trajectory.read(self.results, "seq_001")
         self.assertEqual(trajectory.properties(), ("time",))
         self.assertEqual(trajectory.properties(0), {"time": 0.2})
+
+
+class TestTraxLibraryPath(unittest.TestCase):
+    """The library path a TraX tracker is started with."""
+
+    PATHVAR = "PATH" if sys.platform.startswith("win") else "LD_LIBRARY_PATH"
+
+    def _environment(self, **options: Any) -> dict[str, str]:
+        from vot.tracker import Tracker
+        from vot.tracker.trax import TraxTrackerRuntime
+
+        tracker = Tracker("traxed", "/trackers/trackers.ini", command="run", protocol="trax")
+        return TraxTrackerRuntime(tracker, "run", **options)._envvars
+
+    def test_the_inherited_library_path_is_left_alone_without_link_paths(self) -> None:
+        with mock.patch.dict(os.environ, {self.PATHVAR: "/opt/cuda/lib"}):
+            self.assertNotIn(self.PATHVAR, self._environment())
+
+    def test_link_paths_follow_the_inherited_library_path(self) -> None:
+        with mock.patch.dict(os.environ, {self.PATHVAR: "/opt/cuda/lib"}):
+            environment = self._environment(linkpaths=["/trackers/lib"])
+        self.assertEqual(environment[self.PATHVAR], os.pathsep.join(["/opt/cuda/lib", "/trackers/lib"]))
+
+    def test_link_paths_follow_the_library_path_of_the_tracker(self) -> None:
+        environment = self._environment(linkpaths=["/trackers/lib"], envvars={self.PATHVAR: "/own/lib"})
+        self.assertEqual(environment[self.PATHVAR], os.pathsep.join(["/own/lib", "/trackers/lib"]))
 
 
 class TestTrackerCheck(unittest.TestCase):

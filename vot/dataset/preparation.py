@@ -228,9 +228,14 @@ def remove_sequence(sequences_dir: str | Path, name: str) -> bool:
     :param sequences_dir: Directory containing the sequence folder and ``list.txt``.
     :param name: Sequence name to remove.
 
+    :raises ValueError: If the name is not a single path component.
     :raises FileNotFoundError: If neither the directory nor a ``list.txt`` entry exists.
     :returns: True if anything was removed.
     """
+    # A single name: "." or "../results" would remove the dataset or what is beside it.
+    if name in ("", ".", "..") or Path(name).name != name or "\\" in name:
+        raise ValueError("Not a sequence name: '{}'".format(name))
+
     sequences_dir = Path(sequences_dir)
     sequence_dir = sequences_dir / name
 

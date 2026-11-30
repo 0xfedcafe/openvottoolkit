@@ -91,7 +91,9 @@ A recovered crash is a result. A later ``vot evaluate`` skips the sequence, as i
 every sequence with results, so a crash with a passing cause, such as a timeout on a busy
 machine, stays in the scores. After each experiment ``vot evaluate`` lists the sequences
 whose results hold a crash, from this run or an earlier one, with the command that runs
-them again: ``vot evaluate --force --sequences <names>``.
+them again: ``vot evaluate --force --sequences <names>``. With ``--force`` the stored runs
+are replaced even when the experiment stopped early after three identical runs. In 0.9.0
+``--force`` found those three runs identical and stopped again before running anything.
 
 **Folder trackers.** A tracker run through a folder of files can run several times on one
 sequence, once for every repetition of an unsupervised experiment and every prompt of a
@@ -122,7 +124,18 @@ and the next run stopped the evaluation with "Tracker is already running".
 
 **TraX trackers.** A ``paths`` entry is accepted with the plain ``trax`` protocol and
 added to the library path; 0.9.0 stopped with an error. The library path no longer grows by
-one copy of the tracker's ``linkpaths`` for every sequence.
+one copy of the tracker's ``linkpaths`` for every sequence. The link paths are added after
+the library path (``LD_LIBRARY_PATH``, ``PATH`` on Windows) the tracker would get anyway,
+its own or the toolkit's, and a tracker without link paths keeps that path unchanged. In
+0.9.0 the link paths replaced the inherited path, for most trackers with an empty one, so
+libraries found through it, such as those of ``module load cuda``, were missing.
+
+**Ignore masks in single-object experiments.** A sequence with an ``_ignore`` object is not
+split for it: the tracker runs on the targets only, and the analyses can still read the
+mask. In 0.9.0 a single-object experiment made a sequence of the mask as if it were a
+target, ran the tracker on it and scored it. A sequence with one target and an
+``_ignore`` object keeps its own name in the results, where 0.9.0 stored them under
+``<sequence>_<target>``.
 
 **Matlab and Octave trackers.** The ``octave`` entry naming the Octave executable is
 used; 0.9.0 stopped with an error. Single quotes in tracker paths are escaped.
@@ -167,7 +180,8 @@ other format (``name.txt`` next to ``name.bin`` or the reverse) and the property
 stayed: after ``results_binary`` was changed between runs the analyses read the text file,
 which could be the older one, and a property of an earlier run, such as a confidence that
 the tracker no longer reports, was read with the new trajectory. A results folder that
-already holds both files is read as in 0.9.0, the text file first.
+already holds both files is read as in 0.9.0, the text file first, and ``vot pack`` packs
+that same file; 0.9.0 packed the binary one.
 
 **Result files with crashes are not portable.** Crash frames are stored with the special
 code 3. The official toolkit reads the code but its analyses do not know it, so it would
@@ -338,6 +352,8 @@ This toolkit never writes such a trajectory.
 * A cached result whose file cannot be read, such as one cut short when a run was
   interrupted, is computed again and its file written over. In 0.9.0 every later run
   stopped on it until the file was deleted.
+* A result that cannot be written to the cache, on a full disk for example, is used all
+  the same, with a warning. In 0.9.0 the analysis waited for it forever.
 
 **The results document lists the sequences of every experiment.** The file written by
 ``vot analysis`` gives each experiment a ``sequences`` list, in the order of its results:
@@ -390,6 +406,9 @@ one worked is not tried again in the same run. The ``PreviewVideos`` report also
 
 * supports multistart experiments, with one video per anchor and direction;
 * writes the videos of an experiment into a folder named after it;
+* keeps two versions of a tracker (``tracker@v1`` and ``tracker@v2``) apart. In 0.9.0 the
+  videos showed the regions of the first version for both, and with ``separate`` the video
+  of the second replaced that of the first;
 * uses the frame rate of the sequence (30 if unknown) instead of 10 frames per second;
 * draws every stored repetition, not only the first;
 * draws a title, a frame counter and, by default, a legend under the frame;
@@ -419,6 +438,12 @@ Command line and installation
   ``attributee>=0.1.8,!=0.1.10`` and ``typing_extensions>=4.4``.
 * ``vot evaluate all`` evaluates every tracker in the registry. In 0.9.0 ``all`` was taken
   as a tracker name.
+* ``--debug`` turns on the debug mode: errors are printed with their traceback, and reports
+  run their analyses in the debug executor. ``--registry`` adds its folder to the tracker
+  registry, after the registry of the workspace. In 0.9.0 both options only set environment
+  variables, after the toolkit had read them at import. So ``--debug`` only raised the log
+  level, and ``--registry`` did nothing, not even with its default, the current folder,
+  whose ``trackers.ini`` is now found.
 * In the ``tests/segmentation`` stack the ``redetection`` experiment is unsupervised. In
   0.9.0 it was a multistart experiment, which stopped because the generated sequence has no
   anchors.

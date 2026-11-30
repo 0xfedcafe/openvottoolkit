@@ -143,8 +143,8 @@ class _OracleRuntime(OnlineTrackerRuntime):
 class _OracleTracker(Tracker):
     """A registry-free tracker whose runtime is :class:`_OracleRuntime`."""
 
-    def __init__(self, identifier: str = "oracle", miss_every: int = 0) -> None:
-        super().__init__(identifier, "tests", command="none")
+    def __init__(self, identifier: str = "oracle", miss_every: int = 0, version: str | None = None) -> None:
+        super().__init__(identifier, "tests", command="none", version=version)
         self._miss_every = miss_every
 
     def runtime(self, log: bool = False) -> _OracleRuntime:

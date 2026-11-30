@@ -932,6 +932,83 @@ class TestPreviewVideoGroups(unittest.TestCase):
         self.assertEqual(self._names(report._groups(self._trackers(5))), [[3, 0], [1]])
 
 
+class TestPreviewVideoVersions(unittest.TestCase):
+    """Two versions of one tracker, as `vot report` finds them among the stored results."""
+
+    def test_each_version_keeps_its_trajectories_key_and_video(self):
+        import shutil
+        import tempfile
+        from pathlib import Path
+
+        import vot.stack.tests as harness
+        from vot.experiment import run_experiment
+        from vot.report.video import PreviewRun, PreviewVideos, Trajectories, tracker_key
+
+        directory = Path(tempfile.mkdtemp(prefix="vot_report_test_"))
+        try:
+            first = harness._OracleTracker("oracle", version="v1")
+            second = harness._OracleTracker("oracle", miss_every=2, version="v2")
+            stack = {"title": "versions", "experiments": {"unsupervised": {
+                "type": "unsupervised", "repetitions": 1, "analyses": [{"type": "average_accuracy"}]}}}
+            run = harness._StackRun(directory, stack, first, kind="single")
+            experiment = next(iter(run.workspace.stack))
+            sequences = experiment.transform(experiment.select(list(run.workspace.dataset)))
+            run_experiment(experiment, second, sequences)
+            sequence = sequences[0]
+            obj = sequence.objects()[0]
+
+            trajectories = Trajectories(experiment)
+            ones, twos = trajectories.of(first, sequence, obj), trajectories.of(second, sequence, obj)
+            assert ones[0] is not None and twos[0] is not None
+            self.assertFalse(ones[0].equals(twos[0]))
+
+            self.assertNotEqual(tracker_key(obj, first), tracker_key(obj, second))
+            casts = PreviewVideos(separate=True)._casts(experiment, [first, second], sequence, PreviewRun.whole())
+            self.assertEqual(len({name for name, _, _ in casts}), 2)
+        finally:
+            shutil.rmtree(directory, ignore_errors=True)
+
+
+class TestReportWithoutResults(unittest.TestCase):
+    """A report for a tracker without results stops at once and leaves nothing running."""
+
+    def test_no_executor_thread_is_left_behind(self):
+        import shutil
+        import tempfile
+        import threading
+        from pathlib import Path
+        from unittest import mock
+
+        import vot.stack.tests as harness
+        from vot.analysis import MissingResultsException
+        from vot.analysis.processor import DebugExecutor
+        from vot.report import generate_document
+
+        created: list[DebugExecutor] = []
+
+        def debug_executor(debug: bool = False) -> DebugExecutor:
+            del debug
+            created.append(DebugExecutor())
+            return created[-1]
+
+        directory = Path(tempfile.mkdtemp(prefix="vot_report_test_"))
+        try:
+            stack = {"title": "missing", "experiments": {"unsupervised": {
+                "type": "unsupervised", "repetitions": 1, "analyses": [{"type": "average_accuracy"}]}}}
+            run = harness._StackRun(directory, stack, harness._OracleTracker("stored"), kind="single")
+            before = threading.active_count()
+            with mock.patch("vot.analysis.processor.create_executor", debug_executor):
+                with self.assertRaises(MissingResultsException):
+                    generate_document(run.workspace, [harness._OracleTracker("missing")], "html", "missing")
+            alive = [executor for executor in created if executor._thread.is_alive()]
+            for executor in alive:
+                executor.shutdown(wait=True)
+            self.assertEqual(alive, [])
+            self.assertEqual(threading.active_count(), before)
+        finally:
+            shutil.rmtree(directory, ignore_errors=True)
+
+
 class TestOverlayRegions(unittest.TestCase):
     """Region data an interactive preview hands to the report page."""
 

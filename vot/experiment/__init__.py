@@ -278,6 +278,12 @@ class Experiment(Attributee):
         if isinstance(sequences, Sequence):
             sequences = [sequences]
 
+        # Special objects (``_ignore``) are hidden first, so that the split into one
+        # sequence per object below does not make a target of them. They stay readable
+        # by name, for the analyses that use them.
+        if self.ignore_special:
+            sequences = [IgnoreSpecialObjects(sequence) for sequence in sequences]
+
         transformers = list(self.transformers)
 
         if not self._multiobject:
@@ -297,6 +303,7 @@ class Experiment(Attributee):
                 transformed.extend(transformer(sequence))
             sequences = transformed
 
+        # Again for sequences a transformer made anew; a no-op for the others.
         if self.ignore_special:
             sequences = [IgnoreSpecialObjects(sequence) for sequence in sequences]
 
