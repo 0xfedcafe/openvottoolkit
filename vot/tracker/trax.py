@@ -11,12 +11,11 @@ import time
 import re
 import subprocess
 import shutil
-import shlex
 import socket as socketio
 import tempfile
 import logging
 import unittest
-from typing import Tuple, Callable
+from typing import Any, NoReturn, Callable
 from threading import Thread, Lock
 
 import numpy as np
@@ -32,9 +31,10 @@ from trax.region import Mask as TraxMask
 from trax.region import Rectangle as TraxRectangle
 
 from vot.dataset import Frame, DatasetException
-from vot.region import Region, Polygon, Rectangle, Mask
-from vot.tracker import Tracker, TrackerException, FrameObjects, ObjectStatus, OnlineTrackerRuntime
-from vot.utilities import to_logical, to_number, normalize_path
+from vot.region import Region, Polygon, Rectangle, Mask, SpecialCode, is_special
+from vot.tracker import Tracker, TrackerException, TrackerRuntime, FrameObjects, ObjectStatus, OnlineTrackerRuntime
+from vot.utilities import to_logical, to_number
+from vot.tracker.helpers import normalize_paths, spawn_process
 
 PORT_POOL_MIN = 9090
 PORT_POOL_MAX = 65535
@@ -44,26 +44,26 @@ logger = logging.getLogger("vot")
 class LogAggregator(object):
     """Aggregates log messages from the tracker."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         """Initializes the aggregator."""
-        self._fragments = []
+        self._fragments: list[str] = []
 
-    def __call__(self, fragment):
+    def __call__(self, fragment: str) -> None:
         """Appends a new fragment to the log."""
         self._fragments.append(fragment)
 
-    def __str__(self):
+    def __str__(self) -> str:
         """Returns the aggregated log."""
         return "".join(self._fragments)
 
 class ColorizedOutput(object):
     """Colorized output for the tracker."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         """Initializes the colorized output."""
         colorama.init()
 
-    def __call__(self, fragment):
+    def __call__(self, fragment: str) -> None:
         """Prints a new fragment to the output.
 
         :param fragment: The fragment to be printed.
@@ -73,7 +73,7 @@ class ColorizedOutput(object):
 class PythonCrashHelper(object):
     """Helper class for detecting Python crashes in the tracker."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         """Initializes the crash helper."""
         self._matcher = re.compile(r'''
             ^Traceback
@@ -81,7 +81,7 @@ class PythonCrashHelper(object):
             (?=^\[|\Z)
             ''', re.M | re.X)
 
-    def __call__(self, log, directory):
+    def __call__(self, log: str, directory: str | None) -> str | None:
         """Detects Python crashes in the log.
 
         :param log: The log to be checked.
@@ -89,17 +89,17 @@ class PythonCrashHelper(object):
         """
         matches = self._matcher.findall(log)
         if len(matches) > 0:
-            return matches[-1].group(0)
+            return matches[-1]
         return None
 
-def convert_frame(frame: Frame, channels: list) -> dict:
+def convert_frame(frame: Frame, channels: list[str]) -> dict[str, FileImage]:
     """Converts a frame to a dictionary of Trax images.
 
     :param frame: The frame to be converted.
     :param channels: The list of channels to be converted.
 
     :returns: A dictionary of Trax images."""
-    tlist = dict()
+    tlist: dict[str, FileImage] = dict()
 
     for channel in channels:
         image = frame.filename(channel)
@@ -111,79 +111,96 @@ def convert_frame(frame: Frame, channels: list) -> dict:
     return tlist
 
 def convert_region(region: Region) -> TraxRegion:
-    """Converts a region to a Trax region.
+    """Converts a toolkit region to a Trax region.
 
     :param region: The region to be converted.
 
     :returns: A Trax region."""
     if isinstance(region, Rectangle):
+        # Coordinates cross the protocol as floats; truncating them here would shift
+        # and shrink the initialization region of small objects.
         return TraxRectangle.create(region.x, region.y, region.width, region.height)
-    elif isinstance(region, Polygon):
+    if isinstance(region, Polygon):
         return TraxPolygon.create([region[i] for i in range(region.size)])
-    elif isinstance(region, Mask):
+    if isinstance(region, Mask):
         return TraxMask.create(region.mask, x=region.offset[0], y=region.offset[1])
-    raise TraxException("Unknown region type {}".format(type(region))) 
+    if is_special(region, SpecialCode.UNKNOWN):
+        # TraX has no unknown region (a special one crashes libtrax), so an empty
+        # rectangle stands in, as for the query of the referral experiment.
+        return TraxRectangle.create(0, 0, 0, 0)
+    raise TraxException("Unknown region type {}".format(type(region)))
+
 
 def convert_traxregion(region: TraxRegion) -> Region:
-    """Converts a Trax region to a region.
+    """Converts a Trax region to a toolkit region.
 
     :param region: The Trax region to be converted.
 
-    :returns: A region."""
-    if region.type == TraxRegion.RECTANGLE:
+    :returns: A toolkit region."""
+    if isinstance(region, TraxRectangle):
         x, y, width, height = region.bounds()
         return Rectangle(x, y, width, height)
-    elif region.type == TraxRegion.POLYGON:
-        return Polygon(list(region))
-    elif region.type == TraxRegion.MASK:
+    if isinstance(region, TraxPolygon):
+        points = [region[i] for i in range(region.size())]
+        return Polygon(points)
+    if isinstance(region, TraxMask):
         return Mask(region.array(), region.offset(), optimize=True)
-    raise TraxException("Unknown region type {}".format(region.type))
+    raise TraxException("Unknown region type {}".format(getattr(region, "type", type(region))))
 
-def convert_objects(objects: FrameObjects) -> TraxRegion:
-    """Converts a list of objects to a Trax region.
 
-    :param objects: The list of objects to be converted.
+#: Objects in the form of the TraX client: each region with its properties.
+TraxObjects = list[tuple[TraxRegion, dict[str, Any]]]
 
-    :returns: A Trax region."""
-    if objects is None: return []
-    if isinstance(objects, (list, )):
+
+def convert_objects(objects: FrameObjects | Region | None) -> TraxObjects:
+    """Converts the polymorphic ``FrameObjects`` input shape to the
+    ``[(TraxRegion, properties_dict), ...]`` form expected by the Trax client.
+
+    :param objects: List of :class:`ObjectStatus`, a single one, a bare :class:`Region`, or ``None``.
+
+    :returns: List of ``(TraxRegion, properties_dict)`` tuples.
+    """
+    if objects is None:
+        return []
+    if isinstance(objects, list):
         return [(convert_region(o.region), dict(o.properties)) for o in objects]
-    if isinstance(objects, (ObjectStatus, )):
+    if isinstance(objects, ObjectStatus):
         return [(convert_region(objects.region), dict(objects.properties))]
-    else:
-        return [(convert_region(objects), dict())]
+    # ``Region`` fallback for callers that pass a bare region (legacy code paths).
+    return [(convert_region(objects), dict())]
+
+
+def convert_traxstatus(status: TraxObjects) -> list[ObjectStatus]:
+    """Converts a Trax client ``[(TraxRegion, properties), ...]`` status into a list of
+    :class:`ObjectStatus` (inverse of :func:`convert_objects`)."""
+    return [ObjectStatus(convert_traxregion(region), properties) for region, properties in status]
+
 
 def convert_traxobjects(region: TraxRegion) -> Region:
-    """Converts a Trax region to a region.
-
-    :param region: The Trax region to be converted.
-
-    :returns: A region."""
-    if region.type == TraxRegion.RECTANGLE:
-        x, y, width, height = region.bounds()
-        return Rectangle(x, y, width, height)
-    elif region.type == TraxRegion.POLYGON:
-        return Polygon(list(region))
-    elif region.type == TraxRegion.MASK:
-        return Mask(region.array(), region.offset(), optimize=True)
-    return None
+    """Same as :func:`convert_traxregion` — kept for historical naming."""
+    return convert_traxregion(region)
 
 class TestRasterMethods(unittest.TestCase):
     """Tests for the raster methods."""
 
-    def test_convert_traxregion(self):
+    def test_convert_traxregion(self) -> None:
         """Tests the conversion of Trax regions."""
         convert_traxregion(TraxRectangle.create(0, 0, 10, 10))
         convert_traxregion(TraxPolygon.create([(0, 0), (10, 0), (10, 10), (0, 10)]))
         convert_traxregion(TraxMask.create(np.ones((100, 100), dtype=np.uint8)))
 
-    def test_convert_region(self):
+    def test_convert_region(self) -> None:
         """Tests the conversion of regions."""
         convert_region(Rectangle(0, 0, 10, 10))
+        # Sub-pixel coordinates survive the round trip through the protocol type.
+        converted = convert_traxregion(convert_region(Rectangle(0.6, 1.4, 4.8, 3.2)))
+        assert isinstance(converted, Rectangle)
+        for actual, expected in zip((converted.x, converted.y, converted.width, converted.height), (0.6, 1.4, 4.8, 3.2)):
+            self.assertAlmostEqual(actual, expected, places=5)
         convert_region(Polygon([(0, 0), (10, 0), (10, 10), (0, 10)]))
         convert_region(Mask(np.ones((100, 100), dtype=np.uint8)))
 
-def open_local_port(port: int):
+def open_local_port(port: int) -> socketio.socket | None:
     """Opens a local port for listening."""
     socket = socketio.socket(socketio.AF_INET, socketio.SOCK_STREAM)
     try:
@@ -198,11 +215,6 @@ def open_local_port(port: int):
             pass
         return None
 
-def normalize_paths(paths, tracker):
-    """Normalizes a list of paths relative to the tracker source."""
-    root = os.path.dirname(tracker.source)
-    return [normalize_path(path, root) for path in paths]
-
 class TrackerProcess(object):
     """A tracker process.
 
@@ -210,7 +222,7 @@ class TrackerProcess(object):
     stopping and communication with the process.
     """
     
-    def __init__(self, command: str, envvars=None, timeout=30, log=False, socket=False):
+    def __init__(self, command: str, envvars: dict[str, str] | None = None, timeout: int = 30, log: bool = False, socket: bool = False) -> None:
         """Initializes a new tracker process.
 
         :param command: The command to run the tracker.
@@ -226,36 +238,24 @@ class TrackerProcess(object):
 
         self._workdir = tempfile.mkdtemp()
 
-        self._returncode = None
-        self._socket = None
+        self._returncode: int | None = None
+        self._socket: Any = None
 
         if socket:
-            for port in range(PORT_POOL_MIN, PORT_POOL_MAX):
-                socket = open_local_port(port)
-                if not socket is None:
-                    self._socket = socket
+            port: int | None = None
+            for candidate_port in range(PORT_POOL_MIN, PORT_POOL_MAX):
+                opened = open_local_port(candidate_port)
+                if opened is not None:
+                    self._socket = opened
+                    port = candidate_port
                     break
+            if port is None:
+                raise TraxException("Unable to open any TRAX socket in the configured port range")
             environment["TRAX_SOCKET"] = "{}".format(port)
 
         logger.debug("Running process: %s", command)
 
-        if sys.platform.startswith("win"):
-            self._process = subprocess.Popen(
-                    command,
-                    cwd=self._workdir,
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    env=environment, bufsize=0, close_fds=False)
-        else:
-            self._process = subprocess.Popen(
-                    shlex.split(command),
-                    shell=False,
-                    cwd=self._workdir,
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    env=environment, bufsize=0, close_fds=False)
+        self._process = spawn_process(command, self._workdir, environment)
 
         self._timeout = timeout
         self._client = None
@@ -271,20 +271,22 @@ class TrackerProcess(object):
             if socket:
                 self._client = Client(stream=self._socket.fileno(), timeout=30, log=log)
             else:
+                # stdin/stdout are pipes here (see ``spawn_process``); narrow for the type checker.
+                assert self._process.stdin is not None and self._process.stdout is not None
                 self._client = Client(
                     stream=(self._process.stdin.fileno(), self._process.stdout.fileno()), log=log
                 )
-                
+
         except TraxException as e:
             self.terminate()
             self._watchdog_reset(False)
             raise e
         self._watchdog_reset(False)
 
-        self._has_vot_wrapper = not self._client.get("vot") is None
+        self._has_vot_wrapper = self._client.get("vot") is not None
         self._multiobject = self._client.get("multiobject")
 
-    def _watchdog_reset(self, enable=True):
+    def _watchdog_reset(self, enable: bool = True) -> None:
         """Resets the watchdog.
 
         :param enable: Whether to enable the watchdog.
@@ -297,7 +299,7 @@ class TrackerProcess(object):
         else:
             self._watchdog_counter = -1
 
-    def _watchdog_loop(self):
+    def _watchdog_loop(self) -> None:
         """The watchdog loop.
 
         This loop is used to monitor the tracker process and terminate it if it does not
@@ -315,7 +317,7 @@ class TrackerProcess(object):
                 break
 
     @property
-    def has_vot_wrapper(self):
+    def has_vot_wrapper(self) -> bool:
         """Whether the tracker has a VOT wrapper.
 
         VOT wrapper limits TraX functionality and injects a property at handshake to let
@@ -324,29 +326,29 @@ class TrackerProcess(object):
         return self._has_vot_wrapper
 
     @property
-    def returncode(self):
+    def returncode(self) -> int | None:
         """The return code of the tracker process."""
         return self._returncode
 
     @property
-    def workdir(self):
+    def workdir(self) -> str:
         """The working directory of the tracker process."""
         return self._workdir
 
     @property
-    def interrupted(self):
+    def interrupted(self) -> bool:
         """Whether the tracker process was interrupted."""
         return self._watchdog_counter == 0
 
     @property
-    def alive(self):
+    def alive(self) -> bool:
         """Whether the tracker process is alive."""
         if self._process is None:
             return False
         self._returncode = self._process.returncode
         return self._returncode is None
 
-    def initialize(self, frame: Frame, new: FrameObjects = None) -> Tuple[FrameObjects, float]:
+    def initialize(self, frame: Frame, new: FrameObjects | None = None) -> tuple[FrameObjects, float]:
         """ Initializes the tracker. This method is used to initialize the tracker with the first frame. It returns the initial state of the tracker.
 
         :param frame: The first frame.
@@ -358,6 +360,9 @@ class TrackerProcess(object):
         if not self.alive:
             raise TraxException("Tracker not alive")
 
+        # ``alive`` implies that ``_process`` and ``_client`` are set.
+        assert self._client is not None
+
         tlist = convert_frame(frame, self._client.channels)
         tobjects = convert_objects(new)
 
@@ -367,12 +372,12 @@ class TrackerProcess(object):
 
         self._watchdog_reset(False)
 
-        status = [ObjectStatus(convert_traxregion(region), properties) for region, properties in status]
+        status = convert_traxstatus(status)
 
         return status, elapsed
 
 
-    def update(self, frame: Frame, new: FrameObjects = None) -> Tuple[FrameObjects, float]:
+    def update(self, frame: Frame, new: FrameObjects | None = None) -> tuple[FrameObjects, float]:
         """ Updates the tracker with a new frame. This method is used to update the tracker with a new frame. It returns the new state of the tracker.
 
         :param frame: The new frame.
@@ -384,6 +389,9 @@ class TrackerProcess(object):
         if not self.alive:
             raise TraxException("Tracker not alive")
 
+        # ``alive`` ⇒ ``_client`` is set.
+        assert self._client is not None
+
         tlist = convert_frame(frame, self._client.channels)
 
         tobjects = convert_objects(new)
@@ -394,11 +402,11 @@ class TrackerProcess(object):
 
         self._watchdog_reset(False)
 
-        status = [ObjectStatus(convert_traxregion(region), properties) for region, properties in status]
+        status = convert_traxstatus(status)
 
         return status, elapsed
 
-    def terminate(self):
+    def terminate(self) -> None:
         """Terminates the tracker.
 
         This method is used to terminate the tracker. It closes the connection to the
@@ -409,39 +417,43 @@ class TrackerProcess(object):
             if not self.alive:
                 return
 
-            if not self._client is None:
+            # ``alive`` ⇒ ``_process`` is set; capture into a local for narrowing.
+            process = self._process
+            assert process is not None
+
+            if self._client is not None:
                 self._client.quit()
 
             try:
-                self._process.wait(3)
+                process.wait(3)
             except subprocess.TimeoutExpired:
                 pass
 
-            if self._process.returncode is None:
-                self._process.terminate()
+            if process.returncode is None:
+                process.terminate()
                 try:
-                    self._process.wait(3)
+                    process.wait(3)
                 except subprocess.TimeoutExpired:
                     pass
 
-                if self._process.returncode is None:
-                    self._process.kill()
+                if process.returncode is None:
+                    process.kill()
 
-            if not self._process.stdout.closed:
-                self._process.stdout.close()
+            if process.stdout is not None and not process.stdout.closed:
+                process.stdout.close()
 
-            if not self._process.stdin.closed:
-                self._process.stdin.close()
+            if process.stdin is not None and not process.stdin.closed:
+                process.stdin.close()
 
-            if not self._socket is None:
+            if self._socket is not None:
                 self._socket.close()
 
-            self._returncode = self._process.returncode
+            self._returncode = process.returncode
 
             self._client = None
             self._process = None
 
-    def __del__(self):
+    def __del__(self) -> None:
         """Destructor.
 
         This method is used to terminate the tracker process if it is still alive.
@@ -449,7 +461,7 @@ class TrackerProcess(object):
         if hasattr(self, "_workdir"):
             shutil.rmtree(self._workdir, ignore_errors=True)
 
-    def wait(self):
+    def wait(self) -> None:
         """Waits for the tracker to terminate.
 
         This method is used to wait for the tracker to terminate. It waits until the
@@ -458,18 +470,30 @@ class TrackerProcess(object):
 
         self._watchdog_reset(True)
 
+        if self._process is None or self._client is None:
+            self._watchdog_reset(False)
+            return
+
+        stdout = self._process.stdout
+        if stdout is None:
+            self._watchdog_reset(False)
+            return
+
+        client = self._client
+
         # Flush remaining output
-        while True: #self._process.returncode is None:
-            line = self._process.stdout.readline()
-            if line is None:
+        while True:
+            line = stdout.readline()
+            if not line:
                 break
-            if not self._client._logger is None:
-                self._client._logger.handle(line.decode("utf-8"))
+            client_logger = getattr(client, "_logger", None)
+            if client_logger is not None:
+                client_logger.handle(line.decode("utf-8"))
 
         self._watchdog_reset(False)
 
     @property
-    def multiobject(self):
+    def multiobject(self) -> str:
         """Whether the tracker supports multiple objects."""
         return self._multiobject
 
@@ -479,7 +503,20 @@ class TraxTrackerRuntime(OnlineTrackerRuntime):
     This class is used to run a tracker using the TraX protocol.
     """
 
-    def __init__(self, tracker: Tracker, command: str, log: bool = False, timeout: int = 30, linkpaths=None, envvars=None, arguments=None, socket=False, restart=False, onerror=None):
+    def __init__(
+        self,
+        tracker: Tracker,
+        command: str,
+        log: bool = False,
+        timeout: int = 30,
+        linkpaths: Any | None = None,
+        paths: Any | None = None,
+        envvars: dict[str, str] | None = None,
+        arguments: Any | None = None,
+        socket: bool = False,
+        restart: bool = False,
+        onerror: Callable[..., Any] | None = None,
+    ) -> None:
         """Initializes the TraX tracker runtime.
 
         :param tracker: The tracker to be run.
@@ -487,6 +524,7 @@ class TraxTrackerRuntime(OnlineTrackerRuntime):
         :param log: Whether to log the output of the tracker.
         :param timeout: The timeout in seconds for the tracker to respond.
         :param linkpaths: The paths to be added to the PATH environment variable.
+        :param paths: Registry-key alias of ``linkpaths``; merged into it.
         :param envvars: The environment variables to be set for the tracker.
         :param arguments: The arguments to be passed to the tracker.
         :param socket: Whether to use a socket to communicate with the tracker.
@@ -495,33 +533,38 @@ class TraxTrackerRuntime(OnlineTrackerRuntime):
         """
         super().__init__(tracker)
         self._command = command
-        self._process = None
+        self._process: TrackerProcess | None = None
         self._tracker = tracker
         if linkpaths is None:
             linkpaths = []
         if isinstance(linkpaths, str):
             linkpaths = linkpaths.split(os.pathsep)
+        # ``paths`` is the registry key for ``linkpaths``; the plain ``trax`` protocol gets it here.
+        if paths:
+            if isinstance(paths, str):
+                paths = paths.split(os.pathsep)
+            linkpaths = list(linkpaths) + list(paths)
         linkpaths = normalize_paths(linkpaths, tracker)
         self._socket = to_logical(socket)
         self._restart = to_logical(restart)
-        if not log:
-            self._output = LogAggregator()
-        else:
-            self._output = None
+        self._output: Any = LogAggregator() if not log else None
         self._timeout = to_number(timeout, min_n=1)
         self._arguments = arguments
         self._onerror = onerror
-        self._workdir = None
+        self._workdir: str | None = None
 
-        if sys.platform.startswith("win"):
-            pathvar = "PATH"
-        else:
-            pathvar = "LD_LIBRARY_PATH"
+        pathvar = "PATH" if sys.platform.startswith("win") else "LD_LIBRARY_PATH"
 
-        envvars[pathvar] = envvars[pathvar] + os.pathsep + os.pathsep.join(linkpaths) if pathvar in envvars else os.pathsep.join(linkpaths)
+        # The link paths go after the library path the tracker would get anyway: its own
+        # setting or the toolkit's. Without link paths the variable is left alone, so an
+        # inherited library path (from ``module load cuda``, say) still reaches the tracker.
+        envvars = dict(envvars) if envvars is not None else {}
+        if linkpaths:
+            inherited = envvars.get(pathvar, os.environ.get(pathvar, ""))
+            envvars[pathvar] = os.pathsep.join([inherited, *linkpaths] if inherited else linkpaths)
         envvars["TRAX"] = "1"
 
-        self._envvars = envvars
+        self._envvars: dict[str, str] = envvars
 
     @property
     def tracker(self) -> Tracker:
@@ -529,32 +572,30 @@ class TraxTrackerRuntime(OnlineTrackerRuntime):
         return self._tracker
 
     @property
-    def multiobject(self):
+    def multiobject(self) -> bool:
         """Whether the tracker supports multiple objects."""
         self._connect()
-        return self._process.multiobject
+        assert self._process is not None, "Tracker process should be available after _connect()"
+        return bool(self._process.multiobject)
 
-    def _connect(self):
+    def _connect(self) -> None:
         """Connects to the tracker.
 
         This method is used to connect to the tracker. It starts the tracker process if
         it is not running yet.
         """
         if not self._process:
-            if not self._output is None:
-                log = self._output
-            else:
-                log = ColorizedOutput()
+            log: Any = self._output if self._output is not None else ColorizedOutput()
             self._process = TrackerProcess(self._command, self._envvars, log=log, socket=self._socket, timeout=self._timeout)
             if self._process.has_vot_wrapper:
                 self._restart = True
 
-    def _error(self, exception):
-        """Handles an error.
+    def _error(self, exception: Exception) -> NoReturn:
+        """Handles an error and re-raises it as a ``TrackerException``.
 
-        This method is used to handle an error. It calls the error handler if it is set.
+        This method always raises — annotated ``NoReturn`` so callers don't need
+        to handle a fall-through ``None`` return.
         """
-        workdir = None
         timeout = False
         if not self._output is None:
             if not self._process is None:
@@ -571,8 +612,8 @@ class TraxTrackerRuntime(OnlineTrackerRuntime):
 
         try:
 
-            if not self._onerror is None and isinstance(self._onerror, Callable):
-                self._onerror(log, workdir)
+            if self._onerror is not None:
+                self._onerror(log, self._workdir)
 
         except Exception as e:
             logger.exception("Error during error handler for runtime of tracker %s", self._tracker.identifier, exc_info=e)
@@ -584,7 +625,7 @@ class TraxTrackerRuntime(OnlineTrackerRuntime):
         raise TrackerException(exception, tracker=self._tracker, \
             tracker_log=log if not self._output is None else None)
 
-    def restart(self):
+    def restart(self) -> None:
         """Restarts the tracker.
 
         This method is used to restart the tracker. It stops the tracker process and
@@ -596,57 +637,97 @@ class TraxTrackerRuntime(OnlineTrackerRuntime):
         except TraxException as e:
             self._error(e)
 
-    def initialize(self, frame: Frame, new: FrameObjects = None, properties: dict = None) -> Tuple[FrameObjects, float]:
+    def initialize(
+        self,
+        frame: Frame,
+        new: FrameObjects | None = None,
+        properties: dict[str, Any] | None = None,
+    ) -> tuple[FrameObjects, float]:
         """Initializes the tracker. This method is used to initialize the tracker. It
         starts the tracker process if it is not running yet.
 
-        :param frame: The initial frame.
-        :param new: The initial objects.
-        :param properties: The initial properties.
+        ``new`` is a single ``ObjectStatus`` (per-frame callers such as
+        ``SupervisedExperiment``) or a ``list[ObjectStatus]`` (``OnlineTrackerRuntime.run``);
+        the result has the same shape.
 
-        :returns: A tuple containing the initial objects and the initial score."""
+        :param frame: The initial frame.
+        :param new: The initial objects — either a single ``ObjectStatus`` or a list thereof.
+        :param properties: The initial properties (unused — kept for signature compatibility).
+
+        :returns: A tuple of (objects, elapsed). ``objects`` mirrors the input shape."""
+        del properties  # reserved
         try:
-            if not self.multiobject:
+            input_is_list = isinstance(new, list)
+            if not self.multiobject and input_is_list:
+                assert isinstance(new, list)
                 if len(new) != 1:
-                    raise TrackerException("Tracker does not support multiple objects, but multiple objects were provided for initialization", tracker=self._tracker)
-                else:
-                    new = new[0]
-            
+                    raise TrackerException(
+                        "Tracker does not support multiple objects, but multiple objects were provided for initialization",
+                        tracker=self._tracker,
+                    )
+                new = new[0]
+
             if self._restart:
                 self.stop()
             self._connect()
+            assert self._process is not None, "Tracker process should be available after _connect()"
 
-            return self._process.initialize(frame, new)
+            status, elapsed = self._process.initialize(frame, new)
+            if not self.multiobject and not input_is_list and isinstance(status, list):
+                status = status[0]
+            return status, elapsed
         except TraxException as e:
             self._error(e)
 
-    def update(self, frame: Frame, new: FrameObjects = None, properties: dict = None) -> Tuple[FrameObjects, float]:
+    def update(
+        self,
+        frame: Frame,
+        new: FrameObjects | None = None,
+        properties: dict[str, Any] | None = None,
+    ) -> tuple[FrameObjects, float]:
         """Updates the tracker. This method is used to update the tracker state with a
         new frame.
 
-        :param frame: The current frame.
-        :param new: The current objects.
-        :param properties: The current properties.
+        ``new`` is a single ``ObjectStatus`` or a ``list[ObjectStatus]``; the result has the
+        same shape.
 
-        :returns: A tuple containing the updated objects and the updated score."""
+        :param frame: The current frame.
+        :param new: The current objects — either a single ``ObjectStatus``, a list, or ``None``.
+        :param properties: The current properties (unused — kept for signature compatibility).
+
+        :returns: A tuple of (objects, elapsed). ``objects`` mirrors the input shape."""
+        del properties  # reserved
         try:
-            if not self.multiobject and (new is None or len(new) != 0):
-                raise TrackerException("Tracker does not support multiple objects, but multiple objects were provided for update", tracker=self._tracker)
-            
-            return self._process.update(frame, new)
+            input_is_list = isinstance(new, list)
+            if not self.multiobject and input_is_list:
+                assert isinstance(new, list)
+                if len(new) > 1:
+                    raise TrackerException(
+                        "Tracker does not support multiple objects, but multiple objects were provided for update",
+                        tracker=self._tracker,
+                    )
+                new = new[0] if len(new) == 1 else None
+
+            assert self._process is not None, "Tracker process should be available for update()"
+            status, elapsed = self._process.update(frame, new)
+            if not self.multiobject and not input_is_list and isinstance(status, list):
+                status = status[0]
+            return status, elapsed
         except TraxException as e:
             self._error(e)
 
-    def stop(self):
+    def stop(self) -> None:
         """Stops the tracker.
 
         This method is used to stop the tracker. It stops the tracker process.
         """
-        if not getattr(self, "_process", None) is None:
-            self._process.terminate()
+        # ``__del__`` may run on a half-constructed object.
+        process = getattr(self, "_process", None)
+        if process is not None:
+            process.terminate()
             self._process = None
 
-    def __del__(self):
+    def __del__(self) -> None:
         """Destructor.
 
         This method is used to stop the tracker process when the object is deleted.
@@ -663,13 +744,40 @@ class TraxMatlabAdapter(MatlabAdapter):
     for Matlab to work properly.
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
+        """Binds the adapter to the TraX tracker runtime constructor."""
         super().__init__(TraxTrackerRuntime)
-        
-    def __call__(self, tracker, command, envvars, paths="", log = False, timeout = 30, linkpaths=None, arguments=None, matlab=None, **kwargs):
+
+    def __call__(
+        self,
+        tracker: Tracker,
+        command: str,
+        envvars: dict[str, str],
+        paths: str | list[str] = "",
+        log: bool = False,
+        timeout: int = 30,
+        linkpaths: str | list[str] | None = None,
+        arguments: dict[str, Any] | None = None,
+        matlab: str | None = None,
+        **kwargs: Any,
+    ) -> TrackerRuntime:
+        """Builds the Matlab command line, forcing socket communication on Windows.
+
+        :param tracker: The tracker to create the adapter for.
+        :param command: The command to run the tracker.
+        :param envvars: The environment variables to set.
+        :param paths: The paths to add to the Matlab path.
+        :param log: Whether to log the tracker output.
+        :param timeout: The timeout in seconds.
+        :param linkpaths: The paths to link.
+        :param arguments: The arguments to pass to the tracker.
+        :param matlab: The Matlab executable to use.
+        :param kwargs: Additional keyword arguments for the runtime constructor.
+
+        :returns: The tracker runtime object."""
         if sys.platform.startswith("win"):
             kwargs["socket"] = True # We have to use socket connection in this case
-       
+
         return super().__call__(tracker, command, envvars, paths, log, timeout, linkpaths, arguments, matlab, **kwargs)
 
 register_runtime_protocol("trax", TraxTrackerRuntime)

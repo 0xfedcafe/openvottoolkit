@@ -1,9 +1,9 @@
 """This module contains functions for generating LaTeX documents with results."""
 import io
-import tempfile
 import datetime
-from typing import List
+from typing import Any
 
+from matplotlib.figure import Figure as MplFigure
 from pylatex.base_classes import Container
 from pylatex.package import Package
 from pylatex import Document, Section, Command, LongTable, MultiColumn, Figure, UnsafeCommand
@@ -13,36 +13,36 @@ from vot import toolkit_version, get_logger
 from vot.tracker import Tracker
 from vot.dataset import Sequence
 from vot.workspace import Storage
-from vot.report.common import format_value, read_resource, merge_repeats
-from vot.report import StyleManager, Plot, Table
+from vot.report.common import ORDER_MARKS, format_value, read_resource, merge_repeats
+from vot.report import ReportSections, StyleManager, Plot, Table, VegaSpec
 
 TRACKER_GROUP = "default"
 
 class Chunk(Container):
     """A container that does not add a newline after the content."""
 
-    def dumps(self):
+    def dumps(self) -> str:
         """Returns the LaTeX representation of the container."""
         return self.dumps_content()
 
-def strip_comments(src, wrapper=True):
+def strip_comments(src: str, wrapper: bool = True) -> str:
     """Strips comments from a LaTeX source file."""
     return "\n".join([line for line in src.split("\n") if not line.startswith("%") and (wrapper or not line.startswith(r"\makeat"))])
 
-def insert_figure(figure):
+def insert_figure(figure: Plot) -> NoEscape:
     """Inserts a figure into a LaTeX document."""
     buffer = io.StringIO()
     figure.save(buffer, "PGF")
     return NoEscape(strip_comments(buffer.getvalue()))
 
-def insert_mplfigure(figure, wrapper=True):
+def insert_mplfigure(figure: MplFigure, wrapper: bool = True) -> NoEscape:
     """Inserts a matplotlib figure into a LaTeX document."""
     buffer = io.StringIO()
     figure.savefig(buffer, format="PGF", bbox_inches='tight', pad_inches=0.01)
     return NoEscape(strip_comments(buffer.getvalue(), wrapper))
 
 
-def generate_symbols(container, trackers):
+def generate_symbols(container: Container | list[Any], trackers: list[Tracker]) -> None:
     """Generates a LaTeX command for each tracker.
 
     The command is named after the tracker reference and contains the tracker symbol.
@@ -57,31 +57,32 @@ def generate_symbols(container, trackers):
 
     container.append(Command("makeatother"))
 
-def generate_latex_document(trackers: List[Tracker], sequences: List[Sequence], reports, storage: Storage, multipart=True, metadata: dict = None) -> str:
-    """Generates a LaTeX document with the results. The document is returned as a
-    string. If build is True, the document is compiled and the PDF is returned.
+def generate_latex_document(
+    trackers: list[Tracker],
+    sequences: list[Sequence],
+    reports: ReportSections,
+    storage: Storage,
+    multipart: bool = True,
+    metadata: dict[str, Any] | None = None,
+) -> None:
+    """Generates a LaTeX document with the results and writes it via ``storage``.
 
     :param trackers: List of trackers.
-    :type trackers: list
     :param sequences: List of sequences.
-    :type sequences: list
-    :param reports: List of results tuples.
-    :type reports: list
-    :param storage: Storage object.
-    :type storage: Storage
-    :param multipart: If True, the document is split into multiple files.
-    :type multipart: bool
-    :param metadata: Metadata dictionary.
-    :type metadata: dict
-    """
+    :param reports: Mapping from section name to a list of report items
+        (``Table`` / ``Plot``).
+    :param storage: Storage object that the rendered ``.tex`` (and optional
+        auxiliary plot files) are written to.
+    :param multipart: If ``True``, the document is split into multiple files.
+    :param metadata: Report metadata; ``title`` is used as the document title."""
+    metadata = metadata or dict()
+    del sequences  # not consumed here (reports already contain per-sequence info)
 
-    order_marks = {1: "first", 2: "second", 3: "third"}
-
-    def format_cell(value, order):
+    def format_cell(value: object, order: int | None) -> str | Command:
         """Formats a cell in the data table."""
         cell = format_value(value)
-        if order in order_marks:
-            cell = Command(order_marks[order], cell)
+        if order in ORDER_MARKS:
+            cell = Command(ORDER_MARKS[order], cell)
         return cell
 
     logger = get_logger()
@@ -91,6 +92,8 @@ def generate_latex_document(trackers: List[Tracker], sequences: List[Sequence], 
     doc.preamble.append(Package('pgf'))
     doc.preamble.append(Package('xcolor'))
     doc.preamble.append(Package('fullpage'))
+    # Inline figures ([H], float package): too many floats overflow LaTeX's queue.
+    doc.preamble.append(Package('float'))
 
     doc.preamble.append(NoEscape(read_resource("commands.tex")))
 
@@ -99,7 +102,7 @@ def generate_latex_document(trackers: List[Tracker], sequences: List[Sequence], 
     doc.preamble.append(UnsafeCommand('newcommand', r'\third', options=1, extra_arguments=r'{\color{blue} #1 }'))
 
     # TODO: make table more general (now it assumes a tracker per row)
-    def make_table(doc, table):
+    def make_table(doc: Document, table: Table) -> None:
 
         if len(table.header[2]) == 0:
             logger.debug("No measures found, skipping table")
@@ -146,7 +149,7 @@ def generate_latex_document(trackers: List[Tracker], sequences: List[Sequence], 
                 make_table(doc, item)
             elif isinstance(item, Plot):
                 plot = item
-                with doc.create(Figure(position='htbp')) as container:
+                with doc.create(Figure(position='H')) as container:
                     if multipart:
                         plot_name = plot.identifier + ".pdf"
                         with storage.write(plot_name, binary=True) as out:
@@ -155,9 +158,9 @@ def generate_latex_document(trackers: List[Tracker], sequences: List[Sequence], 
                     else:
                         container.append(insert_figure(plot))
                     container.add_caption(plot.identifier)
-
-                logger.debug("Saving plot %s", item.identifier)
-                item.save(key + "_" + item.identifier + '.pdf', "PDF")
+            elif isinstance(item, VegaSpec):
+                # Vega-Lite is HTML-only; the matplotlib Plot twin carries this to LaTeX.
+                continue
             else:
                 logger.warning("Unsupported report item type %s", item)
 

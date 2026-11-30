@@ -1,7 +1,9 @@
 """This module contains the implementation of the accuracy-robustness analysis and EAO
 analysis for the multistart experiment."""
 
-from typing import List, Tuple, Any
+from collections.abc import Iterator
+from dataclasses import dataclass
+from typing import Sequence as TSequence, Any
 
 import numpy as np
 
@@ -9,154 +11,139 @@ from attributee import Integer, Boolean, Float, Include, String
 
 from vot.tracker import Tracker, Trajectory
 from vot.dataset import Sequence
-from vot.dataset.proxy import FrameMapSequence
 from vot.experiment import Experiment
-from vot.experiment.multistart import MultiStartExperiment, find_anchors
-from vot.region import calculate_overlaps
-from vot.analysis import MissingResultsException, Measure, Plot, Analysis, Axes, \
+from vot.experiment.multistart import MultiStartExperiment
+from vot.region import Region, calculate_overlaps
+from vot.analysis import MissingResultsException, Measure, Result, Plot, Analysis, \
     Sorting, SeparableAnalysis, Curve, Point, SequenceAggregator
+from vot.analysis.eao import EAOScoreBase
 from vot.utilities.data import Grid
 
-def compute_eao_partial(overlaps: List, success: List[bool], curve_length: int):
-    """Compute the EAO curve for a single sequence. The curve is computed as the average
-    overlap at each frame.
+def compute_eao_partial(overlaps: list[list[float]], success: list[bool], curve_length: int) -> tuple[list[float], list[float]]:
+    """Compute the EAO curve for a single sequence. Column ``j`` is the mean over the runs
+    of their average overlap in the first ``j`` frames after the anchor. A run that is
+    shorter counts only if it failed, with zero overlap from its end on.
 
-    :param overlaps: List of overlaps for each frame.
-    :type overlaps: List
-    :param success: List of success flags for each frame.
-    :type success: List[bool]
+    As in the official toolkit, such a padded column is divided by ``j - 1`` and not by
+    ``j`` (see ``docs/details/limitations.rst``).
+
+    :param overlaps: Overlaps of every run, one list per run.
+    :param success: Whether each run ended without a failure.
     :param curve_length: Length of the curve.
-    :type curve_length: int
 
-    :returns: EAO curve.
-    :rtype: List[float]"""
-    phi = curve_length * [float(0)]
-    active = curve_length * [float(0)]
+    :returns: EAO curve and per-frame active counts."""
+    phi: list[float] = curve_length * [0.0]
+    active: list[float] = curve_length * [0.0]
 
-    for o, success in zip(overlaps, success):
+    for o, succeeded in zip(overlaps, success):
 
         o_array = np.array(o)
 
         for j in range(1, curve_length):
 
             if j < len(o):
-                phi[j] += np.mean(o_array[1:j+1])
+                phi[j] += float(np.mean(o_array[1:j+1]))
                 active[j] += 1
-            elif not success:
-                phi[j] += np.sum(o_array[1:len(o)]) / (j - 1)
+            elif not succeeded:
+                # A run of one frame has nothing to sum, and j - 1 is zero for its first column.
+                if j > 1:
+                    phi[j] += float(np.sum(o_array[1:len(o)]) / (j - 1))
                 active[j] += 1
 
-    phi = [p / a if a > 0 else 0 for p, a in zip(phi, active)]
+    phi = [p / a if a > 0 else 0.0 for p, a in zip(phi, active)]
     return phi, active
 
-class AccuracyRobustness(SeparableAnalysis):
-    """This analysis computes the accuracy-robustness curve for the multistart
-    experiment."""
+@dataclass(frozen=True)
+class AnchorRun:
+    """A stored run of a multistart experiment, as the analyses score it."""
 
-    burnin = Integer(default=10, val_min=0)
-    grace = Integer(default=10, val_min=0)
+    anchor: int
+    """Frame of the sequence the run starts at."""
+
+    length: int
+    """Number of frames of the run."""
+
+    overlaps: list[float]
+    """Overlap with the groundtruth in every frame of the run."""
+
+    progress: int
+    """Frames the tracker held on for; ``length`` if it did not fail."""
+
+    @property
+    def failed(self) -> bool:
+        """The tracker failed before the end of the run."""
+        return self.progress < self.length
+
+    @property
+    def tracked_overlap(self) -> float:
+        """Sum of the overlaps until the tracker failed. The anchor frame has no region,
+        so it adds 0."""
+        return sum(self.overlaps[0:self.progress])
+
+
+class _AnchorAnalysis(SeparableAnalysis):
+    """Base class for analyses of the runs of a multistart experiment on one sequence.
+    Declares their shared options and reads the runs."""
+
+    experiment_type = MultiStartExperiment
+
+    burnin = Integer(default=10, val_min=0, description="Has no effect; kept so that stacks that set it still load.")
+    grace = Integer(default=10, val_min=1)   # with 0 no run would ever fail
     bounded = Boolean(default=True)
     threshold = Float(default=0.1, val_min=0, val_max=1)
     ignore_masks = String(default="_ignore", description="Object ID used to get ignore masks.")
 
-    @property
-    def _title_default(self):
-        """Title of the analysis."""
-        return "AR Analysis"
+    def _progress(self, groundtruth: TSequence[Region | None], overlaps: list[float]) -> int:
+        """Number of frames until the tracker failed: its overlap stayed at the threshold
+        or below for ``grace`` frames in a row with the target in view. The anchor frame
+        is one of them, as its overlap is 0."""
+        grace = self.grace
 
-    def describe(self):
-        """Return the description of the analysis."""
-        return Measure("Accuracy", "A", minimal=0, maximal=1, direction=Sorting.DESCENDING), \
-             Measure("Robustness", "R", minimal=0, direction=Sorting.DESCENDING), \
-             Point("AR plot", dimensions=2, abbreviation="AR",
-                minimal=(0, 0), maximal=(1, 1), labels=("Robustness", "Accuracy"), trait="ar"), \
-             None, None
+        for j, (overlap, region) in enumerate(zip(overlaps, groundtruth, strict=True)):
+            if overlap <= self.threshold and region is not None and not region.is_empty():
+                grace = grace - 1
+                if grace == 0:
+                    return j + 1 - self.grace  # subtract since we need actual point of the failure
+            else:
+                grace = self.grace
 
-    def compatible(self, experiment: Experiment):
-        """Check if the experiment is compatible with the analysis.
+        return len(groundtruth)
 
-        The experiment must be a multistart experiment.
-        """
-        return isinstance(experiment, MultiStartExperiment)
+    def _runs(self, experiment: MultiStartExperiment, tracker: Tracker, sequence: Sequence) -> Iterator[AnchorRun]:
+        """The runs of a tracker on a sequence: forward from every anchor, then backward.
 
-    def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: Sequence, dependencies: List[Grid]) -> Tuple[Any]:
-        """Compute the accuracy-robustness for each sequence.
-
-        :param experiment: Experiment.
-        :type experiment: Experiment
-        :param tracker: Tracker.
-        :type tracker: Tracker
-        :param sequence: Sequence.
-        :type sequence: Sequence
-        :param dependencies: List of dependencies.
-        :type dependencies: List[Grid]
-
-        :returns: Accuracy, robustness, AR curve, robustness, length of the sequence.
-        :rtype: Tuple[Any]"""
-
+        :raises RuntimeError: If the sequence has no anchors.
+        :raises MissingResultsException: If a run is not stored."""
         results = experiment.results(tracker, sequence)
 
-        forward, backward = find_anchors(sequence, experiment.anchor)
-
-        if not forward and not backward:
-            raise RuntimeError("Sequence does not contain any anchors")
-
-        robustness = 0
-        accuracy = 0
-        total = 0
-        for i, reverse in [(f, False) for f in forward] + [(f, True) for f in backward]:
-            name = "%s_%08d" % (sequence.name, i)
-
-            if not Trajectory.exists(results, name):
+        for span in experiment.validated_spans(sequence):
+            if not Trajectory.exists(results, span.name):
                 raise MissingResultsException()
 
-            if reverse:
-                proxy = FrameMapSequence(sequence, list(reversed(range(0, i + 1))))
-            else:
-                proxy = FrameMapSequence(sequence, list(range(i, len(sequence))))
-
-            trajectory = Trajectory.read(results, name)
+            proxy = span.proxy(sequence)
+            trajectory = Trajectory.read(results, span.name)
 
             masks = proxy.object(self.ignore_masks)
 
-            overlaps = calculate_overlaps(trajectory.regions(), proxy.groundtruth(), (proxy.size) if self.burnin else None, ignore=masks)
+            groundtruth = proxy.groundtruth()
+            assert groundtruth is not None, f"Missing groundtruth for proxy sequence {span.name}"
 
-            grace = self.grace
-            progress = len(proxy)
+            overlaps = calculate_overlaps(trajectory.regions(), groundtruth, proxy.size if self.bounded else None, ignore=masks)
 
-            for j, overlap in enumerate(overlaps):
-                if overlap <= self.threshold and not proxy.groundtruth(j).is_empty():
-                    grace = grace - 1
-                    if grace == 0:
-                        progress = j + 1 - self.grace  # subtract since we need actual point of the failure
-                        break
-                else:
-                    grace = self.grace
+            yield AnchorRun(span.anchor, len(proxy), overlaps, self._progress(groundtruth, overlaps))
 
-            robustness += progress  # simplified original equation: len(proxy) * (progress / len(proxy))
-            accuracy += sum(overlaps[0:progress])
-            total += len(proxy)
 
-        ar = (robustness / total, accuracy / robustness if robustness > 0 else 0)
-
-        return accuracy / robustness if robustness > 0 else 0, robustness / total, ar, robustness, len(sequence)
-
-class AverageAccuracyRobustness(SequenceAggregator):
-    """This analysis computes the average accuracy-robustness curve for the multistart
-    experiment."""
-
-    analysis = Include(AccuracyRobustness)
+class AccuracyRobustness(_AnchorAnalysis):
+    """This analysis computes accuracy and robustness measures for the multistart
+    experiment: the mean overlap in the frames before a failure, and the share of the
+    frames that came before a failure, both over all runs."""
 
     @property
-    def _title_default(self):
+    def _title_default(self) -> str:
         """Title of the analysis."""
         return "AR Analysis"
 
-    def dependencies(self):
-        """Return the dependencies of the analysis."""
-        return self.analysis, 
-
-    def describe(self):
+    def describe(self) -> tuple[Result | None, ...]:
         """Return the description of the analysis."""
         return Measure("Accuracy", "A", minimal=0, maximal=1, direction=Sorting.DESCENDING), \
              Measure("Robustness", "R", minimal=0, direction=Sorting.DESCENDING), \
@@ -164,25 +151,42 @@ class AverageAccuracyRobustness(SequenceAggregator):
                 minimal=(0, 0), maximal=(1, 1), labels=("Robustness", "Accuracy"), trait="ar"), \
              None, None
 
-    def compatible(self, experiment: Experiment):
-        """Check if the experiment is compatible with the analysis.
+    def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: Sequence, dependencies: list[Grid]) -> tuple[Any, ...]:
+        """Compute the accuracy-robustness for each sequence.
 
-        The experiment must be a multistart experiment.
-        """
-        return isinstance(experiment, MultiStartExperiment)
+        :returns: The accuracy, the robustness, both as an AR point, and their weights in
+            the average: the number of frames before a failure and the length of the
+            sequence."""
 
-    def aggregate(self, tracker: Tracker, sequences: List[Sequence], results: Grid):
+        assert isinstance(experiment, MultiStartExperiment)
+
+        tracked: float = 0.0    # frames before a failure, over all runs
+        overlap: float = 0.0    # summed overlap in those frames
+        total: int = 0          # frames of all runs
+
+        for run in self._runs(experiment, tracker, sequence):
+            tracked += run.progress
+            overlap += run.tracked_overlap
+            total += run.length
+
+        accuracy = overlap / tracked if tracked > 0 else 0.0
+        robustness = tracked / total
+
+        return accuracy, robustness, (robustness, accuracy), tracked, len(sequence)
+
+class AverageAccuracyRobustness(SequenceAggregator):
+    """This analysis computes the average accuracy and robustness, and the AR point, for
+    the multistart experiment."""
+
+    analysis = Include(AccuracyRobustness)
+
+    def aggregate(self, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
         """Aggregate the results of the analysis.
 
-        :param tracker: Tracker.
-        :type tracker: Tracker
         :param sequences: List of sequences.
-        :type sequences: List[Sequence]
         :param results: Grid of results.
-        :type results: Grid
 
-        :returns: Aggregated results.
-        :rtype: Tuple[Any]"""
+        :returns: Aggregated results."""
         total_accuracy = 0
         total_robustness = 0
         weight_accuracy = 0
@@ -194,192 +198,82 @@ class AverageAccuracyRobustness(SequenceAggregator):
             weight_accuracy += accuracy_w
             weight_robustness += robustness_w
 
-        ar = (total_robustness / weight_robustness, total_accuracy / weight_accuracy)
+        # Without a tracked frame or a sequence there is nothing to average: 0, as for one sequence.
+        accuracy = total_accuracy / weight_accuracy if weight_accuracy > 0 else 0.0
+        robustness = total_robustness / weight_robustness if weight_robustness > 0 else 0.0
 
-        return total_accuracy / weight_accuracy, total_robustness / weight_robustness, ar, weight_accuracy, weight_robustness
+        return accuracy, robustness, (robustness, accuracy), weight_accuracy, weight_robustness
 
-class MultiStartFragments(SeparableAnalysis):
-    """This analysis computes the accuracy-robustness curve for the multistart
-    experiment."""
-
-    burnin = Integer(default=10, val_min=0)
-    grace = Integer(default=10, val_min=0)
-    bounded = Boolean(default=True)
-    threshold = Float(default=0.1, val_min=0, val_max=1)
-    ignore_masks = String(default="_ignore", description="Object ID used to get ignore masks.")
+class MultiStartFragments(_AnchorAnalysis):
+    """This analysis computes per-fragment success and accuracy curves for the
+    multistart experiment."""
 
     @property
-    def _title_default(self):
+    def _title_default(self) -> str:
         """Title of the analysis."""
         return "Fragment Analysis"
 
-    def describe(self):
+    def describe(self) -> tuple[Result | None, ...]:
         """Return the description of the analysis."""
         return Curve("Success", 2, "Sc", minimal=(0, 0), maximal=(1,1), trait="points"), Curve("Accuracy", 2, "Ac", minimal=(0, 0), maximal=(1,1), trait="points")
 
-    def compatible(self, experiment: Experiment):
-        """Check if the experiment is compatible with the analysis.
-
-        The experiment must be a multistart experiment.
-        """
-        return isinstance(experiment, MultiStartExperiment)
-
-    def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: Sequence, dependencies: List[Grid]) -> Tuple[Any]:
+    def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: Sequence, dependencies: list[Grid]) -> tuple[Any, ...]:
         """Compute the analysis for a single sequence. The sequence must contain at
         least one anchor.
 
-        :param experiment: Experiment.
-        :type experiment: Experiment
-        :param tracker: Tracker.
-        :type tracker: Tracker
-        :param sequence: Sequence.
-        :type sequence: Sequence
-        :param dependencies: List of dependencies.
-        :type dependencies: List[Grid]
+        :returns: The success and the accuracy of every run, by the position of its anchor."""
 
-        :returns: Results of the analysis.
-        :rtype: Tuple[Any]"""
+        assert isinstance(experiment, MultiStartExperiment)
 
-        results = experiment.results(tracker, sequence)
+        accuracy: list[tuple[float, float]] = []
+        success: list[tuple[float, float]] = []
 
-        forward, backward = find_anchors(sequence, experiment.anchor)
+        for run in self._runs(experiment, tracker, sequence):
+            position = run.anchor / len(sequence)
 
-        if not forward and not backward:
-            raise RuntimeError("Sequence does not contain any anchors")
-
-        accuracy = []
-        success = []
-
-        for i, reverse in [(f, False) for f in forward] + [(f, True) for f in backward]:
-            name = "%s_%08d" % (sequence.name, i)
-
-            if not Trajectory.exists(results, name):
-                raise MissingResultsException()
-
-            if reverse:
-                proxy = FrameMapSequence(sequence, list(reversed(range(0, i + 1))))
-            else:
-                proxy = FrameMapSequence(sequence, list(range(i, len(sequence))))
-
-            trajectory = Trajectory.read(results, name)
-
-            masks = proxy.object(self.ignore_masks)
-
-            overlaps = calculate_overlaps(trajectory.regions(), proxy.groundtruth(), (proxy.size) if self.burnin else None, ignore=masks)
-
-            grace = self.grace
-            progress = len(proxy)
-
-            for j, overlap in enumerate(overlaps):
-                if overlap <= self.threshold and not proxy.groundtruth(j).is_empty():
-                    grace = grace - 1
-                    if grace == 0:
-                        progress = j + 1 - self.grace  # subtract since we need actual point of the failure
-                        break
-                else:
-                    grace = self.grace
-
-            success.append( (i / len(sequence), progress / len(proxy)))
-            accuracy.append( (i / len(sequence), sum(overlaps[0:progress] / len(proxy))))
+            success.append((position, run.progress / run.length))
+            accuracy.append((position, run.tracked_overlap / run.length))
 
         return success, accuracy
 
-# TODO: remove high
-class EAOCurves(SeparableAnalysis):
+class EAOCurves(_AnchorAnalysis):
     """This analysis computes the expected average overlap curve for the multistart
     experiment."""
 
-    burnin = Integer(default=10, val_min=0)
-    grace = Integer(default=10, val_min=0)
-    bounded = Boolean(default=True)
-    threshold = Float(default=0.1, val_min=0, val_max=1)
-    ignore_masks = String(default="_ignore", description="Object ID used to get ignore masks.")
-
-    high = Integer()
+    high = Integer(description="Length of the curve: its columns are 0 to high - 1.")
 
     @property
-    def _title_default(self):
+    def _title_default(self) -> str:
         """Title of the analysis."""
         return "EAO Curve"
 
-    def describe(self):
+    def describe(self) -> tuple[Result | None, ...]:
         """Return the description of the analysis."""
         return Plot("Expected average overlap", "EAO", minimal=0, maximal=1, wrt="frames", trait="eao"),
 
-    def compatible(self, experiment: Experiment):
-        """Check if the experiment is compatible with the analysis.
-
-        The experiment must be a multistart experiment.
-        """
-        return isinstance(experiment, MultiStartExperiment)
-
-    def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: Sequence, dependencies: List[Grid]) -> Tuple[Any]:
+    def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: Sequence, dependencies: list[Grid]) -> tuple[Any, ...]:
         """Compute the analysis for a single sequence. The sequence must contain at
         least one anchor.
 
-        :param experiment: Experiment.
-        :type experiment: Experiment
-        :param tracker: Tracker.
-        :type tracker: Tracker
-        :param sequence: Sequence.
-        :type sequence: Sequence
-        :param dependencies: List of dependencies.
-        :type dependencies: List[Grid]
+        :returns: The EAO curve of the sequence with its active counts, and its weight."""
 
-        :returns: Results of the analysis.
-        :rtype: Tuple[Any]"""
-        
-        results = experiment.results(tracker, sequence)
+        assert isinstance(experiment, MultiStartExperiment)
 
-        forward, backward = find_anchors(sequence, experiment.anchor)
+        overlaps_all: list[list[float]] = []
+        success_all: list[bool] = []
 
-        if len(forward) == 0 and len(backward) == 0:
-            raise RuntimeError("Sequence does not contain any anchors")
+        for run in self._runs(experiment, tracker, sequence):
+            overlaps = run.overlaps
 
-        overlaps_all = []
-        success_all = []
-
-        for i, reverse in [(f, False) for f in forward] + [(f, True) for f in backward]:
-            name = "%s_%08d" % (sequence.name, i)
-
-            if not Trajectory.exists(results, name):
-                raise MissingResultsException()
-
-            if reverse:
-                proxy = FrameMapSequence(sequence, list(reversed(range(0, i + 1))))
-            else:
-                proxy = FrameMapSequence(sequence, list(range(i, len(sequence))))
-
-            trajectory = Trajectory.read(results, name)
-
-            masks = proxy.object(self.ignore_masks)
-
-            overlaps = calculate_overlaps(trajectory.regions(), proxy.groundtruth(), proxy.size if self.burnin else None, ignore=masks)
-
-            grace = self.grace
-            progress = len(proxy)
-
-            for j, overlap in enumerate(overlaps):
-                if overlap <= self.threshold and not proxy.groundtruth(j).is_empty():
-                    grace = grace - 1
-                    if grace == 0:
-                        progress = j + 1 - self.grace  # subtract since we need actual point of the failure
-                        break
-                else:
-                    grace = self.grace
-
-            success = True
-            if progress < len(overlaps):
-                # tracker has failed during this run
-                overlaps[progress:] = (len(overlaps) - progress) * [float(0)]
-                success = False
+            if run.failed:
+                # A tracker that failed during the run scores zero from there on.
+                overlaps = overlaps[:run.progress] + (len(overlaps) - run.progress) * [0.0]
 
             overlaps_all.append(overlaps)
-            success_all.append(success)
+            success_all.append(not run.failed)
 
         return compute_eao_partial(overlaps_all, success_all, self.high), 1
 
-#TODO: remove high
 class EAOCurve(SequenceAggregator):
     """This analysis computes the expected average overlap curve for the multistart
     experiment.
@@ -388,102 +282,35 @@ class EAOCurve(SequenceAggregator):
     """
 
     curves = Include(EAOCurves)
-    
-    @property
-    def _title_default(self):
-        """Title of the analysis."""
-        return "EAO Curve"
 
-    def describe(self):
-        """Return the description of the analysis."""
-        return Plot("Expected average overlap", "EAO", minimal=0, maximal=1, wrt="frames", trait="eao"),
-
-    def compatible(self, experiment: Experiment):
-        """Check if the experiment is compatible with the analysis.
-
-        The experiment must be a multistart experiment.
-        """
-        return isinstance(experiment, MultiStartExperiment)
-
-    def dependencies(self):
+    def dependencies(self) -> TSequence[Analysis]:
         """Return the dependencies of the analysis."""
-        return self.curves,
+        return (self.curves,)
 
-    def aggregate(self, tracker: Tracker, sequences: List[Sequence], results: Grid) -> Tuple[Any]:
+    def aggregate(self, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
         """Aggregate the results of the analysis for multiple sequences. The sequences
         must contain at least one anchor.
 
-        :param tracker: Tracker.
-        :type tracker: Tracker
         :param sequences: List of sequences.
-        :type sequences: List[Sequence]
         :param results: Grid of results.
-        :type results: Grid
 
-        :returns: Results of the analysis.
-        :rtype: Tuple[Any]"""
+        :returns: Results of the analysis."""
 
-        eao_curve = self.curves.high * [float(0)]
-        eao_weights = self.curves.high * [float(0)]
+        eao_curve = self.curves.high * [0.0]
+        eao_weights = self.curves.high * [0.0]
 
         for (seq_eao_curve, eao_active), seq_w in results:
             for i, (eao_, active_) in enumerate(zip(seq_eao_curve, eao_active)):
                 eao_curve[i] += eao_ * active_ * seq_w
                 eao_weights[i] += active_ * seq_w
 
-        return [eao_ / w_ if w_ > 0 else 0 for eao_, w_ in zip(eao_curve, eao_weights)],
+        return [eao_ / w_ if w_ > 0 else 0.0 for eao_, w_ in zip(eao_curve, eao_weights)],
 
-class EAOScore(Analysis):
+class EAOScore(EAOScoreBase):
     """This analysis computes the expected average overlap score for the multistart
     experiment.
 
     It does this by computing the EAO curve and then integrating it.
     """
 
-    low = Integer()
-    high = Integer()
     eaocurve = Include(EAOCurve)
-
-    @property
-    def _title_default(self):
-        """Title of the analysis."""
-        return "EAO analysis"
-
-    def describe(self):
-        """Return the description of the analysis."""
-        return Measure("Expected average overlap", "EAO", minimal=0, maximal=1, direction=Sorting.DESCENDING),
-
-    def compatible(self, experiment: Experiment):
-        """Check if the experiment is compatible with the analysis.
-
-        The experiment must be a multistart experiment.
-        """
-        return isinstance(experiment, MultiStartExperiment)
-
-    def dependencies(self):
-        """Return the dependencies of the analysis."""
-        return self.eaocurve,
-
-    def compute(self, experiment: Experiment, trackers: List[Tracker], sequences: List[Sequence], dependencies: List[Grid]) -> Grid:
-        """Compute the analysis for multiple sequences. The sequences must contain at
-        least one anchor.
-
-        :param experiment: Experiment.
-        :type experiment: Experiment
-        :param trackers: List of trackers.
-        :type trackers: List[Tracker]
-        :param sequences: List of sequences.
-        :type sequences: List[Sequence]
-        :param dependencies: List of dependencies.
-        :type dependencies: List[Grid]
-
-        :returns: Grid of results.
-        :rtype: Grid"""
-
-        return dependencies[0].foreach(lambda x, i, j: (float(np.mean(x[0][self.low:self.high + 1])), ) )
-
-    @property
-    def axes(self):
-        """Return the axes of the analysis."""
-        return Axes.TRACKERS
-

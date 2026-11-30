@@ -22,6 +22,10 @@ Key properties:
 * support for tracker metadata and runtime options,
 * automatic handling of supported region/image channels through TraX bindings.
 
+TraX has no region for an unknown state, so a query without a region, such as the text
+prompt of the referral experiment, is sent as an empty rectangle (``0,0,0,0``). The prompt
+is the ``prompt`` property of the object.
+
 Common runtime variants:
 
 * ``trax`` - native executable speaking TraX,
@@ -137,6 +141,11 @@ The instantiated tracker object should expose:
 
 Method names can be overridden in tracker metadata using ``initialize_method`` and ``update_method``.
 Region conversion can be requested with ``convert`` (same options as folder protocol: ``rectangle``, ``polygon``, ``mask``, ``point``).
+
+Regions are passed in a plain form: ``(x, y, width, height)`` for a rectangle, ``(x, y)``
+for a point, a list of ``(x, y)`` pairs for a polygon and ``{"mask": rows, "offset": [x, y]}``
+for a mask. A query without a region, such as the text prompt of the referral experiment,
+has ``None`` as its region and the prompt in the ``prompt`` property.
 
 Command resolution
 ~~~~~~~~~~~~~~~~~~

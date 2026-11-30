@@ -1,111 +1,192 @@
-"""This module contains the implementation of the FailureCount analysis.
+"""Failure- and crash-count analyses for supervised experiments.
 
-The analysis counts the number of failures in one or more sequences.
+``FailureCount`` reports tracking failures (low-overlap loss); ``CrashCount`` reports
+tracker process failures (exceptions / timeouts that the runtime recovered from).
+Their sum is the robustness of :class:`vot.analysis.supervised.AccuracyRobustness`:
+either kind interrupts a run and forces a reset. ``SequenceFailureCurve`` reports the
+running cumulative robustness / failure / crash counts per frame. All consume the
+FAILURE / CRASH :class:`vot.region.Special` markers written by
+:class:`vot.experiment.multirun.SupervisedExperiment`, via the
+:class:`vot.tracker.results.Trajectory` marker metrics. Failures by the size and the
+motion of the target are in :mod:`vot.analysis.failurestates`.
 """
 
-from typing import List, Tuple, Any
+from typing import Any
+
+import numpy as np
+import numpy.typing as npt
 
 from attributee import Include
 
-from vot.analysis import (Measure,
-                          MissingResultsException,
-                          SequenceAggregator, Sorting,
-                          is_special, SeparableAnalysis)
+from vot.analysis import Measure, Plot, Result, SequenceAggregator, Sorting
+from vot.analysis.multirun import MultiRunAnalysis
 from vot.dataset import Sequence
 from vot.experiment import Experiment
 from vot.experiment.multirun import (SupervisedExperiment)
-from vot.region import Region
 from vot.tracker import Tracker
+from vot.tracker.results import Trajectory
 from vot.utilities.data import Grid
 
 
-def count_failures(trajectory: List[Region]) -> Tuple[int, int]:
-    """Count the number of failures in a trajectory.
+class SupervisedRunAnalysis(MultiRunAnalysis):
+    """Base class for analyses that read the runs of a supervised experiment for one
+    tracker and one sequence."""
 
-    A failure is defined as a region is annotated as Special.FAILURE by the experiment.
-    """
-    return len([region for region in trajectory if is_special(region, SupervisedExperiment.FAILURE)]), len(trajectory)
+    experiment_type = SupervisedExperiment
 
 
-class FailureCount(SeparableAnalysis):
-    """Count the number of failures in a sequence.
+class _MarkerCount(SupervisedRunAnalysis):
+    """Counts the frames of a sequence that carry a marker: the mean over repetitions
+    and objects. Subclasses choose the marker."""
 
-    A failure is defined as a region is annotated as Special.FAILURE by the experiment.
-    """
+    def marked(self, trajectory: Trajectory) -> list[int]:
+        """The frames of a trajectory that are counted."""
+        raise NotImplementedError()
 
-    def compatible(self, experiment: Experiment):
-        """Check if the experiment is compatible with the analysis."""
-        return isinstance(experiment, SupervisedExperiment)
-
-    @property
-    def _title_default(self):
-        """Default title for the analysis."""
-        return "Number of failures"
-
-    def describe(self):
-        """Describe the analysis."""
-        return Measure("Failures", "F", 0, None, Sorting.ASCENDING),
-
-    def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: Sequence, dependencies: List[Grid]) -> Tuple[Any]:
+    def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: Sequence, dependencies: list[Grid]) -> tuple[Any, ...]:
         """Compute the analysis for a single sequence."""
 
         assert isinstance(experiment, SupervisedExperiment)
 
         objects = sequence.objects()
-        objects_failures = 0
+        objects_count: float = 0.0
 
-        for object in objects:
-            trajectories = experiment.gather(tracker, sequence, objects=[object])
-            if len(trajectories) == 0:
-                raise MissingResultsException()
+        for _, trajectories in self._object_trajectories(experiment, tracker, sequence):
+            count = sum(len(self.marked(trajectory)) for trajectory in trajectories)
+            objects_count += count / len(trajectories)
 
-            failures = 0
-            for trajectory in trajectories:
-                failures = failures + count_failures(trajectory.regions())[0]
-            objects_failures += failures / len(trajectories)
+        return objects_count / len(objects), len(sequence)
 
-        return objects_failures / len(objects), len(sequence)
 
-class CumulativeFailureCount(SequenceAggregator):
+class FailureCount(_MarkerCount):
+    """Count the number of failures in a sequence.
+
+    A failure is a region annotated with ``SpecialCode.FAILURE`` by the experiment.
+    """
+
+    @property
+    def _title_default(self) -> str:
+        """Default title for the analysis."""
+        return "Number of failures"
+
+    def describe(self) -> tuple[Result | None, ...]:
+        """Describe the analysis."""
+        return Measure("Failures", "F", 0, None, Sorting.ASCENDING),
+
+    def marked(self, trajectory: Trajectory) -> list[int]:
+        """The frames of the counted tracking failures."""
+        return trajectory.failures()
+
+class _MarkerTotal(SequenceAggregator):
+    """Sums a per-sequence count over all sequences. A subclass names the count with
+    ``analysis = Include(...)``."""
+
+    def aggregate(self, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
+        """Sum the counts of the sequences.
+
+        :returns: ``(total,)``."""
+        return self._sum_column(results, 0),
+
+
+class CumulativeFailureCount(_MarkerTotal):
     """Count the number of failures over all sequences.
 
-    A failure is defined as a region is annotated as Special.FAILURE by the experiment.
+    A failure is a region annotated with ``SpecialCode.FAILURE`` by the experiment.
     """
 
     analysis = Include(FailureCount)
 
-    def compatible(self, experiment: Experiment):
-        """Check if the experiment is compatible with the analysis."""
-        return isinstance(experiment, SupervisedExperiment)
 
-    def dependencies(self):
-        """Return the dependencies of the analysis."""
-        return self.analysis,
+class CrashCount(_MarkerCount):
+    """Count the number of tracker process crashes in a sequence.
+
+    A crash is a region annotated with ``SpecialCode.CRASH`` by
+    :class:`vot.experiment.multirun.SupervisedExperiment` when ``runtime``
+    raised a :class:`TrackerException` during ``initialize`` or ``update``.
+    """
 
     @property
-    def _title_default(self):
+    def _title_default(self) -> str:
         """Default title for the analysis."""
-        return "Number of failures"
+        return "Number of crashes"
 
-    def describe(self):
+    def describe(self) -> tuple[Result | None, ...]:
         """Describe the analysis."""
-        return Measure("Failures", "F", 0, None, Sorting.ASCENDING), 
+        return Measure("Crashes", "C", 0, None, Sorting.ASCENDING),
 
-    def aggregate(self, _: Tracker, sequences: List[Sequence], results: Grid):
-        """Aggregate the analysis for a list of sequences. The aggregation is done by
-        summing the number of failures for each sequence.
+    def marked(self, trajectory: Trajectory) -> list[int]:
+        """The frames of the crashes."""
+        return trajectory.crashes()
 
-        :param sequences: The list of sequences to aggregate.
-        :type sequences: List[Sequence]
-        :param results: The results of the analysis for each sequence.
-        :type results: Grid
 
-        :returns: The aggregated analysis.
-        :rtype: Tuple[Any]"""
+class CumulativeCrashCount(_MarkerTotal):
+    """Count the number of crashes over all sequences.
 
-        failures = 0
+    A crash is a region annotated with ``SpecialCode.CRASH`` by the experiment.
+    """
 
-        for a in results:
-            failures = failures + a[0]
+    analysis = Include(CrashCount)
 
-        return failures,
+
+class SequenceFailureCurve(SupervisedRunAnalysis):
+    """Per-frame cumulative robustness / failure / crash curves for a sequence.
+
+    Three curves per (tracker, sequence), indexed by frame: the running count of tracking
+    failures ``F(t)``, of crashes ``C(t)`` and of all interruptions ``R(t) = F(t) + C(t)``.
+    The endpoints match :class:`FailureCount`, :class:`CrashCount` and the per-sequence
+    robustness; averaged over repetitions and objects like :class:`FailureCount`.
+    """
+
+    @property
+    def _title_default(self) -> str:
+        """Default title for the analysis."""
+        return "Cumulative failure curves"
+
+    def describe(self) -> tuple[Result | None, ...]:
+        """Describe the analysis."""
+        return Plot("Cumulative robustness", "R", wrt="frame", minimal=0), \
+            Plot("Cumulative failures", "F", wrt="frame", minimal=0), \
+            Plot("Cumulative crashes", "C", wrt="frame", minimal=0), \
+            None
+
+    @staticmethod
+    def _marks_per_frame(marked: list[int], length: int) -> npt.NDArray[np.float64]:
+        """The number of marks on each of the first ``length`` frames."""
+        marks = np.zeros(length, dtype=float)
+        for frame in marked:
+            if frame < length:
+                marks[frame] += 1
+        return marks
+
+    def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: Sequence, dependencies: list[Grid]) -> tuple[Any, ...]:
+        """Compute the cumulative curves for a single sequence.
+
+        :returns: ``(robustness, failures, crashes, frames)``, the first three as
+            per-frame lists with ``robustness[t] == failures[t] + crashes[t]``."""
+
+        assert isinstance(experiment, SupervisedExperiment)
+
+        objects = sequence.objects()
+        length = len(sequence)
+        failure_increments = np.zeros(length, dtype=float)
+        crash_increments = np.zeros(length, dtype=float)
+
+        for _, trajectories in self._object_trajectories(experiment, tracker, sequence):
+            object_failures = np.zeros(length, dtype=float)
+            object_crashes = np.zeros(length, dtype=float)
+
+            for trajectory in trajectories:
+                object_failures += self._marks_per_frame(trajectory.failures(), length)
+                object_crashes += self._marks_per_frame(trajectory.crashes(), length)
+
+            failure_increments += object_failures / len(trajectories)
+            crash_increments += object_crashes / len(trajectories)
+
+        failure_increments /= len(objects)
+        crash_increments /= len(objects)
+
+        cumulative_failures = np.cumsum(failure_increments)
+        cumulative_crashes = np.cumsum(crash_increments)
+        cumulative_robustness = cumulative_failures + cumulative_crashes
+
+        return cumulative_robustness.tolist(), cumulative_failures.tolist(), cumulative_crashes.tolist(), length

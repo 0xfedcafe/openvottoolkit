@@ -2,87 +2,91 @@
 Accuracy-Robustness and EAO as defined in VOT papers."""
 
 import math
-from typing import List, Tuple, Any
+from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 
 from attributee import Integer, Boolean, Float, Include
 
-from vot.tracker import Tracker, Trajectory
+from vot.tracker import Tracker
 from vot.dataset import Sequence
 from vot.experiment import Experiment
 from vot.experiment.multirun import SupervisedExperiment
-from vot.region import Region, calculate_overlaps
-from vot.analysis import MissingResultsException, Measure, Point, is_special, Plot, Analysis, \
-    Sorting, SeparableAnalysis, SequenceAggregator, TrackerSeparableAnalysis, Axes
+from vot.region import Region, SpecialCode, calculate_overlaps, is_special
+from vot.analysis import MissingResultsException, Measure, Result, Point, Plot, \
+    Sorting, SeparableAnalysis, SequenceAggregator, TrackerSeparableAnalysis
+from vot.analysis.eao import EAOScoreBase
 from vot.utilities.data import Grid
 
-def compute_accuracy(trajectory: List[Region], sequence: Sequence, burnin: int = 10, 
-    ignore_unknown: bool = True, bounded: bool = True) -> float:
+def compute_accuracy(trajectory: list[Region], sequence: Sequence, burnin: int = 10,
+    ignore_unknown: bool = True, bounded: bool = True) -> tuple[float, int]:
     """Computes accuracy of a tracker on a given sequence. Accuracy is defined as mean
     overlap of the tracker region with the groundtruth region. The overlap is computed
     only for frames where the tracker is not in initialization or failure state. The
     overlap is computed only for frames after the burnin period.
 
     :param trajectory: Tracker trajectory.
-    :type trajectory: List[Region]
+    :type trajectory: list[Region]
     :param sequence: Sequence to compute accuracy on.
     :type sequence: Sequence
     :param burnin: Burnin period. Defaults to 10.
     :type burnin: int, optional
     :param ignore_unknown: Ignore unknown regions. Defaults to True.
     :type ignore_unknown: bool, optional
-    :param bounded: Consider only first N frames. Defaults to True.
+    :param bounded: Clip overlaps to the image bounds (``sequence.size``). Defaults to True.
     :type bounded: bool, optional
 
-    :returns: Accuracy.
-    :rtype: float"""
+    :returns: Mean overlap (accuracy) and the number of frames it was averaged over.
+    :rtype: tuple[float, int]"""
 
-    overlaps = np.array(calculate_overlaps(trajectory, sequence.groundtruth(), (sequence.size) if bounded else None))
+    groundtruth = sequence.groundtruth()
+    if groundtruth is None:
+        return 0.0, 0
+    overlaps = np.asarray(calculate_overlaps(trajectory, groundtruth, sequence.size if bounded else None), dtype=np.float64)
     mask = np.ones(len(overlaps), dtype=bool)
 
     for i, region in enumerate(trajectory):
-        if is_special(region, Trajectory.UNKNOWN) and ignore_unknown:
+        if is_special(region, SpecialCode.UNKNOWN) and ignore_unknown:
             mask[i] = False
-        elif is_special(region, Trajectory.INITIALIZATION):
+        elif is_special(region, SpecialCode.INITIALIZATION):
             for j in range(i, min(len(trajectory), i + burnin)):
                 mask[j] = False
-        elif is_special(region, Trajectory.FAILURE):
+        elif is_special(region, SpecialCode.FAILURE) or is_special(region, SpecialCode.CRASH):
             mask[i] = False
-    
+
     if any(mask):
-        return np.mean(overlaps[mask]), np.sum(mask)
-    else:
-        return 0, 0
+        return float(np.mean(overlaps[mask])), int(np.sum(mask))
+    return 0.0, 0
 
-def count_failures(trajectory: List[Region]) -> Tuple[int, int]:
-    """Counts number of failures in a trajectory.
+def compute_eao_curve(overlaps: list[list[float]], weights: list[float], success: list[bool], min_length: int = 0) -> npt.NDArray[np.float64]:
+    """Computes EAO curve from a list of overlaps, weights and success flags.
 
-    Failure is defined as a frame where the tracker is in failure state.
-    """
-    return len([region for region in trajectory if is_special(region, Trajectory.FAILURE)]), len(trajectory)
+    The curve has at least ``min_length`` columns: failed runs are zero-padded to any
+    length by definition, so it does not end at the longest observed run.
 
+    :param overlaps: Per-run overlap sequences.
+    :type overlaps: list[list[float]]
+    :param weights: Weight of each run.
+    :type weights: list[float]
+    :param success: Per-run flag, False if the tracker failed during the run.
+    :type success: list[bool]
+    :param min_length: Minimum number of curve columns; columns where no run is active
+        (beyond every failed and successful run) are NaN.
+    :type min_length: int
 
-def locate_failures_inits(trajectory: List[Region]) -> Tuple[int, int]:
-    """Locates failures and initializations in a trajectory.
-
-    Failure is defined as a frame where the tracker is in failure state.
-    """
-    return [i for i, region in enumerate(trajectory) if is_special(region, Trajectory.FAILURE)], \
-            [i for i, region in enumerate(trajectory) if is_special(region, Trajectory.INITIALIZATION)]
-
-def compute_eao_curve(overlaps: List, weights: List[float], success: List[bool]):
-    """Computes EAO curve from a list of overlaps, weights and success flags."""
-    max_length = max([len(el) for el in overlaps])
+    :returns: Expected average overlap at each frame.
+    :rtype: npt.NDArray"""
+    max_length = max(max([len(el) for el in overlaps]), min_length)
     total_runs = len(overlaps)
     
     overlaps_array = np.zeros((total_runs, max_length), dtype=np.float32)
     mask_array = np.zeros((total_runs, max_length), dtype=np.float32)  # mask out frames which are not considered in EAO calculation
     weights_vector = np.reshape(np.array(weights, dtype=np.float32), (len(weights), 1))  # weight of each run
 
-    for i, (o, success) in enumerate(zip(overlaps, success)):
+    for i, (o, succeeded) in enumerate(zip(overlaps, success)):
         overlaps_array[i, :len(o)] = np.array(o)
-        if not success:
+        if not succeeded:
             # tracker has failed during this run - fill zeros until the end of the run
             mask_array[i, :] = 1
         else:
@@ -92,18 +96,39 @@ def compute_eao_curve(overlaps: List, weights: List[float], success: List[bool])
     overlaps_array_sum = overlaps_array.copy()
     for j in range(1, overlaps_array_sum.shape[1]):
         overlaps_array_sum[:, j] = np.mean(overlaps_array[:, 1:j+1], axis=1)
-    
-    return np.sum(weights_vector * overlaps_array_sum * mask_array, axis=0) / np.sum(mask_array * weights_vector, axis=0).tolist()
+
+    # Columns with no active run (a tracker that never failed, past its longest
+    # success) are 0/0 -> NaN: the definition removes all segments there.
+    expected = np.sum(weights_vector * overlaps_array_sum * mask_array, axis=0, dtype=np.float32)
+    active = np.sum(mask_array * weights_vector, axis=0, dtype=np.float32)
+
+    # Divided in double precision, as the official toolkit does.
+    with np.errstate(invalid='ignore'):
+        return expected.astype(np.float64) / active.astype(np.float64)
     
 class AccuracyRobustness(SeparableAnalysis):
-    """Accuracy-Robustness analysis.
+    """Accuracy-Robustness analysis of a supervised experiment on one sequence.
 
-    Computes accuracy and robustness of a tracker on a given sequence. Accuracy is
-    defined as mean overlap of the tracker region with the groundtruth region. The
-    overlap is computed only for frames where the tracker is not in initialization or
-    failure state. The overlap is computed only for frames after the burnin period.
-    Robustness is defined as a number of failures divided by the total number of frames.
+    Take a sequence of ``N`` frames with ``K`` stored repetitions. The experiment marks
+    every frame at which a run was interrupted: in repetition ``k``, ``f_k`` frames carry
+    a FAILURE marker (the overlap with the groundtruth dropped to ``failure_overlap`` or
+    below) and ``c_k`` frames carry a CRASH marker (the tracker process raised or timed
+    out). A frame holds at most one marker, so the two sets are disjoint, and every
+    interruption is followed by exactly one reset attempt.
+
+    * **Failures** ``F = (1/K) * sum_k f_k``
+    * **Crashes** ``C = (1/K) * sum_k c_k``
+    * **Robustness** ``R = F + C``, the mean number of interruptions (resets) per run.
+      A tracker that never crashes has ``R = F``, the robustness of the official toolkit.
+    * **Accuracy** ``A``, the mean over repetitions of the mean overlap on the frames
+      that are neither markers nor within ``burnin`` frames after an initialization.
+    * **AR point** ``(exp(-S * R / N), A)`` with ``S = sensitivity``.
+
+    Robustness is a count per run, not a rate: it is not divided by the number of
+    frames. ``F`` and ``C`` are reported so the cause of the resets stays visible.
     """
+
+    experiment_type = SupervisedExperiment
 
     sensitivity = Float(default=30, val_min=1)
     burnin = Integer(default=10, val_min=0)
@@ -111,124 +136,101 @@ class AccuracyRobustness(SeparableAnalysis):
     bounded = Boolean(default=True)
 
     @property
-    def _title_default(self):
+    def _title_default(self) -> str:
         """Returns title of the analysis."""
         return "AR analysis"
 
-    def describe(self):
+    def describe(self) -> tuple[Result | None, ...]:
         """Returns description of the analysis."""
         return Measure("Accuracy", "A", minimal=0, maximal=1, direction=Sorting.DESCENDING), \
              Measure("Robustness", "R", minimal=0, direction=Sorting.ASCENDING), \
+             Measure("Failures", "F", minimal=0, direction=Sorting.ASCENDING), \
+             Measure("Crashes", "C", minimal=0, direction=Sorting.ASCENDING), \
              Point("AR plot", dimensions=2, abbreviation="AR", minimal=(0, 0), \
                 maximal=(1, 1), labels=("Robustness", "Accuracy"), trait="ar"), \
              None
 
-    def compatible(self, experiment: Experiment):
-        """Returns True if the analysis is compatible with the experiment.
+    def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: Sequence, dependencies: list[Grid]) -> tuple[Any, ...]:
+        """Computes the per-sequence measures defined in the class docstring.
 
-        Only SupervisedExperiment is compatible.
+        ``robustness`` is formed as ``failures + crashes`` from the two reported
+        means, so the three columns add up exactly.
+
+        :returns: ``(accuracy, robustness, failures, crashes, ar, frames)``.
         """
-        return isinstance(experiment, SupervisedExperiment)
+        assert isinstance(experiment, SupervisedExperiment)
 
-    def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: Sequence, dependencies: List[Grid]) -> Tuple[Any]:
-        """Computes accuracy and robustness of a tracker on a given sequence.
-
-        :param experiment: Experiment.
-        :type experiment: Experiment
-        :param tracker: Tracker.
-        :type tracker: Tracker
-        :param sequence: Sequence.
-        :type sequence: Sequence
-        :param dependencies: Dependencies.
-        :type dependencies: List[Grid]
-
-        :returns: Accuracy, robustness, AR, number of frames.
-        :rtype: Tuple[Any]"""
         trajectories = experiment.gather(tracker, sequence)
 
         if len(trajectories) == 0:
             raise MissingResultsException()
 
-        accuracy = 0
-        failures = 0
+        accuracy: float = 0.0
+        failures: float = 0.0
+        crashes: float = 0.0
         for trajectory in trajectories:
-            failures += count_failures(trajectory.regions())[0]
+            failures += len(trajectory.failures())
+            crashes += len(trajectory.crashes())
             accuracy += compute_accuracy(trajectory.regions(), sequence, self.burnin, self.ignore_unknown, self.bounded)[0]
 
         failures /= len(trajectories)
+        crashes /= len(trajectories)
         accuracy /= len(trajectories)
+        robustness = failures + crashes
 
-        ar = (math.exp(- (float(failures) / len(sequence)) * self.sensitivity), accuracy)
+        ar = (math.exp(- (robustness / len(sequence)) * self.sensitivity), accuracy)
 
-        return accuracy, failures, ar, len(sequence)
+        return accuracy, robustness, failures, crashes, ar, len(sequence)
 
 class AverageAccuracyRobustness(SequenceAggregator):
-    """Average accuracy-robustness analysis. Computes average accuracy and robustness of
-    a tracker on a given sequence.
+    """Accuracy-Robustness of a tracker over a set of sequences.
 
-    Accuracy is defined as mean overlap of the tracker region with the groundtruth
-    region. The overlap is computed only for frames where the tracker is not in
-    initialization or failure state. The overlap is computed only for frames after the
-    burnin period. Robustness is defined as a number of failures divided by the total
-    number of frames. The analysis is computed as an average of accuracy and robustness
-    over all sequences.
+    The per-sequence measures of :class:`AccuracyRobustness` are averaged with the
+    sequence length as the weight. For sequences ``s`` of ``N_s`` frames and
+    ``X`` in ``{A, F, C}``::
+
+        X = sum_s N_s * X_s / sum_s N_s
+
+    **Robustness** is ``R = F + C``; by linearity this equals the same weighted mean of
+    the per-sequence ``R_s``. It is therefore a length-weighted mean of per-run
+    interruption counts: a long sequence weighs more, and the value is not a rate per
+    frame. The **AR point** is ``(exp(-S * R / N_mean), A)`` with ``N_mean`` the mean
+    sequence length and ``S`` the sensitivity of the wrapped analysis.
     """
 
     analysis = Include(AccuracyRobustness)
 
     @property
-    def _title_default(self):
+    def _title_default(self) -> str:
         """Returns title of the analysis."""
         return "AR Analysis"
 
-    def dependencies(self):
-        """Returns dependencies of the analysis."""
-        return self.analysis,
+    def aggregate(self, sequences: list[Sequence], results: Grid) -> tuple[Any, ...]:
+        """Aggregates the per-sequence measures as defined in the class docstring.
 
-    def describe(self):
-        """Returns description of the analysis."""
-        return Measure("Accuracy", "A", minimal=0, maximal=1, direction=Sorting.DESCENDING), \
-             Measure("Robustness", "R", minimal=0, direction=Sorting.ASCENDING), \
-             Point("AR plot", dimensions=2, abbreviation="AR", minimal=(0, 0), \
-                maximal=(1, 1), labels=("Robustness", "Accuracy"), trait="ar"), \
-             None
-
-    def compatible(self, experiment: Experiment):
-        """Returns True if the analysis is compatible with the experiment.
-
-        Only SupervisedExperiment is compatible.
+        :returns: ``(accuracy, robustness, failures, crashes, ar, length)``.
         """
-        return isinstance(experiment, SupervisedExperiment)
 
-    def aggregate(self, tracker: Tracker, sequences: List[Sequence], results: Grid):
-        """Aggregates results of the analysis.
+        failures: float = 0.0
+        crashes: float = 0.0
+        accuracy: float = 0.0
+        weight_total: float = 0.0
 
-        :param tracker: Tracker.
-        :type tracker: Tracker
-        :param sequences: List of sequences.
-        :type sequences: List[Sequence]
-        :param results: Results of the analysis.
-        :type results: Grid
-
-        :returns: Accuracy, robustness, AR, number of frames.
-        :rtype: Tuple[Any]"""
-
-        failures = 0
-        accuracy = 0
-        weight_total = 0
-
-        for a, f, _, w in results:
+        for a, _, f, c, _, w in results:
             failures += f * w
+            crashes += c * w
             accuracy += a * w
             weight_total += w
 
         failures /= weight_total
+        crashes /= weight_total
         accuracy /= weight_total
+        robustness = failures + crashes
         length = weight_total / len(results)
 
-        ar = (math.exp(- (failures / length) * self.analysis.sensitivity), accuracy)
+        ar = (math.exp(- (robustness / length) * self.analysis.sensitivity), accuracy)
 
-        return accuracy, failures, ar, length
+        return accuracy, robustness, failures, crashes, ar, length
 
 class EAOCurve(TrackerSeparableAnalysis):
     """Expected Average Overlap curve analysis.
@@ -239,124 +241,74 @@ class EAOCurve(TrackerSeparableAnalysis):
     is computed as an average of accuracy and robustness over all sequences.
     """
 
+    experiment_type = SupervisedExperiment
+
     burnin = Integer(default=10, val_min=0)
     bounded = Boolean(default=True)
 
     @property
-    def _title_default(self):
+    def _title_default(self) -> str:
         """Returns title of the analysis."""
         return "EAO Curve"
 
-    def describe(self):
+    def describe(self) -> tuple[Result | None, ...]:
         """Returns description of the analysis."""
         return Plot("Expected Average Overlap", "EAO", minimal=0, maximal=1, trait="eao"),
 
-    def compatible(self, experiment: Experiment):
-        """Returns True if the analysis is compatible with the experiment.
-
-        Only SupervisedExperiment is compatible.
-        """
-        return isinstance(experiment, SupervisedExperiment)
-
-    def subcompute(self, experiment: Experiment, tracker: Tracker, sequences: List[Sequence], dependencies: List[Grid]) -> Tuple[Any]:
-        """Computes expected average overlap of a tracker on a given sequence.
+    def subcompute(self, experiment: Experiment, tracker: Tracker, sequence: list[Sequence], dependencies: list[Grid]) -> tuple[Any, ...]:
+        """Computes expected average overlap of a tracker over the supplied sequences.
 
         :param experiment: Experiment.
         :type experiment: Experiment
         :param tracker: Tracker.
         :type tracker: Tracker
-        :param sequences: List of sequences.
-        :type sequences: List[Sequence]
+        :param sequence: List of sequences (this analysis is separable on tracker only,
+            so each part receives the entire sequence list).
+        :type sequence: list[Sequence]
         :param dependencies: Dependencies.
-        :type dependencies: List[Grid]
+        :type dependencies: list[Grid]
 
-        :returns: Expected average overlap.
-        :rtype: Tuple[Any]"""
+        :returns: Expected average overlap curve.
+        :rtype: tuple[Any, ...]"""
 
-        overlaps_all = []
-        weights_all = []
-        success_all = []
+        assert isinstance(experiment, SupervisedExperiment)
 
-        for sequence in sequences:
+        overlaps_all: list[list[float]] = []
+        success_all: list[bool] = []
 
-            trajectories = experiment.gather(tracker, sequence)
+        for one_sequence in sequence:
+
+            trajectories = experiment.gather(tracker, one_sequence)
 
             if len(trajectories) == 0:
                 raise MissingResultsException()
 
+            groundtruth = one_sequence.groundtruth()
+            if groundtruth is None:
+                raise MissingResultsException(f"Missing groundtruth for sequence {one_sequence.name}")
+
             for trajectory in trajectories:
+                overlaps = calculate_overlaps(trajectory.regions(), groundtruth, one_sequence.size if self.bounded else None)
 
-                overlaps = calculate_overlaps(trajectory.regions(), sequence.groundtruth(), (sequence.size) if self.bounded else None)
-                fail_idxs, init_idxs = locate_failures_inits(trajectory.regions())
+                for run in trajectory.runs():
+                    overlaps_all.append(overlaps[run.start:run.end])
+                    success_all.append(not run.failed)
 
-                if len(fail_idxs) > 0:
+        weights_all = [1.0] * len(overlaps_all)
 
-                    for i in range(len(fail_idxs)):
-                        overlaps_all.append(overlaps[init_idxs[i]:fail_idxs[i]])
-                        success_all.append(False)
-                        weights_all.append(1)
+        # Extend to the longest sequence, so every tracker is averaged over the same columns.
+        min_length = max(len(s) for s in sequence)
+        return compute_eao_curve(overlaps_all, weights_all, success_all, min_length),
 
-                    # handle last initialization
-                    if len(init_idxs) > len(fail_idxs):
-                        # tracker was initilized, but it has not failed until the end of the sequence
-                        overlaps_all.append(overlaps[init_idxs[-1]:])
-                        success_all.append(True)
-                        weights_all.append(1)
-
-                else:
-                    overlaps_all.append(overlaps)
-                    success_all.append(True)
-                    weights_all.append(1)
-
-        return compute_eao_curve(overlaps_all, weights_all, success_all),
-
-class EAOScore(Analysis):
+class EAOScore(EAOScoreBase):
     """Expected Average Overlap score analysis.
 
     The analysis is computed as an average of EAO scores over multiple sequences.
     """
 
     eaocurve = Include(EAOCurve)
-    low = Integer()
-    high = Integer()
 
-    @property
-    def _title_default(self):
-        """Returns title of the analysis."""
-        return "EAO analysis"
-
-    def describe(self):
-        """Returns description of the analysis."""
-        return Measure("Expected average overlap", "EAO", 0, 1, Sorting.DESCENDING),
-
-    def compatible(self, experiment: Experiment):
-        """Returns True if the analysis is compatible with the experiment.
-
-        Only SupervisedExperiment is compatible.
-        """
-        return isinstance(experiment, SupervisedExperiment)
-
-    def dependencies(self):
-        """Returns dependencies of the analysis."""
-        return self.eaocurve,
-
-    def compute(self, experiment: Experiment, trackers: List[Tracker], sequences: List[Sequence], dependencies: List[Grid]) -> Grid:
-        """Computes expected average overlap of a tracker on a given sequence.
-
-        :param experiment: Experiment.
-        :type experiment: Experiment
-        :param trackers: List of trackers.
-        :type trackers: List[Tracker]
-        :param sequences: List of sequences.
-        :type sequences: List[Sequence]
-        :param dependencies: Dependencies.
-        :type dependencies: List[Grid]
-
-        :returns: Expected average overlap.
-        :rtype: Grid"""
-        return dependencies[0].foreach(lambda x, i, j: (float(np.mean(x[0][self.low:self.high + 1])), ) )
-
-    @property
-    def axes(self):
-        """Returns axes of the analysis."""
-        return Axes.TRACKERS
+    def _mean(self, interval: list[float] | npt.NDArray[np.floating[Any]]) -> float:
+        """The mean of the curve, skipping NaN. The curve is NaN at lengths that no run
+        contributes to: past the longest run of a tracker that never failed."""
+        return float(np.nanmean(interval))

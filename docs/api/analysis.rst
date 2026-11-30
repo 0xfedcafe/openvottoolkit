@@ -10,6 +10,13 @@ enables efficient execution of large-scale evaluations.
 .. automodule:: vot.analysis.processor
    :members:
 
+.. automodule:: vot.analysis.multirun
+   :members:
+   :private-members: _object_trajectories
+
+.. automodule:: vot.analysis.eao
+   :members:
+
 Accuracy analysis
 -----------------
 
@@ -20,6 +27,9 @@ Failure analysis
 ----------------
 
 .. automodule:: vot.analysis.failures
+   :members:
+
+.. automodule:: vot.analysis.failurestates
    :members:
 
 Long-term measures

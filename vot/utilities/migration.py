@@ -11,7 +11,7 @@ from vot.tracker import is_valid_identifier
 from vot.stack import resolve_stack
 from vot.workspace import WorkspaceException
 
-def migrate_matlab_workspace(directory: str):
+def migrate_matlab_workspace(directory: str) -> None:
     """Migrates a legacy matlab workspace to the new format.
 
     :param directory: The directory of the workspace.
@@ -24,7 +24,7 @@ def migrate_matlab_workspace(directory: str):
 
     logger.info("Attempting to migrate workspace in %s", directory)
 
-    def scan_text(pattern, content, default=None):
+    def scan_text(pattern: str, content: str, default: str | None = None) -> str | None:
         """Scans the text for a pattern and returns the first match.
 
         :param pattern: The pattern to search for.
@@ -55,7 +55,7 @@ def migrate_matlab_workspace(directory: str):
         if stack is None:
             raise WorkspaceException("Experiment stack could not be retrieved")
 
-    tracker_ids = list()
+    tracker_ids: list[str] = list()
 
     for tracker_dir in [x for x in os.scandir(os.path.join(directory, "results")) if x.is_dir()]:
         if not is_valid_identifier(tracker_dir.name):
@@ -79,7 +79,7 @@ def migrate_matlab_workspace(directory: str):
                              times[:, k] / 1000, fmt='%.6e')
                     os.unlink(timing_file)
 
-    trackers = dict()
+    trackers: dict[str, dict[str, str]] = dict()
 
     for tid in tracker_ids:
         old_description = os.path.join(directory, "tracker_{}.m".format(tid))
@@ -87,7 +87,9 @@ def migrate_matlab_workspace(directory: str):
         if os.path.isfile(old_description):
             with open(old_description, "r") as fp:
                 content = fp.read()
-                label = scan_text("tracker\\_label *= * ['\"](.*)['\"]", content, tid)
+                found = scan_text("tracker\\_label *= * ['\"](.*)['\"]", content)
+                if found is not None:
+                    label = found
         trackers[tid] = dict(label=label, protocol="unknown", command="")
 
     if trackers:

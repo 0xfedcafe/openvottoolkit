@@ -6,11 +6,15 @@ http://cvlab.hanyang.ac.kr/tracker_benchmark/datasets.html.
 """
 
 import os
+from typing import TypedDict
+
 import six
 
 from vot import get_logger
-from vot.dataset import BasedSequence, DatasetException, PatternFileListChannel, SequenceData
+from vot.dataset import (BasedSequence, DatasetException, PatternFileListChannel, Sequence, SequenceData,
+                         SequenceMetadata)
 from vot.utilities import Progress
+from vot.region import Region
 from vot.region.io import parse_region
 
 logger = get_logger()
@@ -24,7 +28,19 @@ _OTB50_SUBSET = ["Basketball", "Biker", "Bird1", "BlurBody", "BlurCar2", "BlurFa
     "Singer2", "Skating1", "Skating2_1", "Skating2_2", "Skiing", "Soccer", "Surfer", "Sylvester", "Tiger2",
     "Trellis", "Walking", "Walking2", "Woman"]
 
-_SEQUENCES = {
+
+class _Entry(TypedDict, total=False):
+    """What the table says about one sequence; only ``attributes`` is always given."""
+
+    attributes: list[str]
+    base: str           # folder of the images, if another sequence's
+    groundtruth: str    # groundtruth file, if not groundtruth_rect.txt
+    start: int          # first and last frame, if not the whole folder
+    stop: int
+    zeros: int          # digits of the image names, if not 4
+
+
+_SEQUENCES: dict[str, _Entry] = {
     "Basketball": {"attributes": ["IV", "OCC", "DEF", "OPR", "BC"]},
     "Biker": {"attributes": ["SV", "OCC", "MB", "FM", "OPR", "OV", "LR"]},
     "Bird1": {"attributes": ["DEF", "FM", "OV"]},
@@ -128,17 +144,17 @@ _SEQUENCES = {
     "Vase": {"attributes": ["SV", "FM", "IPR"]},
 }
 
-def _load_sequence(metadata):
+def _load_sequence(metadata: SequenceMetadata) -> SequenceData:
     """Load a sequence from the OTB dataset.
 
     :param metadata: Sequence metadata.
     :type metadata: dict
     """
 
-    channels = {}
-    groundtruth = []
+    channels: dict[str, PatternFileListChannel] = {}
+    groundtruth: list[Region] = []
 
-    attributes = metadata.get("attributes", {})
+    attributes: _Entry = metadata.get("attributes", {})
 
     channels["color"] = PatternFileListChannel(os.path.join(metadata["path"], "img", "%%0%dd.jpg" % attributes.get("zeros", 4)),
         start=attributes.get("start", 1), end=attributes.get("stop", None))
@@ -162,28 +178,33 @@ def _load_sequence(metadata):
 
     return SequenceData(channels, objects, {}, {}, len(groundtruth)) 
 
-def read_sequence(path: str):
-    """Reads a sequence from OTB dataset. The sequence is identified by the name of the
-    folder and the groundtruth_rect.txt file is expected to be present in the folder.
+def read_sequence(path: str) -> Sequence | None:
+    """Reads a sequence from OTB dataset. The last part of the path is the name of the
+    sequence. Two sequences can share a folder (Jogging1 and Jogging2 are both in
+    ``Jogging``), so the folder is looked up next to the path.
 
-    :param path: Path to the sequence folder.
+    :param path: Path of the sequence, its folder for most sequences.
     :type path: str
 
     :returns: The sequence object.
     :rtype: Sequence"""
-
-    if not os.path.isfile(os.path.join(path, 'groundtruth_rect.txt')):
-        return None
 
     name = os.path.basename(path)
 
     if name not in _SEQUENCES:
         return None
 
-    metadata =  {"attributes": _SEQUENCES[name], "path": path}
-    return BasedSequence(name.strip(), _load_sequence, metadata)
+    attributes = _SEQUENCES[name]
+    folder = os.path.join(os.path.dirname(path), attributes.get("base", name))
+    groundtruth = attributes.get("groundtruth", "groundtruth_rect.txt")
 
-def download_otb50(path: str):
+    if not os.path.isfile(os.path.join(folder, groundtruth)):
+        return None
+
+    metadata = {"attributes": attributes, "path": folder}
+    return BasedSequence(name, _load_sequence, metadata)
+
+def download_otb50(path: str) -> None:
     """Downloads OTB50 dataset to the given path.
 
     :param path: Path to the dataset folder.
@@ -193,7 +214,7 @@ def download_otb50(path: str):
     dataset = {k: v for k, v in dataset.items() if k in _OTB50_SUBSET}
     _download_dataset(path, dataset)
 
-def download_otb100(path: str):
+def download_otb100(path: str) -> None:
     """Downloads OTB100 dataset to the given path.
 
     :param path: Path to the dataset folder.
@@ -202,7 +223,7 @@ def download_otb100(path: str):
     dataset = _SEQUENCES
     _download_dataset(path, dataset)
 
-def _download_dataset(path: str, dataset: dict):
+def _download_dataset(path: str, dataset: dict[str, _Entry]) -> None:
     """Downloads the given dataset to the given path.
 
     :param path: Path to the dataset folder.
@@ -212,16 +233,22 @@ def _download_dataset(path: str, dataset: dict):
     """
 
     from vot.utilities.net import download_uncompress, join_url, NetworkException
+    from vot.dataset.layout import SequenceList
 
     with Progress("Downloading", len(dataset)) as progress:
         for name, metadata in dataset.items():
-            name = metadata.get("base", name)
-            if not os.path.isdir(os.path.join(path, name)):
+            folder = metadata.get("base", name)
+            if not os.path.isdir(os.path.join(path, folder)):
+                url = join_url(_BASE_URL, "%s.zip" % folder)
                 try:
-                    download_uncompress(join_url(_BASE_URL, "%s.zip" % name), path)
+                    download_uncompress(url, path)
                 except NetworkException as ex:
-                    raise DatasetException("Unable do download sequence data") from ex
+                    raise DatasetException("Unable to download {} from {}. If it is not available there, "
+                        "copy the folder {} of OTB into {} and try again".format(name, url, folder, path)) from ex
                 except IOError as ex:
                     raise DatasetException("Unable to extract sequence data, is the target directory writable and do you have enough space?") from ex
 
             progress.relative(1)
+
+    # The sequences are listed by name, so the two that share a folder are both found.
+    SequenceList(path).write(dataset.keys())

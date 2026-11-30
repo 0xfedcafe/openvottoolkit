@@ -199,8 +199,8 @@ Available report elements
 --------------------------
 
 All report elements are specified under ``report.index`` in ``config.yaml`` using the
-``type`` key. Two short aliases are built in; all others must use the full Python class
-path.
+``type`` key. Some elements have a short alias (``table``, ``plots``, ``preview_videos``,
+``failure_heatmap``, ``failure_rate_heatmap``); all others must use the full Python class path.
 
 **table** (``vot.report.common.StackAnalysesTable``)
   Produces an overview table of all per-tracker scalar measures computed by the
@@ -239,23 +239,228 @@ path.
   	- type: vot.report.common.SequenceOverlapPlots
   	  ignore_masks: _ignore
 
-**PreviewVideos** (``vot.report.video.PreviewVideos``)
-	Produces rendered sequence preview videos with tracker trajectories overlaid on
-	frames. This element is only compatible with multi-run experiments
-	(``MultiRunExperiment``); it is silently skipped for other experiment types.
+**preview_videos** (``vot.report.video.PreviewVideos``)
+	Shows what the trackers reported on every sequence, as videos. This element is only
+	compatible with multi-run and multistart experiments; it is silently skipped for
+	other experiment types.
+
+	There are two ways to get the regions into the picture.
+
+	*Interactive previews* (``interactive: true``, HTML reports only) store one video of
+	the plain frames per sequence, and the report page draws the regions over the
+	playing video. A preview is a player of its own:
+
+	* Under the picture every tracker, and the groundtruth, has a line. Its name
+	  switches it on and off, for all previews of the page at once; pointing at a line
+	  emphasises that tracker in the picture.
+	* The line of a tracker shows its overlap with the groundtruth over the whole
+	  sequence as a filled curve, with a tick wherever it failed or crashed, and a
+	  running count of both. The line of the groundtruth shows where the target is
+	  annotated. Pressing or dragging on the lines moves the video there.
+	* A small picture in a corner follows the target enlarged (``zoom``), for targets a
+	  few pixels wide, and every tracker leaves a short trail of where it has just
+	  been (``trails``). A cross marks the place where a tracker was lost.
+	* The bar has play and single-frame steps (also the space bar and the arrow keys;
+	  with shift the arrows step ten frames), the frame number and time, four speeds
+	  from a quarter to double, a list of the repetitions or anchor runs when there
+	  are several, and full screen.
+
+	On a single-object sequence a tracker has the colour it has in the tables and
+	plots of the report, as long as that gives every tracker a colour of its own;
+	with more trackers than the report has colours, and on multi-object sequences,
+	the colours come from a longer list.
+
+	Experiments that do not transform their sequences share the video file of a
+	sequence (``sequences/<sequence>.mp4``), so a report needs one video per sequence
+	however many trackers and experiments it covers; the regions and overlaps are
+	stored beside it as ``<experiment>/<sequence>.overlay.js``. The ``plots`` format
+	leaves interactive previews out, because a video of plain frames shows nothing
+	without the page.
+
+	*Rendered videos* (the default) have the regions drawn into the frames, so every
+	file can be passed on and played anywhere. All trackers share one video per
+	sequence unless ``separate``, ``group`` or ``groups`` says otherwise.
 
 	Parameters:
 
-	* ``groundtruth`` *(boolean, default ``false``)* - include ground-truth regions
-		in the preview.
-	* ``separate`` *(boolean, default ``false``)* - request separate videos per
-		tracker. In current toolkit code, prefer the default combined mode.
+	* ``groundtruth`` *(boolean, default ``false``)* - show the groundtruth regions. In an
+	  interactive preview the groundtruth is always available and this sets whether it
+	  starts switched on.
+	* ``interactive`` *(boolean, default ``false``)* - interactive previews as described
+	  above.
+	* ``crf`` *(integer from 0 to 51, default ``23``)* - constant rate factor of the H.264
+	  encoder: a lower value keeps more detail in a larger file, and six more roughly
+	  halve the size. It applies when the ``ffmpeg`` program writes the videos, which
+	  it does whenever it is on the search path or the ``imageio-ffmpeg`` package is
+	  installed; without it the toolkit falls back to scikit-video and then to OpenCV,
+	  whose files have no such setting and may not play in a browser.
+
+	The remaining parameters apply to rendered videos only.
+
+	* ``separate`` *(boolean, default ``false``)* - one video per tracker, with running
+	  counts of its failures and crashes.
+	* ``legend`` *(boolean, default ``true``)* - name the trackers of a shared video in a
+	  strip under the frame, next to a patch of their colour. Unset it to write the names
+	  next to the boxes instead; they are then drawn over each other whenever several
+	  trackers are on the same target.
+	* ``fill`` *(boolean, default ``true``)* - fill the regions with their colour. Unset
+	  it to draw outlines only, which keeps small targets visible.
+	* ``group`` *(integer, default ``0``)* - the largest number of trackers in one video;
+	  ``0`` puts all of them into one. The smallest number of videos that respects the
+	  limit is used, and the files are named ``<sequence>_group1.mp4``,
+	  ``<sequence>_group2.mp4`` and so on.
+	* ``interleave`` *(boolean, default ``true``)* - how ``group`` splits the trackers.
+	  If set, they are dealt out in turn in the order of the report (the order of the
+	  ``sort`` setting, when there is one), so every video mixes trackers from the start
+	  and the end of that order: thirteen trackers with ``group: 5`` give the videos
+	  1-4-7-10-13, 2-5-8-11 and 3-6-9-12. If unset, every video takes the next trackers
+	  in that order.
+	* ``groups`` *(list of lists of tracker identifiers, default empty)* - name the
+	  trackers of every video yourself, in place of the split by size. Trackers that
+	  are not listed are left out, so this also selects a few trackers for a video.
+
+	Within a shared video every tracker gets a colour by its place in that video, so
+	the colours of a video are all different as long as it holds no more trackers than
+	the style has colours (eight besides the groundtruth by default).
 
 	.. code-block:: yaml
 
-		- type: vot.report.video.PreviewVideos
+		- type: preview_videos
+		  interactive: true
 		  groundtruth: true
-		  separate: false
+
+	.. code-block:: yaml
+
+		- type: preview_videos
+		  groundtruth: true
+		  fill: false
+		  group: 5
+
+	.. code-block:: yaml
+
+		- type: preview_videos
+		  groups:
+		    - [tracker_a, tracker_d]
+		    - [tracker_b, tracker_c]
+
+**failure_rate_heatmap** (``vot.report.heatmap.FailureRateHeatmap``)
+  Shows under which conditions the trackers lose the target, for supervised experiments
+  on ordinary sequences in which the target changes size and speed from frame to frame.
+  (``failure_heatmap`` is the element for sequences that sweep one variable, one value
+  per sequence.) Every failure is attributed to the state of the target in the frame
+  where it happened, and a cell shows *failures per 1000 evaluated frames* in that
+  state: the frames the tracker spent tracking a target in the state plus those in
+  which it lost it. Rates of states a dataset shows rarely are thereby comparable with
+  rates of common ones. It is silently skipped for other experiment types.
+
+  The state of the target is taken from the groundtruth:
+
+  * *size*: the diagonal of its bounding box, in pixels;
+  * *motion*: the largest shift of the box centre between two consecutive frames among
+    the last ``window`` frames, as a fraction of the diagonal.
+
+  Up to four heatmaps are produced per experiment, each with a row per tracker, grouped
+  into bands by the ``meta_category`` of the tracker in the registry:
+
+  * failure rate by target size;
+  * failure rate by target motion;
+  * failure rate by size and motion, one panel per tracker category. Size and motion are
+    related (a small target moves further in units of its own size); this shows each
+    with the other held;
+  * the share of start attempts that crashed, by target size. It appears only when some
+    cell would show a share above zero.
+
+  Cells that hold no rate are drawn apart from the colour scale, and a legend under the
+  figure names the kinds that occur:
+
+  * a cross on a colour of its own: the tracker *cannot start* at this size, because at
+    least ``cannot_start`` of its start attempts crashed. The frames it still has there
+    come from targets that shrank while tracked, so their rate is not that of a tracker
+    started at this size. In a category panel such a tracker is left out of the row,
+    and the row is marked when that leaves no tracker;
+  * light grey: fewer than ``minimum`` evaluated frames (per tracker in a category
+    panel);
+  * sizes and shifts the data hardly contains are not drawn: a column or row is drawn
+    from the first to the last one in which at least ``filled`` of the cells hold
+    something.
+
+  Failures in a frame where the target is not in view say nothing about size or motion.
+  They are left out, and the figures state their share of all failures.
+
+  In the HTML report the heatmaps are live (Vega-Lite): pointing at a cell shows the
+  counts behind it, that is the failures and the evaluated frames, or the crashed and
+  all start attempts. The specification of each is also written beside the report as
+  ``<identifier>.vl.json``. The LaTeX report and the ``plots`` format get the same
+  heatmaps as static figures; the HTML report holds those too, hidden until
+  "Static heatmap duplicates" is ticked in its filter panel.
+
+  Parameters:
+
+  * ``size_bins`` *(list of numbers, default: from the data)* — edges of the size bins,
+    in pixels. ``n`` edges give ``n + 1`` bins: one below the first edge, one from the
+    last edge up.
+  * ``size_bin_count`` *(integer, default ``10``)* — number of size bins if ``size_bins``
+    is not set.
+  * ``motion_bins`` *(list of numbers, default: from the data)* — edges of the motion
+    bins, as fractions of the diagonal per frame.
+  * ``motion_bin_count`` *(integer, default ``6``)* — number of motion bins if
+    ``motion_bins`` is not set.
+  * ``window`` *(integer, default ``5``)* — frames over which the largest shift is taken.
+  * ``joint`` *(boolean, default ``true``)* — also draw the heatmap by size and motion.
+  * ``joint_size_bins`` *(list of numbers, default: every second edge of ``size_bins``)* —
+    edges of the size rows of that heatmap. Each has to be one of ``size_bins``; others
+    are left out.
+  * ``minimum`` *(integer, default ``1000``)* — evaluated frames a cell needs to show a
+    rate.
+  * ``attempts`` *(integer, default ``30``)* — start attempts a cell needs to show a
+    crash share, and to mark a tracker as unable to start.
+  * ``cannot_start`` *(number, default ``0.9``)* — share of crashed start attempts from
+    which a tracker counts as unable to start at a size.
+  * ``filled`` *(number, default ``0.25``)* — share of its cells a column or row needs
+    to hold something to be drawn.
+  * ``category`` *(string, default ``category``)*, ``category_order`` *(string)* — the
+    tracker metadata key to group rows by, and the order of the bands as a
+    comma-separated list.
+  * ``sequences`` *(string)*, ``experiments`` *(string)* — regular expressions that
+    restrict the sequences and the experiments.
+  * ``scheme`` *(string, default ``viridis``)* — the colour scheme; a name that both
+    matplotlib and Vega know. The colours run logarithmically between fixed rates (3
+    and 300 for size, 0.3 and 1000 for motion), so the figures of different datasets
+    can be compared.
+
+  Bins that are not set are taken from the groundtruth of the sequences of the
+  experiment: the edges are chosen so that every bin holds about the same number of
+  frames, and rounded to two significant digits. They do not depend on the trackers.
+  Every dataset gets its own edges this way, so set the edges to compare the figures of
+  different datasets or to keep a figure reproducible. The edges of a figure can be read
+  from its axis labels.
+
+  The counts behind the figures come from the analysis
+  ``vot.analysis.failurestates.FailureStates``; its results are cached like those of any
+  other analysis, so a second report with the same bins is quick.
+
+  .. code-block:: yaml
+
+  	- type: failure_rate_heatmap
+
+  .. code-block:: yaml
+
+  	- type: failure_rate_heatmap
+  	  experiments: ^baseline$
+  	  minimum: 500
+  	  size_bins: [6, 12, 24, 48]
+  	  joint_size_bins: [12, 24]
+  	  category_order: Siamese Networks, Correlation Filters
+
+  The edges below suit targets of a few pixels to a few dozen. They were the defaults
+  before the bins were taken from the data:
+
+  .. code-block:: yaml
+
+  	- type: failure_rate_heatmap
+  	  size_bins: [4, 6, 8, 10, 12, 16, 20, 28, 40, 60]
+  	  motion_bins: [0.02, 0.05, 0.1, 0.2, 0.4, 0.8]
+  	  joint_size_bins: [6, 8, 12, 20, 40]
 
 Where outputs are stored
 ------------------------

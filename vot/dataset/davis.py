@@ -18,8 +18,14 @@ TODO: at the moment only the validation split is supported, the training split i
 import os
 import glob
 from collections import defaultdict
+from collections.abc import Collection, Iterable
+from typing import TYPE_CHECKING
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from vot.dataset import Sequence, SequenceData, SequenceMetadata
+    from vot.region import Region
 
 # Preference order when a dataset root supports several variants.
 _YEARS = ("2017", "2016")
@@ -28,14 +34,14 @@ _SPLITS = ("val", "train")
 
 _TRAINVAL_URL = "https://data.vision.ee.ethz.ch/csergi/share/davis/DAVIS-2017-trainval-480p.zip"
 
-def _find_choice(candidates, available):
+def _find_choice(candidates: Iterable[str], available: Collection[str]) -> str | None:
     """Returns the first candidate that is present in the available set, or None."""
     for candidate in candidates:
         if candidate in available:
             return candidate
     return None
 
-def _read_data(metadata):
+def _read_data(metadata: "SequenceMetadata") -> "SequenceData":
     """Reads the sequence data (channels and per-object masks) for a DAVIS sequence.
 
     :param metadata: Sequence metadata.
@@ -43,8 +49,8 @@ def _read_data(metadata):
 
     :returns: Sequence data.
     :rtype: SequenceData"""
-    from vot.dataset import DatasetException, PatternFileListChannel, SequenceData, Sequence
-    from vot.region import Special
+    from vot.dataset import DatasetException, PatternFileListChannel, SequenceData
+    from vot.region import Special, SpecialCode
     from vot.region.shapes import Mask
     from vot import config
 
@@ -53,7 +59,7 @@ def _read_data(metadata):
     images = metadata["images"]
     annotations = metadata["annotations"]
 
-    channels = {}
+    channels: dict[str, PatternFileListChannel] = {}
     # DAVIS frames are numbered starting from 0 (00000.jpg, 00001.jpg, ...)
     channels["color"] = PatternFileListChannel(os.path.join(images, "%05d.jpg"), start=0)
     metadata["channel.default"] = "color"
@@ -67,7 +73,7 @@ def _read_data(metadata):
         raise DatasetException("Number of annotation frames does not match number of "
             "image frames for sequence {}".format(metadata["name"]))
 
-    objects = defaultdict(lambda: [Special(Sequence.UNKNOWN)] * length)
+    objects: defaultdict[str, list["Region"]] = defaultdict(lambda: [Special(SpecialCode.UNKNOWN)] * length)
 
     for index, annotation_file in enumerate(annotation_files):
         label = np.array(Image.open(annotation_file))
@@ -86,7 +92,7 @@ def _read_data(metadata):
 
     return SequenceData(channels, dict(objects), {}, {}, length)
 
-def read_sequence(path):
+def read_sequence(path: str) -> "Sequence | None":
     """Reads a DAVIS sequence from the given path. The path is expected to point to the
     per-sequence annotation directory (``Annotations/<resolution>/<sequence>``), the
     corresponding images are located relative to it in the same dataset root.
@@ -113,7 +119,7 @@ def read_sequence(path):
     if not os.path.isdir(annotations) or not os.path.isdir(images):
         return None
 
-    metadata = dict(fps=24, format="davis")
+    metadata: SequenceMetadata = dict(fps=24, format="davis")
     metadata["name"] = name
     metadata["root"] = root
     metadata["images"] = images
@@ -122,7 +128,7 @@ def read_sequence(path):
 
     return BasedSequence(name, _read_data, metadata)
 
-def list_sequences(path):
+def list_sequences(path: str) -> list[str] | None:
     """Lists DAVIS sequences in the given path. The path is expected to be the root of
     an extracted DAVIS archive (containing ``JPEGImages``, ``Annotations`` and
     ``ImageSets`` directories). The newest year and the validation split are preferred
@@ -164,7 +170,7 @@ def list_sequences(path):
 
     return [os.path.join(annotations_dir, resolution, name) for name in names]
 
-def download_davis_trainval(path):
+def download_davis_trainval(path: str) -> None:
     """Downloads the DAVIS 2017 train-val (480p) archive to the given path.
 
     The official archive wraps all dataset content in a top-level ``DAVIS`` directory.

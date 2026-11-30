@@ -10,7 +10,8 @@ Contributions and development
 
 The VOT toolkit is developed by the VOT Committee, primarily by `Luka Čehovin Zajc <https://vicos.si/people/luka_cehovin_zajc/>`_ and the tracking community as an open-source project (GPLv3 license). 
 
-Contributions to the VOT toolkit are welcome, the preferred way to do it is by submitting an issue or a pull requests at `GitHub <https://github.com/votchallenge/toolkit>`_.
+This documentation describes an unofficial fork of the toolkit; :doc:`details/differences` lists what it changes. Issues and pull requests for the fork go to
+`its own repository <https://github.com/0xfedcafe/openvottoolkit>`_, those for the official toolkit to `votchallenge/toolkit <https://github.com/votchallenge/toolkit>`_.
 
 Index
 -----

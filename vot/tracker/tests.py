@@ -1,198 +1,499 @@
 """Unit tests for the tracker module."""
 
+import os
+import sys
 import unittest
+from typing import Any
+from unittest import mock
 
-import matplotlib.pylab as plt
-from matplotlib import get_backend
+import numpy as np
 
-from vot.utilities.draw import MatplotlibDrawHandle
 from vot.dataset.dummy import generate_dummy
-from vot.dataset import load_sequence, Frame
-from vot.tracker import ObjectStatus, TrackerRuntime, \
-    TrackerException, ObjectQuery, OnlineTrackerRuntime
-
-from vot.experiment.helpers import MultiObjectHelper
-from vot.dataset.proxy import ObjectsHideFilterSequence
-from vot import get_logger
-from vot.utilities import normalize_path
+from vot.tracker import ObjectStatus, Tracker, TrackerRuntime, ObjectQuery, OnlineTrackerRuntime, Registry
 
 class TestStacks(unittest.TestCase):
     """Tests for the stacks module."""
 
-    def test_trax_tracker_test(self):
+    def test_trax_tracker_test(self) -> None:
         """Test tracker runtime with dummy sequence and dummy tracker."""
         from vot.tracker.dummy import DummyTraxTracker
-        
+
         tracker = DummyTraxTracker
         sequence = generate_dummy(10)
 
         with tracker.runtime(log=False) as runtime:
-            runtime.initialize(sequence.frame(0), [sequence.groundtruth(0)])
+            # The dummy trax tracker is an online runtime.
+            assert isinstance(runtime, OnlineTrackerRuntime)
+            gt = sequence.groundtruth(0)
+            assert gt is not None
+            runtime.initialize(sequence.frame(0), [ObjectStatus(gt, {})])
             for i in range(1, len(sequence)):
                 runtime.update(sequence.frame(i))
 
-    def test_folder_tracker_test(self):
+    def test_trax_tracker_gets_an_empty_rectangle_for_an_unknown_region(self) -> None:
+        """A referral query has no region. TraX cannot send an unknown one, so the tracker
+        gets an empty rectangle, and the prompt in the properties."""
+        from vot.region import Rectangle, Special, SpecialCode
+        from vot.tracker.dummy import DummyTraxTracker
+
+        sequence = generate_dummy(3)
+        query = ObjectStatus(Special(SpecialCode.UNKNOWN), {"prompt": "the red car"})
+
+        with DummyTraxTracker.runtime(log=False) as runtime:
+            assert isinstance(runtime, OnlineTrackerRuntime)
+            # The dummy tracker answers with the objects it was initialized with.
+            status, _ = runtime.initialize(sequence.frame(0), [query])
+            runtime.update(sequence.frame(1))
+
+        assert isinstance(status, list)
+        region = status[0].region
+        assert isinstance(region, Rectangle)
+        self.assertEqual((region.x, region.y, region.width, region.height), (0, 0, 0, 0))
+
+    def test_folder_tracker_test(self) -> None:
         """Test folder tracker with dummy sequence and dummy tracker."""
         from vot.tracker.dummy import DummyFolderTracker
-        
+
         tracker = DummyFolderTracker
         sequence = generate_dummy(10)
 
         with tracker.runtime(log=False) as runtime:
-            queries = [ObjectQuery(sequence.groundtruth(0), {}, 0)]
+            gt = sequence.groundtruth(0)
+            assert gt is not None
+            queries = [ObjectQuery(gt, {}, 0)]
             runtime.run(sequence, queries=queries)
 
-def test_tracker_runtime(runtime: TrackerRuntime, visualize: bool = False, sequence: str = None, ignore: list = None):
-    """Run a test for a tracker.
+class TestFolderRuntimeErrors(unittest.TestCase):
+    """A folder tracker that fails raises a tracker error, which ``--persist`` and the
+    crash recovery of the experiments handle."""
 
-    :param config: Configuration
-    :type config: argparse.Namespace
+    def _run(self, command: str, timeout: int = 30):
+        from vot.tracker import TrackerException
+        from vot.tracker.folder import TrackerFolderRuntime
+
+        tracker = Tracker("failing", __file__, command, "folder")
+        sequence = generate_dummy(4)
+        groundtruth = sequence.groundtruth(0)
+        assert groundtruth is not None
+
+        runtime = TrackerFolderRuntime(tracker, command, timeout=timeout)
+        with self.assertRaises(TrackerException) as raised:
+            runtime.run(sequence, queries=[ObjectQuery(groundtruth, {}, 0)])
+        self.assertIs(raised.exception.tracker, tracker)
+        self.assertIsNone(runtime.folder)
+        return raised.exception
+
+    def test_exit_code_and_output_are_reported(self) -> None:
+        error = self._run("sh -c 'echo broken; exit 3'")
+        self.assertIn("code 3", str(error))
+        self.assertIn("broken", error.log or "")
+
+    def test_missing_output_is_reported(self) -> None:
+        self.assertIn("Failed to parse tracker output", str(self._run("true")))
+
+
+class TestFolderRuntimeRuns(unittest.TestCase):
+    """A folder runtime runs once for every prompt or repetition of a sequence."""
+
+    def test_a_runtime_runs_again_after_a_run(self) -> None:
+        from vot.region import Rectangle
+        from vot.tracker.folder import TrackerFolderRuntime
+
+        command = "sh -c 'for frame in 1 2 3 4; do echo 1,2,3,4; done > output_obj0.txt'"
+        tracker = Tracker("answering", __file__, command, "folder")
+        sequence = generate_dummy(4)
+        groundtruth = sequence.groundtruth(0)
+        assert groundtruth is not None
+
+        with TrackerFolderRuntime(tracker, command) as runtime:
+            for _ in range(2):
+                result = runtime.run(sequence, queries=[ObjectQuery(groundtruth, {}, 0)])
+                self.assertIsNone(runtime.folder)
+                region = result.objects[0][0].region
+                assert isinstance(region, Rectangle)
+                self.assertEqual((region.x, region.y, region.width, region.height), (1, 2, 3, 4))
+
+
+class TestPythonRuntimePaths(unittest.TestCase):
+    """The ``paths`` of a tracker run with the ``python`` protocol."""
+
+    def test_relative_paths_are_taken_from_the_registry_folder(self) -> None:
+        import os
+
+        from vot.tracker.python import PythonRuntime
+
+        source = os.path.join(os.sep, "trackers", "trackers.ini")
+        tracker = Tracker("python_tracker", source, "module", "python")
+        runtime = PythonRuntime(tracker, "module", paths=os.pathsep.join(["src", os.path.join(os.sep, "lib")]))
+
+        self.assertEqual(runtime._resolved_paths(),
+                         [os.path.join(os.sep, "trackers", "src"), os.path.join(os.sep, "lib")])
+
+
+class TestTrajectoryFiles(unittest.TestCase):
+    """What a trajectory reads back from a results folder that earlier runs wrote to."""
+
+    def setUp(self) -> None:
+        import tempfile
+
+        from vot.tracker.results import Results
+        from vot.workspace.storage import LocalStorage
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.results = Results(LocalStorage(folder.name))
+
+    def _write(self, filename: str, x: float) -> None:
+        from vot.region import Rectangle
+        from vot.region.io import write_trajectory
+
+        with self.results.write(filename) as handle:
+            write_trajectory(handle, [Rectangle(x, 0, 10, 10)])
+
+    def test_the_text_file_is_read_when_both_formats_are_stored(self) -> None:
+        from vot.region import Rectangle
+        from vot.tracker.results import Trajectory
+
+        self._write("seq_001.bin", 1)
+        self._write("seq_001.txt", 2)
+        region = Trajectory.read(self.results, "seq_001").region(0)
+        assert isinstance(region, Rectangle)
+        self.assertEqual(region.x, 2)
+
+    def test_the_text_file_is_packed_when_both_formats_are_stored(self) -> None:
+        """`vot pack` takes the file that the analysis reads."""
+        from vot.tracker.results import Trajectory
+
+        self._write("seq_001.bin", 1)
+        self._write("seq_001.txt", 2)
+        self.assertEqual(Trajectory.gather(self.results, "seq_001")[0], "seq_001.txt")
+
+    def test_a_property_of_an_earlier_run_is_not_read(self) -> None:
+        from vot.region import Rectangle
+        from vot.tracker.results import Trajectory
+
+        earlier, later = Trajectory(1), Trajectory(1)
+        earlier.set(0, Rectangle(0, 0, 10, 10), {"confidence": 0.5, "time": 0.1})
+        later.set(0, Rectangle(0, 0, 10, 10), {"time": 0.2})
+        earlier.write(self.results, "seq_001")
+        later.write(self.results, "seq_001")
+
+        trajectory = Trajectory.read(self.results, "seq_001")
+        self.assertEqual(trajectory.properties(), ("time",))
+        self.assertEqual(trajectory.properties(0), {"time": 0.2})
+
+
+class TestTraxLibraryPath(unittest.TestCase):
+    """The library path a TraX tracker is started with."""
+
+    PATHVAR = "PATH" if sys.platform.startswith("win") else "LD_LIBRARY_PATH"
+
+    def _environment(self, **options: Any) -> dict[str, str]:
+        from vot.tracker import Tracker
+        from vot.tracker.trax import TraxTrackerRuntime
+
+        tracker = Tracker("traxed", "/trackers/trackers.ini", command="run", protocol="trax")
+        return TraxTrackerRuntime(tracker, "run", **options)._envvars
+
+    def test_the_inherited_library_path_is_left_alone_without_link_paths(self) -> None:
+        with mock.patch.dict(os.environ, {self.PATHVAR: "/opt/cuda/lib"}):
+            self.assertNotIn(self.PATHVAR, self._environment())
+
+    def test_link_paths_follow_the_inherited_library_path(self) -> None:
+        with mock.patch.dict(os.environ, {self.PATHVAR: "/opt/cuda/lib"}):
+            environment = self._environment(linkpaths=["/trackers/lib"])
+        self.assertEqual(environment[self.PATHVAR], os.pathsep.join(["/opt/cuda/lib", "/trackers/lib"]))
+
+    def test_link_paths_follow_the_library_path_of_the_tracker(self) -> None:
+        environment = self._environment(linkpaths=["/trackers/lib"], envvars={self.PATHVAR: "/own/lib"})
+        self.assertEqual(environment[self.PATHVAR], os.pathsep.join(["/own/lib", "/trackers/lib"]))
+
+
+class TestTrackerCheck(unittest.TestCase):
+    """The check behind ``vot test`` lives outside the test modules."""
+
+    def test_runs_a_folder_tracker_on_the_dummy_sequence(self) -> None:
+        from vot.tracker.dummy import DummyFolderTracker
+        from vot.tracker.testing import run_tracker_test
+
+        run_tracker_test(DummyFolderTracker.runtime(log=False))
+
+    def test_the_tracker_is_stopped_after_any_error(self) -> None:
+        from unittest import mock
+
+        from vot.tracker import OnlineTrackerRuntime, TrackerException
+        from vot.tracker.testing import run_tracker_test
+
+        for error, raised in ((AssertionError("not a region"), True), (TrackerException("crashed", tracker=mock.MagicMock()), False)):
+            runtime = mock.MagicMock(spec=OnlineTrackerRuntime)
+            runtime.multiobject = False
+            runtime.initialize.side_effect = error
+
+            if raised:
+                with self.assertRaises(AssertionError):
+                    run_tracker_test(runtime)
+            else:
+                with self.assertLogs("vot", level="ERROR"):
+                    run_tracker_test(runtime)
+
+            runtime.stop.assert_called_once_with()
+
+
+class TestTrackerAdapters(unittest.TestCase):
+    """Tests for the Matlab and Octave tracker adapters: command and script generation
+    only, no Matlab or Octave needed (the runtime is replaced by
+    :class:`_RecordingRuntime`)."""
+
+    class _RecordingRuntime(TrackerRuntime):
+        """A no-op tracker runtime that records the arguments used to build it.
+
+        It satisfies the ``Callable[..., TrackerRuntime]`` contract the adapters
+        expect of their ``constructor`` while never launching a process."""
+
+        def __init__(self, tracker: Tracker, command: str, **kwargs: Any) -> None:
+            super().__init__(tracker)
+            self.command: str = command
+            self.kwargs: dict[str, Any] = kwargs
+
+        def stop(self) -> None:
+            """No process to stop."""
+
+    def _tracker(self) -> Tracker:
+        """Builds a minimal real tracker rooted at ``/trackers``.
+
+        The adapters only read ``tracker.source`` (to resolve relative paths),
+        so a bare manifest-less tracker is enough."""
+        return Tracker(_identifier="dummy", _source="/trackers/trackers.ini",
+                       command="run_tracker", protocol="trax")
+
+    def test_escape_matlab_path(self) -> None:
+        """A single quote in a path is doubled, Matlab/Octave string style."""
+        from vot.tracker.adapters import escape_matlab_path
+
+        self.assertEqual(escape_matlab_path("/plain/path"), "/plain/path")
+        self.assertEqual(escape_matlab_path("/o'brien/tracker"), "/o''brien/tracker")
+
+    def test_matlab_adapter_builds_command(self) -> None:
+        """The Matlab adapter wraps the tracker command in a guarded ``-r`` script."""
+        from vot.tracker.adapters import MatlabAdapter
+
+        adapter = MatlabAdapter(self._RecordingRuntime)
+        runtime = adapter(self._tracker(), "run_tracker", {}, paths=["/abs/tracker/path"],
+                          matlab="/opt/matlab/bin/matlab")
+
+        assert isinstance(runtime, self._RecordingRuntime)
+        command = runtime.command
+        self.assertTrue(command.startswith("/opt/matlab/bin/matlab "))
+        self.assertIn('-r "', command)
+        self.assertIn("diary('runtime.log')", command)
+        self.assertIn("addpath('/abs/tracker/path')", command)
+        self.assertIn("run_tracker", command)
+        self.assertIn("getReport(ex)", command)
+
+    def test_matlab_adapter_escapes_quotes_in_paths(self) -> None:
+        """A single quote in an added path is escaped so the script stays valid."""
+        from vot.tracker.adapters import MatlabAdapter
+
+        adapter = MatlabAdapter(self._RecordingRuntime)
+        runtime = adapter(self._tracker(), "run_tracker", {}, paths=["/o'brien/code"],
+                          matlab="/opt/matlab/bin/matlab")
+
+        assert isinstance(runtime, self._RecordingRuntime)
+        self.assertIn("addpath('/o''brien/code')", runtime.command)
+
+    def test_octave_adapter_builds_command(self) -> None:
+        """The Octave adapter wraps the tracker command in a guarded ``--eval`` script."""
+        from vot.tracker.adapters import OctaveAdapter
+
+        adapter = OctaveAdapter(self._RecordingRuntime)
+        runtime = adapter(self._tracker(), "run_tracker", {}, paths=["/abs/tracker/path"],
+                          octave="/usr/bin/octave")
+
+        assert isinstance(runtime, self._RecordingRuntime)
+        command = runtime.command
+        self.assertTrue(command.startswith("/usr/bin/octave "))
+        self.assertIn('--eval "', command)
+        self.assertIn("diary('runtime.log')", command)
+        self.assertIn("addpath('/abs/tracker/path')", command)
+        self.assertIn("run_tracker", command)
+
+    def test_octave_adapter_error_reporter_uses_string_labels(self) -> None:
+        """The Octave error reporter prints the literal ``filename``/``line``
+        labels — regression test for the single-quoted-literal concatenation
+        that turned ``disp('filename')`` into ``disp(filename)``."""
+        from vot.tracker.adapters import OctaveAdapter
+
+        adapter = OctaveAdapter(self._RecordingRuntime)
+        runtime = adapter(self._tracker(), "run_tracker", {}, octave="/usr/bin/octave")
+
+        assert isinstance(runtime, self._RecordingRuntime)
+        command = runtime.command
+        self.assertIn("disp('filename')", command)
+        self.assertIn("disp('line')", command)
+        self.assertNotIn("disp(filename)", command)
+        self.assertNotIn("disp(line)", command)
+
+    def test_octave_adapter_escapes_quotes_in_paths(self) -> None:
+        """A single quote in an added path is escaped for Octave too."""
+        from vot.tracker.adapters import OctaveAdapter
+
+        adapter = OctaveAdapter(self._RecordingRuntime)
+        runtime = adapter(self._tracker(), "run_tracker", {}, paths=["/o'brien/code"],
+                          octave="/usr/bin/octave")
+
+        assert isinstance(runtime, self._RecordingRuntime)
+        self.assertIn("addpath('/o''brien/code')", runtime.command)
+
+    def test_trax_matlab_adapter_socket_bypass(self) -> None:
+        """The Matlab TraX adapter forces socket communication on Windows only."""
+        from unittest.mock import patch
+        from vot.tracker.trax import TraxMatlabAdapter
+
+        # Non-Windows: stdio communication, no socket bypass.
+        adapter = TraxMatlabAdapter()
+        adapter.constructor = self._RecordingRuntime
+        with patch("vot.tracker.trax.sys.platform", "linux"), \
+             patch("vot.tracker.adapters.sys.platform", "linux"):
+            runtime = adapter(self._tracker(), "run_tracker", {}, matlab="/opt/matlab/bin/matlab")
+        assert isinstance(runtime, self._RecordingRuntime)
+        self.assertNotIn("socket", runtime.kwargs)
+
+        # Windows: socket bypass injected for the runtime constructor.
+        adapter = TraxMatlabAdapter()
+        adapter.constructor = self._RecordingRuntime
+        with patch("vot.tracker.trax.sys.platform", "win32"), \
+             patch("vot.tracker.adapters.sys.platform", "win32"):
+            runtime = adapter(self._tracker(), "run_tracker", {}, matlab="C:/matlab/bin/matlab.exe")
+        assert isinstance(runtime, self._RecordingRuntime)
+        self.assertIs(runtime.kwargs.get("socket"), True)
+
+
+class TestRegionCodec(unittest.TestCase):
+    """Round-trip tests for the region (de)serialization used by ``PythonRuntime``.
+
+    The worker process exchanges regions with the parent over a multiprocessing
+    queue, so ``encode_region`` and ``decode_region`` must be exact inverses.
     """
 
-    logger = get_logger()
+    def test_rectangle_roundtrip(self) -> None:
+        """A rectangle survives encode/decode unchanged."""
+        from vot.region import Rectangle
+        from vot.tracker.helpers import encode_region, decode_region
 
-    handle = None
+        decoded = decode_region(encode_region(Rectangle(10, 20, 30, 40)))
+        self.assertIsInstance(decoded, Rectangle)
+        assert isinstance(decoded, Rectangle)
+        self.assertEqual((decoded.x, decoded.y, decoded.width, decoded.height), (10, 20, 30, 40))
 
-    def visualize_state(axes, frame: Frame, reference, state):
-        """Visualize the frame and the state of the tracker.
+    def test_unknown_region_is_sent_as_none(self) -> None:
+        """The unknown region of a referral query is sent as ``None``, also when the
+        tracker asks for a conversion."""
+        from vot.region import Special, SpecialCode
+        from vot.tracker.helpers import convert_region, encode_region
 
-        :param axes: The axes to draw on.
-        :type axes: matplotlib.axes.Axes
-        :param frame: The frame to draw.
-        :type frame: Frame
-        :param reference: List of references.
-        :type reference: list
-        :param state: The state of the tracker.
-        :type state: ObjectStatus
-        """
-        axes.clear()
-        handle.image(frame.channel())
-        if not isinstance(state, list):
-            state = [state]
-        for gt, st in zip(reference, state):
-            handle.style(color="green").region(gt)
-            handle.style(color="red").region(st.region)
-        
-    try:
+        unknown = Special(SpecialCode.UNKNOWN)
 
+        self.assertIsNone(encode_region(unknown))
+        self.assertIsNone(encode_region(convert_region(unknown, "rectangle")))
 
-        if sequence is None:
-            logger.info("Generating dummy sequence")
-            sequence = generate_dummy(50, objects=3 if runtime.multiobject else 1)
-        else:
-            logger.info(f"Loading sequence from {sequence}")
-            sequence = load_sequence(normalize_path(sequence))
+    def test_none_is_decoded_as_the_unknown_region(self) -> None:
+        """A tracker can answer ``None``, as it is sent for an unknown region."""
+        from vot.region import SpecialCode, is_special
+        from vot.tracker.helpers import decode_region
 
-        if ignore:
-            sequence = ObjectsHideFilterSequence(sequence, ignore)
+        self.assertTrue(is_special(decode_region(None), SpecialCode.UNKNOWN))
 
-        context = {"continue" : True}
+    def test_point_roundtrip(self) -> None:
+        """A point survives encode/decode unchanged."""
+        from vot.region import Point
+        from vot.tracker.helpers import encode_region, decode_region
 
-        def on_press(event):
-            """Callback for key press event.
+        decoded = decode_region(encode_region(Point(5, 7)))
+        self.assertIsInstance(decoded, Point)
+        assert isinstance(decoded, Point)
+        self.assertEqual((decoded.x, decoded.y), (5, 7))
 
-            :param event: The event.
-            :type event: matplotlib.backend_bases.Event
-            """
-            if event.key == 'q':
-                context["continue"] = False
+    def test_polygon_roundtrip(self) -> None:
+        """A polygon survives encode/decode unchanged."""
+        from vot.region import Polygon
+        from vot.tracker.helpers import encode_region, decode_region
 
-        if visualize:
-            logger.info("Visualizing sequence")
+        points = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]
+        decoded = decode_region(encode_region(Polygon(points)))
+        self.assertIsInstance(decoded, Polygon)
+        assert isinstance(decoded, Polygon)
+        self.assertEqual(decoded.points(), points)
 
-            figure = plt.figure()
-            if hasattr(figure.canvas, "set_window_title"):
-                figure.canvas.set_window_title('VOT Test')
-            axes = figure.add_subplot(1, 1, 1)
-            axes.set_aspect("equal")
-            handle = MatplotlibDrawHandle(axes, size=sequence.size)
-            context["click"] = figure.canvas.mpl_connect('key_press_event', on_press)
-            handle.style(fill=False)
-            backend = str(get_backend()).lower()
-            non_interactive_backends = {
-                "agg",
-                "cairo",
-                "pdf",
-                "pgf",
-                "ps",
-                "svg",
-                "template",
-                "module://matplotlib_inline.backend_inline",
-                "module://ipykernel.pylab.backend_inline",
-            }
-            if backend in non_interactive_backends:
-                logger.warning("Visualization requested, but backend '%s' is non-interactive. "
-                               "Use a GUI backend (QtAgg/TkAgg) to show a window.", get_backend())
-            else:
-                plt.ion()
-                figure.show()
-                plt.pause(0.001)
+    def test_mask_roundtrip_preserves_bitmap(self) -> None:
+        """The mask bitmap survives encode/decode unchanged."""
+        from vot.region import Mask
+        from vot.tracker.helpers import encode_region, decode_region
 
-        helper = MultiObjectHelper(sequence)
+        bitmap = np.array([[0, 1, 0], [1, 1, 0]], dtype=np.uint8)
+        decoded = decode_region(encode_region(Mask(bitmap, offset=(0, 0))))
+        self.assertIsInstance(decoded, Mask)
+        assert isinstance(decoded, Mask)
+        np.testing.assert_array_equal(decoded.mask, bitmap)
 
-        if isinstance(runtime, OnlineTrackerRuntime):
+    def test_mask_roundtrip_preserves_offset(self) -> None:
+        """The mask offset survives encode/decode — regression test for the
+        offset being silently dropped on decode."""
+        from vot.region import Mask
+        from vot.tracker.helpers import encode_region, decode_region
 
-            logger.info("Initializing tracker")
+        bitmap = np.array([[1, 1], [0, 1]], dtype=np.uint8)
+        decoded = decode_region(encode_region(Mask(bitmap, offset=(37, 51))))
+        self.assertIsInstance(decoded, Mask)
+        assert isinstance(decoded, Mask)
+        self.assertEqual(decoded.offset, (37, 51))
+        np.testing.assert_array_equal(decoded.mask, bitmap)
 
-            frame = sequence.frame(0)
-            state, _ = runtime.initialize(frame, [ObjectStatus(frame.object(x), {}) for x in helper.new(0)])
+    def test_decode_rejects_unknown_data(self) -> None:
+        """Decoding an unrecognized payload raises ``ValueError``."""
+        from vot.tracker.helpers import decode_region
 
-            if visualize:
-                visualize_state(axes, frame, [frame.object(x) for x in helper.objects(0)], state)
-                figure.canvas.draw()
-                figure.canvas.flush_events()
-                plt.pause(0.001)
-
-            for i in range(1, len(sequence)):
-                
-                logger.info(f"Processing frame {i}/{len(sequence)-1}")
-                frame = sequence.frame(i)
-                state, _ = runtime.update(frame, [ObjectStatus(frame.object(x), {}) for x in helper.new(i)])
-
-                if visualize:
-                    visualize_state(axes, frame, [frame.object(x) for x in helper.objects(i)], state)
-                    figure.canvas.draw()
-                    figure.canvas.flush_events()
-                    plt.pause(0.001)
-
-                if not context["continue"]:
-                    break
-
-            logger.info("Stopping tracker")
-
-            runtime.stop()
-
-            logger.info("Test concluded successfuly")
+        with self.assertRaises(ValueError):
+            decode_region("not a region")
 
 
-        else:
-            
-            # Run tracker in batch mode
-            
-            queries = []
-            for i in range(len(sequence)):
-                frame = sequence.frame(i)
-                queries.extend([ObjectQuery(frame.object(x), {}, i) for x in helper.new(i)])
-            
-            status = runtime.run(sequence, queries=queries)
-            
-            # Visualize results offline if requested
-            if visualize:
-                logger.info("Visualizing results")
-                for i in range(len(sequence)):
-                    frame = sequence.frame(i)
-                    state = [obj[i] for obj in status.objects]
-                    visualize_state(axes, frame, [frame.object(x) for x in helper.objects(i)], state)
-                    figure.canvas.draw()
-                    figure.canvas.flush_events()
-                    plt.pause(0.001)
-                    if not context["continue"]:
-                        break
+class TestTraxConversion(unittest.TestCase):
+    """Tests for the toolkit <-> TraX region conversion."""
 
-    except TrackerException as te:
-        logger.error(f"Error during tracker execution: {te}")
-        if runtime:
-            runtime.stop()
-    except KeyboardInterrupt:
-        if runtime:
-            runtime.stop()
+    def test_rectangle_keeps_subpixel_coordinates(self) -> None:
+        """Initialization rectangles reach TraX trackers as floats; truncating them
+        shifts and shrinks the region, which matters for objects a few pixels wide."""
+        from vot.region.shapes import Rectangle
+        from vot.tracker.trax import convert_region, convert_traxregion
+
+        converted = convert_traxregion(convert_region(Rectangle(0.6, 1.4, 4.8, 3.2)))
+        assert isinstance(converted, Rectangle)
+        for actual, expected in zip((converted.x, converted.y, converted.width, converted.height), (0.6, 1.4, 4.8, 3.2)):
+            self.assertAlmostEqual(actual, expected, places=5)
+
+
+class TestRegistry(unittest.TestCase):
+    """Tests for tracker reference resolution in :class:`vot.tracker.Registry`."""
+
+    def _registry(self) -> "Registry":
+        """Builds a registry from a temporary ``trackers.ini`` with two tagged trackers."""
+        import tempfile
+        from vot.tracker import Registry
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        with open(self._tmp.name + "/trackers.ini", "w") as fp:
+            fp.write("[fast_a]\nlabel = A\nprotocol = python\ncommand = a\ntags = fast\n\n")
+            fp.write("[fast_b]\nlabel = B\nprotocol = python\ncommand = b\ntags = fast\n\n")
+            fp.write("[slow_c]\nlabel = C\nprotocol = python\ncommand = c\ntags = slow\n")
+        return Registry([self._tmp.name])
+
+    def test_resolve_tag_without_results(self) -> None:
+        # A '#tag' reference resolves every tagged tracker even when none have been evaluated.
+        registry = self._registry()
+        resolved = registry.resolve("#fast", storage=None, skip_unknown=False)
+        self.assertEqual(sorted(t.identifier for t in resolved), ["fast_a", "fast_b"])
+
+    def test_resolve_tag_unknown(self) -> None:
+        # An unmatched tag resolves to nothing rather than raising.
+        registry = self._registry()
+        self.assertEqual(registry.resolve("#missing", storage=None), [])

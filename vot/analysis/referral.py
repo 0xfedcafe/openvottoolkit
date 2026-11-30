@@ -1,41 +1,43 @@
 """Referral tracking accuracy analysis.
 
-Computes mean IoU between each prompt's predicted masks and the single GT
-object, averaged across prompts and then across sequences.
+The accuracy of a sequence is the mean overlap (IoU) over all prompts and all annotated
+frames; the accuracy of a tracker is the mean over its sequences.
 
-Per-frame IoU semantics (matches the participant's evaluation pipeline):
-  - "0" line in groundtruth_object1.txt -> frame has no annotation (6fps gap):
-    SKIP (does not contribute to the average).
-  - "m..." line whose mask is empty -> frame is annotated and the GT mask is
-    empty (e.g. the referenced object disappeared): COUNT.
-        * if prediction is also empty -> IoU = 1
-        * if prediction is non-empty  -> IoU = 0
-  - "m..." line whose mask is non-empty -> standard IoU vs prediction
-    (with ignore mask applied if present).
+How a frame counts:
+  - unknown groundtruth (the frame is not annotated): left out;
+  - empty groundtruth mask (the object is annotated as absent): overlap 1 if the
+    prediction is empty too, otherwise 0;
+  - otherwise: the overlap of the two masks, without the pixels of the ignore mask.
+
+Only masks are compared: a prediction that is not a mask counts as empty, and a frame
+whose groundtruth is not a mask is left out.
 """
 
-from typing import List, Tuple, Any
+from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 
 from attributee import Boolean, Include, String
 
-from vot.analysis import (Measure, MissingResultsException, SequenceAggregator,
+from vot.analysis import (Measure, Result, MissingResultsException, SequenceAggregator,
                           Sorting, SeparableAnalysis, is_special)
 from vot.dataset import Sequence
 from vot.experiment import Experiment
 from vot.experiment.referral import ReferralExperiment
+from vot.region import Region, SpecialCode
 from vot.region.shapes import Mask
 from vot.tracker import Tracker
 from vot.utilities.data import Grid
 
+#: A region drawn on the whole frame, (height, width): True on the pixels it covers.
+FrameMask = npt.NDArray[np.bool_]
 
-def _render_mask(region, height: int, width: int):
-    """Render a Region into a (H, W) bool numpy array. Returns None if the
-    region cannot be interpreted as a mask (unknown / non-mask shape).
+
+def _render_mask(region: Region | None, height: int, width: int) -> FrameMask | None:
+    """Render a region into a (H, W) bool numpy array, cut to the image. Returns None
+    if the region is not a mask.
     """
-    if region is None:
-        return None
     if not isinstance(region, Mask):
         return None
     m = region.mask
@@ -51,10 +53,11 @@ def _render_mask(region, height: int, width: int):
     return out
 
 
-def _per_frame_iou(gt_mask, pred_mask, ignore_mask=None) -> float:
-    """IoU between two (H, W) bool arrays, applying ignore mask.
+def _per_frame_iou(gt_mask: FrameMask, pred_mask: FrameMask,
+                   ignore_mask: FrameMask | None = None) -> float:
+    """IoU between two (H, W) bool arrays, without the pixels of the ignore mask.
 
-    Empty-mask convention:
+    Empty-mask convention, for what is left of the masks:
       both empty -> 1.0
       gt empty, pred non-empty -> 0.0
       gt non-empty, pred empty -> 0.0
@@ -73,35 +76,32 @@ def _per_frame_iou(gt_mask, pred_mask, ignore_mask=None) -> float:
         return 0.0
     inter = np.logical_and(gt_mask, pred_mask).sum()
     union = np.logical_or(gt_mask, pred_mask).sum()
-    return float(inter) / float(union) if union > 0 else 1.0
+    return float(inter) / float(union)
 
 
 class ReferralSequenceAccuracy(SeparableAnalysis):
     """Per-sequence accuracy for referral experiments.
 
-    Collects IoU values for every (prompt, frame) pair that has an annotation
-    (skipping the 6fps gaps where groundtruth_object1.txt has "0"). For
-    annotated frames whose GT mask is empty (e.g. the object disappeared)
-    the IoU is 1 if the prediction is also empty, else 0.
+    The mean IoU over every (prompt, frame) pair with an annotated frame; the module
+    docstring says how a frame counts. 0 if there is no such pair.
     """
+
+    experiment_type = ReferralExperiment
 
     ignore_masks = String(default="_ignore",
         description="Object id whose regions are treated as ignore masks.")
     filter_tag = String(default=None,
         description="Only count frames carrying this tag.")
 
-    def compatible(self, experiment: Experiment):
-        return isinstance(experiment, ReferralExperiment)
-
     @property
-    def _title_default(self):
+    def _title_default(self) -> str:
         return "Referral sequence accuracy"
 
-    def describe(self):
+    def describe(self) -> tuple[Result | None, ...]:
         return Measure(self.title, "", 0, 1, Sorting.DESCENDING),
 
     def subcompute(self, experiment: Experiment, tracker: Tracker,
-                   sequence: Sequence, dependencies: List[Grid]) -> Tuple[Any]:
+                   sequence: Sequence, dependencies: list[Grid]) -> tuple[Any, ...]:
         assert isinstance(experiment, ReferralExperiment)
 
         trajectories = experiment.gather(tracker, sequence)
@@ -111,43 +111,45 @@ class ReferralSequenceAccuracy(SeparableAnalysis):
         objects = [o for o in sequence.objects() if not o.startswith("_")]
         assert len(objects) == 1, f"Referral expects single-object sequences, got {objects}"
         groundtruth = sequence.object(objects[0])
+        assert groundtruth is not None, f"Missing groundtruth for object {objects[0]}"
         ignore_regions = sequence.object(self.ignore_masks)
 
         W, H = sequence.size
 
-        if self.filter_tag is not None:
-            frame_mask = [self.filter_tag in sequence.tags(i)
-                          for i in range(len(sequence))]
-            if not any(frame_mask):
-                frame_mask = None
-        else:
-            frame_mask = None
+        frame_mask = sequence.tag_mask(self.filter_tag, collapse_empty=True)
 
         # Pre-render GT and ignore masks once (shared across prompts).
-        gt_arrays: List = []
-        annotated: List[bool] = []
+        gt_arrays: list[FrameMask | None] = []
+        annotated: list[bool] = []
         for i, gt in enumerate(groundtruth):
-            if is_special(gt, Sequence.UNKNOWN):
-                gt_arrays.append(None); annotated.append(False); continue
+            if is_special(gt, SpecialCode.UNKNOWN):
+                gt_arrays.append(None)
+                annotated.append(False)
+                continue
             if frame_mask is not None and not frame_mask[i]:
-                gt_arrays.append(None); annotated.append(False); continue
+                gt_arrays.append(None)
+                annotated.append(False)
+                continue
             gt_arrays.append(_render_mask(gt, H, W))
             annotated.append(gt_arrays[-1] is not None)
 
-        ig_arrays = [None] * len(groundtruth)
+        ig_arrays: list[FrameMask | None] = [None] * len(groundtruth)
         if ignore_regions is not None:
             for i, ig in enumerate(ignore_regions):
                 if isinstance(ig, Mask):
                     ig_arrays[i] = _render_mask(ig, H, W)
 
-        all_overlaps: List[float] = []
+        all_overlaps: list[float] = []
 
         for trajectory in trajectories:
+            assert trajectory is not None   # gather leaves a missing prompt out unless asked to pad
             pred_regions = trajectory.regions()
             for i in range(len(groundtruth)):
                 if not annotated[i]:
                     continue
                 gm = gt_arrays[i]
+                assert gm is not None
+                # A trajectory that ends early has no prediction for the rest.
                 pred_region = pred_regions[i] if i < len(pred_regions) else None
                 pm = _render_mask(pred_region, H, W)
                 if pm is None:
@@ -160,46 +162,24 @@ class ReferralSequenceAccuracy(SeparableAnalysis):
 class ReferralAverageAccuracy(SequenceAggregator):
     """Average referral accuracy across sequences.
 
-    Reports the mean IoU over every evaluated (sequence, prompt, frame) triple,
-    weighted by the number of evaluated frames per sequence (i.e. true mean
-    IoU per predicted frame). Frames without GT (6fps gaps, empty GT masks)
-    are excluded by ReferralSequenceAccuracy.
+    The mean of the sequence accuracies. With ``weighted`` a sequence weighs as much as
+    it has frames, annotated or not and whatever the number of its prompts, as in the
+    official toolkit. Sequences without results are left out.
     """
 
     analysis = Include(ReferralSequenceAccuracy)
     weighted = Boolean(default=True,
-        description="Weight by sequence length (proportional to number of evaluated frames).")
-
-    def compatible(self, experiment: Experiment):
-        return isinstance(experiment, ReferralExperiment)
+        description="Weight a sequence by its number of frames.")
 
     @property
-    def _title_default(self):
+    def _title_default(self) -> str:
         return "Referral accuracy"
 
-    def dependencies(self):
-        return self.analysis,
-
-    def describe(self):
+    def describe(self) -> tuple[Result | None, ...]:
         return Measure(self.title, "", 0, 1, Sorting.DESCENDING),
 
-    def aggregate(self, _: Tracker, sequences: List[Sequence],
-                  results: Grid):
-        accuracy = 0.0
-        weight = 0.0
-
-        for i, sequence in enumerate(sequences):
-            if results[i, 0] is None:
-                continue
-            seq_iou = results[i, 0][0]
-
-            if self.weighted:
-                accuracy += seq_iou * len(sequence)
-                weight += len(sequence)
-            else:
-                accuracy += seq_iou
-                weight += 1
-
-        return (accuracy / weight,) if weight > 0 else (0.0,)
+    def aggregate(self, sequences: list[Sequence],
+                  results: Grid) -> tuple[Any, ...]:
+        return self._mean_column(sequences, results, 0, self.weighted),
 
 
