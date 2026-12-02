@@ -52,16 +52,28 @@ def _discover_channels(root: Path) -> dict[str, str]:
         channel_dir = root / name
         if not channel_dir.is_dir():
             continue
-        pattern = detect_frame_pattern(channel_dir)
+        pattern = _detect_frames(channel_dir)
         if pattern is not None:
             channels[name] = os.path.join(name, pattern)
 
-    if not channels:
-        pattern = detect_frame_pattern(root)
+    if "color" not in channels:
+        pattern = _detect_frames(root)
         if pattern is not None:
             channels["color"] = pattern
 
     return channels
+
+
+def _detect_frames(directory: Path) -> str | None:
+    """The frame pattern of a folder of numbered images (see :func:`detect_frame_pattern`).
+
+    :raises DatasetException: If the frames are numbered from 0. They would be read from
+        frame 1 on, each one paired with the annotation of the frame before it."""
+    pattern = detect_frame_pattern(directory)
+    if pattern is not None and (directory / (pattern % 0)).is_file():
+        raise DatasetException("The frames in {} are numbered from 0; the VOT format numbers them "
+                               "from 1".format(directory))
+    return pattern
 
 
 def _read_data(metadata: SequenceMetadata) -> SequenceData:
@@ -316,10 +328,10 @@ def download_dataset_meta(url: str, path: str) -> None:
 
 
 def _copy_frame_file(channel: Channel | None, index: int, destination: Path) -> bool:
-    """Copies a file-backed JPEG frame byte-for-byte to ``destination``.
+    """Copies a file-backed frame byte-for-byte to ``destination`` of the same type.
 
-    Used by :func:`write_sequence` to avoid re-encoding (and quality loss) when the source
-    frame is already a JPEG file on disk.
+    Used by :func:`write_sequence` to avoid re-encoding, which would lose JPEG quality
+    and the 16-bit values of depth and infrared frames.
 
     :param channel: The source channel, or ``None``.
     :param index: The frame index in the channel.
@@ -335,10 +347,22 @@ def _copy_frame_file(channel: Channel | None, index: int, destination: Path) -> 
     if not source_file:
         return False
     source_path = Path(source_file)
-    if source_path.suffix.lower() not in (".jpg", ".jpeg") or not source_path.is_file():
+    if source_path.suffix.lower() != destination.suffix.lower() or not source_path.is_file():
         return False
     shutil.copy2(source_path, destination)
     return True
+
+
+def _frame_mask(source_channel: Channel | None) -> str:
+    """The default frame mask with the extension of the channel's files, so that file-backed
+    frames are copied as they are."""
+    layout = source_channel.disk_layout if source_channel is not None else None
+    if layout is None:
+        return DEFAULT_FRAME_MASK
+
+    _, pattern = layout
+    extension = os.path.splitext(pattern)[1]
+    return "%08d" + extension if extension else DEFAULT_FRAME_MASK
 
 
 def _source_channel_layout(source_channel: Channel | None, channel_name: str,
@@ -361,29 +385,29 @@ def _source_channel_layout(source_channel: Channel | None, channel_name: str,
         try:
             rel = os.path.relpath(base, root)
         except ValueError:
-            return channel_name, DEFAULT_FRAME_MASK
+            return channel_name, _frame_mask(source_channel)
 
         # Outside the root: repeating the path would write next to the copy, onto the source.
         outside = os.path.isabs(rel) or rel.split(os.sep)[0] == os.pardir
         if outside:
-            return channel_name, DEFAULT_FRAME_MASK
+            return channel_name, _frame_mask(source_channel)
 
         return ("" if rel in (".", "") else rel), pattern
-    return channel_name, DEFAULT_FRAME_MASK
+    return channel_name, _frame_mask(source_channel)
 
 
 def write_sequence(directory: str | Path, sequence: Sequence, preserve_layout: bool = False) -> None:
     """Writes a sequence to a directory in the VOT format.
 
     Each channel is written as a directory of images; the groundtruth, tags, values and the
-    ``sequence`` metadata file are written into the root. File-backed JPEG frames are copied
-    byte-for-byte (no re-encoding); other frames are encoded with OpenCV.
+    ``sequence`` metadata file are written into the root. File-backed frames are copied
+    byte-for-byte and keep their file type; other frames are encoded with OpenCV.
 
     :param directory: The directory to write the sequence to.
     :param sequence: The sequence to write.
     :param preserve_layout: When True, reproduce each source channel's exact subdirectory and
         filename pattern (e.g. ``color/%05dv.jpg``) instead of normalizing to
-        ``<channel>/%08d.jpg``. Defaults to False.
+        ``<channel>/%08d.<extension>``. Defaults to False.
     """
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
@@ -406,7 +430,7 @@ def write_sequence(directory: str | Path, sequence: Sequence, preserve_layout: b
         if preserve_layout:
             rel_dir, file_pattern = _source_channel_layout(source_channel, channel, root)
         else:
-            rel_dir, file_pattern = channel, DEFAULT_FRAME_MASK
+            rel_dir, file_pattern = channel, _frame_mask(source_channel)
 
         cdir = directory / rel_dir if rel_dir else directory
         cdir.mkdir(parents=True, exist_ok=True)

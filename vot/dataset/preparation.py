@@ -8,6 +8,7 @@ tags and values are all handled.
 """
 
 import logging
+import os
 import shutil
 import subprocess
 import xml.etree.ElementTree as ET
@@ -26,6 +27,9 @@ from vot.dataset.proxy import FrameMapSequence
 from vot.dataset.statistics import SizeWindow, SliceCheck, find_size_range_windows, verify_slice
 
 logger = logging.getLogger("vot")
+
+ANCHOR_FILE = "anchor.value"
+"""Per-frame multistart anchors: positive runs forward, negative runs backward."""
 
 
 class SizeSlice(TypedDict):
@@ -46,6 +50,27 @@ def _sequence_length(sequence_dir: str | Path) -> int:
     return len(load_sequence(str(sequence_dir)))
 
 
+def _check_output(output_dir: str | Path, *inputs: str | Path) -> None:
+    """Refuses to write a sequence over one of the sequences it is made from.
+
+    The folders are compared as files on disk, so a path that differs only in case on
+    macOS or Windows, or that goes through a link, is still recognised.
+
+    :param output_dir: The directory that is about to be written.
+    :param inputs: The sequences that are read; none of them may be in ``output_dir``.
+
+    :raises ValueError: If ``output_dir`` is an input or holds one.
+    """
+    if not os.path.exists(output_dir):
+        return
+
+    for source in inputs:
+        resolved = Path(source).resolve()
+        for folder in (resolved, *resolved.parents):
+            if os.path.samefile(output_dir, folder):
+                raise ValueError("Output directory {} would replace the source {}".format(output_dir, source))
+
+
 def _replace_output(output_dir: Path, *inputs: Path) -> None:
     """Removes the sequence an earlier call wrote to ``output_dir``, to write it again.
 
@@ -57,11 +82,7 @@ def _replace_output(output_dir: Path, *inputs: Path) -> None:
     if not output_dir.exists():
         return
 
-    target = output_dir.resolve()
-    for source in inputs:
-        source = source.resolve()
-        if target == source or target in source.parents:
-            raise ValueError("Output directory {} would replace the source {}".format(output_dir, source))
+    _check_output(output_dir, *inputs)
 
     is_sequence = (output_dir / METADATA_FILE).is_file() or (output_dir / GROUNDTRUTH_FILE).is_file()
     is_empty = output_dir.is_dir() and not any(output_dir.iterdir())
@@ -519,7 +540,7 @@ def generate_anchors_for_sequence(sequence_dir: str | Path, force: bool = False)
     :returns: True if the file was written, False if it already existed and ``force`` was False.
     """
     sequence_dir = Path(sequence_dir)
-    anchor_file = sequence_dir / "anchor.value"
+    anchor_file = sequence_dir / ANCHOR_FILE
     if anchor_file.exists() and not force:
         logger.info("Anchor file exists, skipping: %s", anchor_file)
         return False
@@ -554,9 +575,10 @@ def take_slice(source_dir: str | Path, begin_frame: int, end_frame: int,
     :param end_frame: Last frame to include (1-based, inclusive).
     :param output_dir: Destination directory.
 
-    :raises ValueError: If the slice bounds are out of range.
+    :raises ValueError: If the slice bounds are out of range, or ``output_dir`` holds the source.
     :returns: The destination directory.
     """
+    _check_output(output_dir, source_dir)
     source = load_sequence(str(source_dir))
     length = len(source)
     if begin_frame < 1 or end_frame > length or begin_frame > end_frame:
@@ -575,11 +597,12 @@ def subsample_sequence(source_dir: str | Path, step: int, output_dir: str | Path
     :param step: Subsampling step (2 = every 2nd frame, etc.).
     :param output_dir: Destination directory.
 
-    :raises ValueError: If ``step`` is less than 1.
+    :raises ValueError: If ``step`` is less than 1, or ``output_dir`` holds the source.
     :returns: The destination directory.
     """
     if step < 1:
         raise ValueError("step must be >= 1")
+    _check_output(output_dir, source_dir)
     source = load_sequence(str(source_dir))
     output_dir = _rewrite_sequence(source, output_dir, range(0, len(source), step))
     logger.info("Subsampled %s step=%d -> %s", source_dir, step, output_dir)
@@ -595,13 +618,32 @@ def reverse_sequence(source_dir: str | Path, dest_dir: str | Path) -> Path:
     :param source_dir: Source VOT sequence directory.
     :param dest_dir: Destination directory for the reversed sequence; created if missing.
 
+    :raises ValueError: If ``dest_dir`` holds the source.
     :returns: The destination directory.
     """
+    _check_output(dest_dir, source_dir)
     source = load_sequence(str(source_dir))
     dest_dir = _rewrite_sequence(source, dest_dir, reversed(range(len(source))), preserve_layout=True)
+    _turn_anchors_around(dest_dir)
     SequenceList(dest_dir.parent).append(dest_dir.name)
     logger.info("Reversed sequence written to %s", dest_dir)
     return dest_dir
+
+
+def _turn_anchors_around(sequence_dir: Path) -> None:
+    """Turns the multistart anchors of a reversed sequence around.
+
+    An anchor value is positive for a run that goes forward from its frame and negative
+    for one that goes backward. In the reversed sequence the same frames lie on the
+    other side of the anchor, so the sign changes."""
+    anchor_file = sequence_dir / ANCHOR_FILE
+    if not anchor_file.is_file():
+        return
+
+    lines = anchor_file.read_text().splitlines()
+    # ``0.0 - value`` writes no negative zero.
+    turned = [str(0.0 - float(line)) if line.strip() else line for line in lines]
+    anchor_file.write_text("\n".join(turned) + "\n")
 
 
 def delayed_init_variants(source_dir: str | Path, count: int, repetitions: int,
