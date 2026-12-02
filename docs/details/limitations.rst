@@ -1,8 +1,9 @@
 Known limitations
 =================
 
-Behaviour that is known to be imperfect and is kept as it is, so that results stay
-comparable with the ones already published.
+Behaviour that is known to be imperfect. Most of it is kept as it is, so that results stay
+comparable with the ones already published; the last section lists problems of the output
+that do not change any score.
 
 Supervised experiment and a target that leaves the view
 --------------------------------------------------------
@@ -13,7 +14,8 @@ frame without a groundtruth region: a frame marked as unknown, a non-finite line
 ``nan,nan,nan,nan``, or a groundtruth file shorter than the sequence.
 
 On such a frame the outcome follows from the overlap alone, which is zero for any
-reported region and one if both regions are empty:
+reported region and one if the tracker reports no region (see `Overlap of empty regions
+and of non-finite rectangles`_):
 
 * A tracker that still reports a region is given a failure in the first frame without
   groundtruth. It is reinitialized in the next frame that has a groundtruth region, the
@@ -77,6 +79,21 @@ uses to detect a failure. It is wrong in two cases, as it is in the official too
 Regions that span two or more pixels in both directions inside the image are not
 affected. The referral accuracy computes its own overlap and has neither problem.
 
+Overlap of empty regions and of non-finite rectangles
+-----------------------------------------------------
+
+Two more cases of the overlap are as in the official toolkit:
+
+* Two empty regions overlap 1 only when both lie at the origin. An empty region
+  elsewhere, such as a rectangle of zero size at the last position of the target, overlaps
+  0 with an empty or unknown groundtruth: it is a wrong answer where the target is absent,
+  and in the supervised experiment a failure. A tracker that reports no region (``None``
+  from a Python tracker, ``0,0,0,0`` over TraX) is not affected.
+* A rectangle with a non-finite coordinate in a binary results file, the default format,
+  gets an arbitrary overlap, often a high one: ``nan,nan,nan,nan`` against a 30 x 40 box in
+  a 100 x 100 image overlaps 0.92. A text results file reads such a line as an unknown
+  region. A tracker should report absence as no region, not as NaN.
+
 Masks that are one pixel wide or high
 -------------------------------------
 
@@ -92,6 +109,44 @@ first column or row for no box at all. Both are in the official toolkit as well:
 
 Rectangles and polygons are not affected.
 
+Point accuracy and the first prediction
+---------------------------------------
+
+The point accuracy (``point_accuracy``) leaves out the frame after the initialization of
+a point when ``skip_first`` is set, the default, in addition to the initialization frame,
+which has no prediction. The first prediction of the tracker is therefore not scored. The
+official toolkit does the same; :doc:`differences` describes the one case where the two
+leave out different frames.
+
+Unknown groundtruth in the long-term precision and recall
+---------------------------------------------------------
+
+The ``ignore_unknown`` option of the long-term precision and recall (``pr_curves``) is
+accepted but has no effect, as in the official toolkit; the F-score is computed from the
+same curves. A frame whose groundtruth is unknown is always left out of the frames in
+which the target is visible, the denominator of the recall. It always counts in the
+precision when the confidence of the tracker reaches the threshold, with an overlap of
+zero for any reported region and one if the tracker reports no region.
+
+Real-time experiments and slow trackers
+---------------------------------------
+
+The realtime runtime makes a tracker that is slower than the frame rate of the sequence
+skip frames, as in the official toolkit. It skips a frame only while the delay left over
+is longer than one frame interval, and forgets the rest of the delay when it gives the
+tracker a frame. A tracker that needs at most two frame intervals per frame is therefore
+never made to skip one: on a 30 FPS sequence a tracker running at 15.5, 20 or 29 FPS gets
+every frame, where real time would allow it about 52, 67 and 97 % of them. Slower trackers
+skip fewer frames than real time would make them skip.
+
+Tracker arguments of TraX and folder trackers
+---------------------------------------------
+
+The ``arg_<name>`` entries of a tracker definition reach only Python trackers, as keyword
+arguments of the tracker object. TraX and folder trackers do not receive them, as in the
+official toolkit, and run with their own defaults. Give their settings on the command line
+or in ``env_*`` variables.
+
 Analysis cache and results that change
 --------------------------------------
 
@@ -104,3 +159,15 @@ reports still show the scores of its earlier results until ``cache/analysis`` is
 Result files are written in place. A run that is interrupted while it writes one, or a
 full disk, leaves a file that cannot be read; ``vot evaluate`` lists its sequence and
 running it again with ``--force`` replaces the file.
+
+Output that does not affect the scores
+--------------------------------------
+
+* The expected average overlap curve of the supervised experiment is ``NaN`` in the
+  columns that no run reaches. ``vot analysis --format json`` writes them as ``NaN``,
+  which Python reads but which is not valid JSON: ``jq`` and JavaScript's ``JSON.parse``
+  reject the file. In 0.9.0 the curve ended with the longest run, before those columns.
+* Preview videos (``preview_videos``) draw all repetitions of an experiment as one
+  trajectory: each frame shows the region of the last repetition that has one there, and
+  the failures of all repetitions are marked together. For a deterministic tracker, whose
+  repetitions are identical, the video shows its run.
