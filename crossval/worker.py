@@ -8,9 +8,13 @@ the command. A worker takes a task whose needs are met by creating jobs/claims/<
 which only one worker can do, and runs it with its log in logs/tasks/<identifier>.log. At
 the end it writes jobs/done/<identifier>: the exit code, the host, the duration and the
 CPU and GPU model, which finish uses to tell differences of the machines from those of the
-toolkits. A worker runs tasks side by side while their costs fit in its slots, and stops
-when every task of its pool is claimed and its own tasks have ended. A real-time task costs
-all slots, so that nothing else runs beside it while it is timed.
+toolkits. A need is met when its task has ended with exit code 0; a task whose need failed
+is blocked and never runs. A worker touches the claims of its running tasks; a claim that
+nobody touched for LOST_AFTER seconds belongs to a worker that was killed, and its task is
+recorded as failed with exit code -1. A worker runs tasks side by side while their costs
+fit in its slots, and stops when every task of its pool is claimed or blocked and its own
+tasks have ended. A real-time task costs all slots, so that nothing else runs beside it
+while it is timed.
 
 Start as many workers as the machines allow, on one machine or as cluster jobs (see
 slurm/worker.sh); they share the round through the file system.
@@ -26,6 +30,9 @@ from pathlib import Path
 
 HOST = socket.gethostname()
 JOB = os.environ.get("SLURM_JOB_ID", "local")
+
+#: Seconds after which a claim that its worker no longer touches is taken as lost.
+LOST_AFTER = 15 * 60
 
 
 def say(text: str) -> None:
@@ -70,15 +77,25 @@ class Round:
         for directory in (self.claims, self.done, self.logs):
             directory.mkdir(parents=True, exist_ok=True)
 
-    def read(self, pool: str) -> list[tuple[str, int, list[str], str]]:
-        tasks: list[tuple[str, int, list[str], str]] = []
+    def read(self) -> list[tuple[str, str, int, list[str], str]]:
+        """Every task of the round: identifier, pool, cost, needs and command."""
+        tasks: list[tuple[str, str, int, list[str], str]] = []
         for line in self.tasks.read_text().splitlines():
             if not line.strip():
                 continue
-            identifier, task_pool, cost, needs, command = line.split("\t", 4)
-            if task_pool == pool:
-                tasks.append((identifier, int(cost), [] if needs == "-" else needs.split(","), command))
+            identifier, pool, cost, needs, command = line.split("\t", 4)
+            tasks.append((identifier, pool, int(cost), [] if needs == "-" else needs.split(","), command))
         return tasks
+
+    def exits(self) -> dict[str, int]:
+        """The exit code of every task that has ended."""
+        codes: dict[str, int] = {}
+        for record in self.done.iterdir():
+            try:
+                codes[record.name] = int(json.loads(record.read_text())["exit"])
+            except (OSError, ValueError, KeyError):
+                pass  # still being written
+        return codes
 
     def claim(self, identifier: str) -> bool:
         try:
@@ -88,9 +105,45 @@ class Round:
         (self.claims / identifier / "by").write_text(f"{JOB} {HOST}\n")
         return True
 
+    def beat(self, identifier: str) -> None:
+        """Shows the other workers that the task is still running."""
+        os.utime(self.claims / identifier)
 
-def ready(needs: list[str], done: set[str]) -> bool:
-    return all(Path(need).exists() if need.startswith("/") else need in done for need in needs)
+    def give_up_lost(self) -> list[str]:
+        """Records the tasks whose worker stopped touching their claim as failed, so that
+        the tasks that need them are blocked instead of waiting for ever."""
+        lost: list[str] = []
+        for identifier in os.listdir(self.claims):
+            claim = self.claims / identifier
+            try:
+                silent = time.time() - claim.stat().st_mtime
+            except OSError:
+                continue  # removed meanwhile
+            if silent < LOST_AFTER or (self.done / identifier).exists():
+                continue
+            # A worker killed right after claiming has not written who it is.
+            by = (claim / "by").read_text().strip() if (claim / "by").is_file() else "unknown"
+            (self.done / identifier).write_text(json.dumps({"exit": -1, "lost": by}) + "\n")
+            lost.append(identifier)
+        return lost
+
+
+def ready(needs: list[str], exits: dict[str, int]) -> bool:
+    return all(Path(need).exists() if need.startswith("/") else exits.get(need) == 0 for need in needs)
+
+
+def blocked(tasks: list[tuple[str, str, int, list[str], str]], exits: dict[str, int]) -> set[str]:
+    """The tasks that can never run: a task they need failed, or is blocked itself."""
+    failed = {identifier for identifier, code in exits.items() if code != 0}
+    found: set[str] = set()
+    grown = True
+    while grown:
+        grown = False
+        for identifier, _, _, needs, _ in tasks:
+            if identifier not in found and any(need in failed or need in found for need in needs):
+                found.add(identifier)
+                grown = True
+    return found
 
 
 def main() -> int:
@@ -119,12 +172,18 @@ def main() -> int:
                 say(f"done {identifier}: exit {process.returncode} after {duration / 60:.1f} min")
                 del running[identifier]
 
-        tasks = work.read(pool)
-        claimed, done = set(os.listdir(work.claims)), set(os.listdir(work.done))
+        for identifier in running:
+            work.beat(identifier)
+        for identifier in work.give_up_lost():
+            say(f"lost {identifier}: its worker has not been heard from for {LOST_AFTER // 60} min")
+
+        every = work.read()
+        tasks = [task for task in every if task[1] == pool]
+        claimed, exits = set(os.listdir(work.claims)), work.exits()
         used = sum(cost for _, cost, _ in running.values())
-        for identifier, cost, needs, command in tasks:
+        for identifier, _, cost, needs, command in tasks:
             share = min(cost, slots)
-            if identifier in claimed or used + share > slots or not ready(needs, done) or not work.claim(identifier):
+            if identifier in claimed or used + share > slots or not ready(needs, exits) or not work.claim(identifier):
                 continue
             log = open(work.logs / f"{identifier}.log", "w")
             log.write(f"# {JOB} on {HOST}: {command}\n")
@@ -138,8 +197,10 @@ def main() -> int:
             used += share
             say(f"started {identifier}")
 
-        if not running and all(task[0] in set(os.listdir(work.claims)) for task in tasks):
-            say("nothing left in this pool")
+        claimed, stuck = set(os.listdir(work.claims)), blocked(every, work.exits())
+        if not running and all(task[0] in claimed or task[0] in stuck for task in tasks):
+            left = sorted(task[0] for task in tasks if task[0] in stuck and task[0] not in claimed)
+            say("nothing left in this pool" + (f"; blocked by a failed task: {', '.join(left)}" if left else ""))
             return 0
         time.sleep(20)
 
