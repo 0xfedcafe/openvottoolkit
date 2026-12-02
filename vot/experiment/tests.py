@@ -535,6 +535,30 @@ class TestUnsupervisedExperiment(_ExperimentTempCase):
         self.assertEqual(self._stored_runs(experiment, mended, sequence), 3)
         self.assertFalse(experiment.crashed(mended, sequence))
 
+    def test_a_sequence_name_is_no_pattern(self):
+        """``seq[1]`` names its own files: a forced evaluation replaces its runs and the
+        properties of its runs are read."""
+        import shutil
+
+        from vot.dataset import load_sequence
+        from vot.dataset.dummy import generate_dummy
+        from vot.tracker import Trajectory
+
+        dummy = generate_dummy(length=6, objects=1)
+        shutil.copytree(dummy.metadata("root"), self.tmp / "seq[1]")
+        sequence = load_sequence(str(self.tmp / "seq[1]"))
+
+        crashing, _ = self._crashing(crash_at=3)
+        self._make_experiment(repetitions=5, early_stop=False).execute(crashing, sequence)
+        experiment = self._make_experiment(repetitions=5, early_stop=True)
+        mended, _ = self._crashing(crash_at=len(sequence))
+        experiment.execute(mended, sequence, force=True)
+
+        self.assertEqual(self._stored_runs(experiment, mended, sequence), 3)
+        self.assertFalse(experiment.crashed(mended, sequence))
+        stored = Trajectory.read(experiment.results(mended, sequence), "seq[1]_001")
+        self.assertAlmostEqual(stored.properties(1)["confidence"], 0.9)
+
     def test_a_forced_evaluation_replaces_identical_stored_runs(self):
         """Three identical stored runs stop an evaluation early, but not one with
         ``force``: the crashed runs that the warning asks to run again are replaced."""

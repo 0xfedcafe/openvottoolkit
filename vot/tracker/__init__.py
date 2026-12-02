@@ -932,19 +932,18 @@ class RealtimeTrackerRuntime(OnlineTrackerRuntime):
         """Updates the tracker runtime with specified frame and objects. Returns the
         updated objects and the time it took to update the tracker.
 
-        Note that adding new objects is not supported in realtime tracker runtime, as a frame may be skipped
-        if the tracker fails to update within the specified interval.
+        A frame that brings new objects is always given to the tracker, which has to
+        start tracking them on it, even when it would otherwise be skipped.
 
         :param frame: The frame to update the tracker with.
-        :param new: The objects to update the tracker with. Setting new objects is not supported in realtime tracker and will raise an assertion error.
+        :param new: The objects that appear in this frame, if any.
 
         :returns: tuple[FrameObjects, float] -- The updated objects and the time it took to update the tracker."""
 
         # isinstance, not ``len``: a bare ``ObjectStatus`` is a namedtuple.
-        assert new is None or (isinstance(new, list) and len(new) == 0), \
-            "Adding new objects is not supported in realtime tracker runtime"
+        adds_objects = new is not None and not (isinstance(new, list) and len(new) == 0)
 
-        if self._time > self._interval:
+        if self._time > self._interval and not adds_objects:
             self._time = self._time - self._interval
             # Replaying the last status; narrow for the type checker.
             assert self._status is not None, "Realtime cached status was not set yet"
@@ -952,7 +951,7 @@ class RealtimeTrackerRuntime(OnlineTrackerRuntime):
         self._status = None
         self._time = 0
 
-        status, time = self._runtime.update(frame, None)
+        status, time = self._runtime.update(frame, new)
 
         if time > self._interval:
             if self._countdown > 0:

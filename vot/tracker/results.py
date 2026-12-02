@@ -2,6 +2,7 @@
 
 import os
 import fnmatch
+import glob
 from collections.abc import Iterator
 from typing import IO, Any, NamedTuple, TYPE_CHECKING, overload
 from copy import copy
@@ -80,6 +81,13 @@ class Results(object):
         :rtype: list"""
 
         return fnmatch.filter(self._storage.documents(), pattern)
+
+    def property_files(self, name: str) -> list[str]:
+        """Returns the property files (``<name>_<property>.value``) of a trajectory.
+
+        :param name: Trajectory name (without extension), taken literally even if it
+            holds pattern characters such as ``[``."""
+        return self.find(glob.escape(name) + "_*.value")
     
 class Run(NamedTuple):
     """A stretch of a trajectory in which the tracker ran without being started again."""
@@ -135,7 +143,7 @@ class Trajectory(object):
         else:
             return []
 
-        for propertyfile in results.find(name + "_*.value"):
+        for propertyfile in results.property_files(name):
             files.append(propertyfile)
 
         return files
@@ -187,7 +195,7 @@ class Trajectory(object):
         trajectory = Trajectory(len(regions))
         trajectory._regions = regions
 
-        for propertyfile in results.find(name + "_*.value"):
+        for propertyfile in results.property_files(name):
             filehandle = results.read(propertyfile)
             assert filehandle is not None, "read() returned None despite find() reporting the file"
             with filehandle:
@@ -394,7 +402,7 @@ class Trajectory(object):
         if results.exists(other):
             results.delete(other)
 
-        for propertyfile in results.find(name + "_*.value"):
+        for propertyfile in results.property_files(name):
             if property_name(name, propertyfile) not in self._properties:
                 results.delete(propertyfile)
 
