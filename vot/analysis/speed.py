@@ -5,6 +5,7 @@ property, stored as ``<results>_time.value``): per-tracker, per-sequence and agg
 speed measures and a per-frame FPS curve.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -50,7 +51,14 @@ class SpeedMetrics:
         """Reads a :meth:`SequenceSpeed.subcompute` result tuple
         ``(fps, time_ms, per_frame_fps, samples)``, discarding the per-frame curve."""
         fps, time_ms, _, frames = result
-        return cls(fps, time_ms, frames)
+        return cls(fps or 0.0, time_ms or 0.0, frames)
+
+    def measures(self) -> tuple[float | None, float | None]:
+        """The frame rate and the frame time, or ``None`` for both if nothing was timed,
+        so that an untimed tracker is not ranked."""
+        if self.frames == 0:
+            return None, None
+        return self.fps, self.time_ms
 
     @staticmethod
     def pooled(metrics: list["SpeedMetrics"]) -> "SpeedMetrics":
@@ -96,16 +104,19 @@ def _per_frame_times(trajectory: Trajectory) -> list[tuple[int, float]]:
     return pairs
 
 
-def compute_speed(trajectory: Trajectory, skip_initial: int = 5) -> tuple[SpeedMetrics, list[tuple[int, float]]]:
+def compute_speed(trajectory: Trajectory, skip_initial: int = 5,
+                  initializations: Iterable[int] | None = None) -> tuple[SpeedMetrics, list[tuple[int, float]]]:
     """Computes average FPS, average frame time and per-frame FPS for a single trajectory.
 
     The averages cover updates only: (re)initialization frames are excluded, and
-    ``skip_initial`` drops the leading update samples (warmup, counted in samples, not
-    frames). FPS is pooled, so ``fps == 1000 / time_ms``. The per-frame curve keeps every
-    positive-time sample at its frame index.
+    ``skip_initial`` drops the first update samples the tracker processed (warmup,
+    counted in samples, not frames). FPS is pooled, so ``fps == 1000 / time_ms``. The
+    per-frame curve keeps every positive-time sample at its frame index.
 
     :param trajectory: The tracker trajectory to inspect.
     :param skip_initial: Number of leading update samples to discard before averaging. Defaults to 5.
+    :param initializations: Frames to leave out as initializations. Defaults to the
+        initialization frames of ``trajectory``.
 
     :returns: The averaged :class:`SpeedMetrics` (all zeros when no update samples exist)
         and the per-frame FPS curve, a list of ``(frame_index, fps)`` pairs (empty when
@@ -118,16 +129,48 @@ def compute_speed(trajectory: Trajectory, skip_initial: int = 5) -> tuple[SpeedM
 
     per_frame_fps = [(frame, 1.0 / elapsed) for frame, elapsed in pairs]
 
-    initializations = set(trajectory.markers()[0])
-    samples = [(frame, elapsed) for frame, elapsed in pairs if frame not in initializations]
+    excluded = set(trajectory.markers()[0] if initializations is None else initializations)
+    samples = [(frame, elapsed) for frame, elapsed in pairs if frame not in excluded]
     if not samples:
         return SpeedMetrics(), per_frame_fps
+
+    # In processing order: a run moves away from its first initialization, and a
+    # backward multistart run goes down to frame 0.
+    first = min(excluded, default=0)
+    samples.sort(key=lambda sample: abs(sample[0] - first))
 
     tail = samples[skip_initial:] if len(samples) > skip_initial else samples
     times_array = np.asarray([t for _, t in tail], dtype=float)
     fps = float(len(tail) / np.sum(times_array))
     time_ms = float(np.mean(times_array) * 1000.0)
     return SpeedMetrics(fps, time_ms, len(tail)), per_frame_fps
+
+
+def _timed_runs(experiment: Experiment, tracker: Tracker, sequence: Sequence) -> list[tuple[Trajectory, set[int]]]:
+    """One timed trajectory per run of a tracker, with the frames on which it initialized
+    an object.
+
+    In a multi-object run every object's trajectory holds the time of the whole frame, so
+    the first stored one gives the times of the run and the others add their
+    initializations: each frame is counted once."""
+    assert isinstance(experiment, _SPEED_EXPERIMENTS)
+
+    if isinstance(experiment, MultiStartExperiment) or len(sequence.objects()) < 2:
+        trajectories = [t for t in experiment.gather(tracker, sequence) if t is not None]
+        return [(trajectory, set(trajectory.markers()[0])) for trajectory in trajectories]
+
+    per_object = [experiment.gather(tracker, sequence, objects=[obj], pad=True) for obj in sequence.objects()]
+
+    runs: list[tuple[Trajectory, set[int]]] = []
+    for repetition in zip(*per_object):
+        stored = [trajectory for trajectory in repetition if trajectory is not None]
+        if not stored:
+            continue
+
+        initializations = set().union(*(trajectory.markers()[0] for trajectory in stored))
+        runs.append((stored[0], initializations))
+
+    return runs
 
 
 class SequenceSpeed(SeparableAnalysis):
@@ -171,13 +214,11 @@ class SequenceSpeed(SeparableAnalysis):
         :raises MissingResultsException: When no trajectory files exist for the pair.
         :returns: ``(average_fps, average_time_ms, per_frame_fps, samples)``, where
             ``samples`` is the number of timed updates the averages cover (over all runs).
+            The averages are ``None`` when no update was timed.
         :rtype: tuple[Any, ...]
         """
-        assert isinstance(experiment, _SPEED_EXPERIMENTS)
-
-        # Drop ``None`` placeholders (possible with ``pad=True``).
-        trajectories = [t for t in experiment.gather(tracker, sequence) if t is not None]
-        if len(trajectories) == 0:
+        timed_runs = _timed_runs(experiment, tracker, sequence)
+        if len(timed_runs) == 0:
             raise MissingResultsException()
 
         # Merge samples by absolute frame index: multistart anchor runs cover different
@@ -185,8 +226,8 @@ class SequenceSpeed(SeparableAnalysis):
         merged: dict[int, list[float]] = {}
         runs: list[SpeedMetrics] = []
 
-        for trajectory in trajectories:
-            metrics, curve = compute_speed(trajectory, self.skip_initial)
+        for trajectory, initializations in timed_runs:
+            metrics, curve = compute_speed(trajectory, self.skip_initial, initializations)
             runs.append(metrics)
             for frame, fps in curve:
                 merged.setdefault(frame, []).append(fps)
@@ -196,7 +237,8 @@ class SequenceSpeed(SeparableAnalysis):
 
         per_frame_fps = sorted((frame, sum(values) / len(values)) for frame, values in merged.items())
 
-        return combined.fps, combined.time_ms, per_frame_fps, combined.frames
+        fps, time_ms = combined.measures()
+        return fps, time_ms, per_frame_fps, combined.frames
 
 
 class AverageSpeed(SequenceAggregator):
@@ -231,9 +273,10 @@ class AverageSpeed(SequenceAggregator):
         :param results: A grid row holding one :class:`SequenceSpeed` tuple per sequence.
         :type results: Grid
 
-        :returns: ``(average_fps, average_time_ms, None)``. The third slot is reserved by the descriptor tuple.
+        :returns: ``(average_fps, average_time_ms, None)``, the averages ``None`` when no
+            update was timed. The third slot is reserved by the descriptor tuple.
         :rtype: tuple[Any, ...]
         """
         metrics = [SpeedMetrics.from_sequence_result(entry) for entry in results if entry is not None]
-        combined = SpeedMetrics.pooled(metrics)
-        return combined.fps, combined.time_ms, None
+        fps, time_ms = SpeedMetrics.pooled(metrics).measures()
+        return fps, time_ms, None

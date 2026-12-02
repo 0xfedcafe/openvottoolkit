@@ -189,6 +189,13 @@ class TestFailureHeatmap(unittest.TestCase):
         self.assertEqual(report._column_value(_FakeSequence("forth_speedup_4x_428f")), (4, "4"))
         self.assertIsNone(report._column_value(_FakeSequence("no_factor_here")))
 
+    def test_fractional_values_from_names_keep_their_own_columns(self):
+        """Values read from names are exact: 0.25 and 0.5 are not merged into a column 0."""
+        from vot.report.heatmap import FailureHeatmap
+        report = FailureHeatmap(axis="name", pattern=r"_x([0-9.]+)_")
+        columns = [report._column_value(_FakeSequence("seq_x%s_" % factor)) for factor in ("0.25", "0.5", "1", "1.5")]
+        self.assertEqual(columns, [(0.25, "0.25"), (0.5, "0.5"), (1, "1"), (1.5, "1.5")])
+
     def test_category_order_overrides_first_seen(self):
         """``category_order`` reorders the bands; unlisted categories are appended."""
         from vot.report.heatmap import FailureHeatmap
