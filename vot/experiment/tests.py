@@ -611,19 +611,24 @@ class TestUnsupervisedExperiment(_ExperimentTempCase):
         # The other target stays hidden.
         self.assertIsNone(transformed[0].object("001"))
 
-    def test_a_late_object_of_a_multi_object_run_is_initialized_where_it_appears(self):
-        """The initialization marker of an object that appears on frame 2 is on frame 2,
-        and the frames before it have no output, as in a single-object run."""
+    def _late_sequence(self):
+        """Four frames with two objects, the second of which appears on frame 2."""
         from vot.dataset import load_sequence
         from vot.dataset.dummy import generate_dummy
-        from vot.region import Rectangle, Special, SpecialCode
-        from vot.tracker import ObjectStatus, RunResult, Tracker, Trajectory
 
         folder = self.tmp / "late"
         shutil.copytree(str(generate_dummy(length=4, objects=2).metadata("root")), folder)
         lines = (folder / "groundtruth_001.txt").read_text().splitlines()
         (folder / "groundtruth_001.txt").write_text("\n".join(["0", "0"] + lines[2:]) + "\n")
-        sequence = load_sequence(str(folder))
+        return load_sequence(str(folder))
+
+    def test_a_late_object_of_a_multi_object_run_is_initialized_where_it_appears(self):
+        """The initialization marker of an object that appears on frame 2 is on frame 2,
+        and the frames before it have no output, as in a single-object run."""
+        from vot.region import Rectangle, Special, SpecialCode
+        from vot.tracker import ObjectStatus, RunResult, Tracker, Trajectory
+
+        sequence = self._late_sequence()
 
         class Runtime(_StubRuntime):
             multiobject = True
@@ -649,6 +654,58 @@ class TestUnsupervisedExperiment(_ExperimentTempCase):
             codes[oid] = [region.code if isinstance(region, Special) else None for region in trajectory]
         self.assertEqual(codes["000"], [SpecialCode.INITIALIZATION, None, None, None])
         self.assertEqual(codes["001"], [SpecialCode.UNKNOWN, SpecialCode.UNKNOWN, SpecialCode.INITIALIZATION, None])
+
+    def test_a_realtime_run_takes_a_late_object_only_when_told_to(self):
+        """A realtime run of a multi-object tracker stops before its first frame when an
+        object appears later, and stores nothing. With ``late_objects`` it runs."""
+        from vot.region import Rectangle, Special, SpecialCode
+        from vot.tracker import ObjectStatus, OnlineTrackerRuntime, Tracker, TrackerException, Trajectory
+
+        sequence = self._late_sequence()
+        calls: list[int] = []
+
+        class Runtime(OnlineTrackerRuntime):
+            """Answers every object it was given so far with a box."""
+
+            multiobject = True
+
+            def stop(self) -> None:
+                pass
+
+            def restart(self) -> None:
+                pass
+
+            def _answer(self, objects: int):
+                calls.append(objects)
+                return [ObjectStatus(Rectangle(0, 0, 5, 5), {}) for _ in range(objects)], 0.01
+
+            def initialize(self, frame, new=None):
+                return self._answer(len(new))
+
+            def update(self, frame, new=None):
+                return self._answer(calls[-1] + len(new or []))
+
+        class MultiObjectTracker(_StubTracker):
+            def runtime(self, log: bool = False):
+                return Runtime(cast(Tracker, self))
+
+        tracker = cast(Tracker, MultiObjectTracker())
+
+        strict = self._make_experiment(repetitions=1, multiobject=True, realtime={"grace": 3})
+        with self.assertRaisesRegex(TrackerException, "late_objects"):
+            strict.execute(tracker, sequence)
+        self.assertEqual(calls, [])
+        first = "{}_000_001".format(sequence.name)
+        self.assertFalse(Trajectory.exists(strict.results(tracker, sequence), first))
+
+        lenient = self._make_experiment(repetitions=1, multiobject=True,
+                                        realtime={"grace": 3, "late_objects": True})
+        lenient.execute(tracker, sequence)
+
+        self.assertEqual(calls, [1, 1, 2, 2])
+        late = Trajectory.read(lenient.results(tracker, sequence), "{}_001_001".format(sequence.name))
+        codes = [region.code if isinstance(region, Special) else None for region in late]
+        self.assertEqual(codes, [SpecialCode.UNKNOWN, SpecialCode.UNKNOWN, SpecialCode.INITIALIZATION, None])
 
     def test_crash_is_raised_when_recovery_is_disabled(self):
         from vot.dataset.dummy import generate_dummy

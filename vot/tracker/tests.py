@@ -9,7 +9,8 @@ from unittest import mock
 import numpy as np
 
 from vot.dataset.dummy import generate_dummy
-from vot.tracker import ObjectStatus, Tracker, TrackerRuntime, ObjectQuery, OnlineTrackerRuntime, Registry
+from vot.tracker import (ObjectStatus, Tracker, TrackerException, TrackerRuntime, ObjectQuery,
+                         OnlineTrackerRuntime, Registry)
 
 class TestStacks(unittest.TestCase):
     """Tests for the stacks module."""
@@ -220,6 +221,7 @@ class TestRealtimeRuntime(unittest.TestCase):
             self.seconds = seconds
             self.updates: list[Any] = []
             self.objects = 0
+            self.initialized = False
 
         @property
         def multiobject(self) -> bool:
@@ -236,6 +238,7 @@ class TestRealtimeRuntime(unittest.TestCase):
             return [ObjectStatus(Rectangle(0, 0, 5, 5), {}) for _ in range(self.objects)], self.seconds
 
         def initialize(self, frame, new=None):
+            self.initialized = True
             self.objects = len(new)
             return self._answer()
 
@@ -244,14 +247,44 @@ class TestRealtimeRuntime(unittest.TestCase):
             self.objects += len(new or [])
             return self._answer()
 
-    def test_objects_that_appear_later_are_given_to_the_tracker(self):
-        """A slow tracker skips frames, but not the one where an object appears."""
+    def _late_queries(self) -> list[ObjectQuery]:
+        """Two objects, the second of which appears on frame 2."""
+        from vot.region import Rectangle
+        return [ObjectQuery(Rectangle(0, 0, 5, 5), {}, 0), ObjectQuery(Rectangle(9, 9, 5, 5), {}, 2)]
+
+    def test_objects_that_appear_later_are_refused_before_the_run(self):
+        """As in the official toolkit; the tracker is not started for such a run."""
+        from vot.tracker import RealtimeTrackerRuntime
+
+        slow = self._Slow(seconds=0.35)
+        runtime = RealtimeTrackerRuntime(slow, grace=0, interval=0.1)
+
+        with self.assertRaisesRegex(TrackerException, "late_objects") as raised:
+            runtime.run([mock.MagicMock() for _ in range(5)], self._late_queries())
+
+        self.assertFalse(slow.initialized)
+        # Without frames answered before the error, an experiment cannot record a crash.
+        self.assertIsNone(raised.exception.partial)
+
+    def test_an_update_with_new_objects_is_refused(self):
         from vot.region import Rectangle
         from vot.tracker import RealtimeTrackerRuntime
 
         slow = self._Slow(seconds=0.35)
         runtime = RealtimeTrackerRuntime(slow, grace=0, interval=0.1)
-        queries = [ObjectQuery(Rectangle(0, 0, 5, 5), {}, 0), ObjectQuery(Rectangle(9, 9, 5, 5), {}, 2)]
+
+        with self.assertRaises(TrackerException):
+            runtime.update(mock.MagicMock(), [ObjectStatus(Rectangle(9, 9, 5, 5), {})])
+
+        self.assertEqual(slow.updates, [])
+
+    def test_objects_that_appear_later_are_given_to_the_tracker_on_request(self):
+        """A slow tracker skips frames, but not the one where an object appears."""
+        from vot.tracker import RealtimeTrackerRuntime
+
+        slow = self._Slow(seconds=0.35)
+        runtime = RealtimeTrackerRuntime(slow, grace=0, interval=0.1, late_objects=True)
+        queries = self._late_queries()
 
         result = runtime.run([mock.MagicMock() for _ in range(5)], queries)
 

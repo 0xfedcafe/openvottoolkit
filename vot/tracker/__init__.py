@@ -864,7 +864,8 @@ class RealtimeTrackerRuntime(OnlineTrackerRuntime):
     communicating with it while simulating given real-time constraints.
     """
 
-    def __init__(self, runtime: OnlineTrackerRuntime, grace: int = 1, interval: float = 0.1) -> None:
+    def __init__(self, runtime: OnlineTrackerRuntime, grace: int = 1, interval: float = 0.1,
+                 late_objects: bool = False) -> None:
         """Initializes the realtime tracker runtime with specified tracker runtime,
         grace count and update interval.
 
@@ -873,7 +874,9 @@ class RealtimeTrackerRuntime(OnlineTrackerRuntime):
             included, may take longer than ``interval`` without frames being skipped. It
             is a count, not a time. After a later slow call the following frames repeat
             its result while the remaining delay is longer than ``interval``.
-        :param interval: The time between two frames in seconds."""
+        :param interval: The time between two frames in seconds.
+        :param late_objects: Whether objects may appear after the first frame. They are
+            refused by default, as in the official toolkit."""
         if not isinstance(runtime, OnlineTrackerRuntime):
             raise ValueError("Runtime does not support online communication")
 
@@ -881,6 +884,7 @@ class RealtimeTrackerRuntime(OnlineTrackerRuntime):
         self._runtime = runtime
         self._grace = grace
         self._interval = interval
+        self._late_objects = late_objects
         self._countdown = 0
         self._time = 0
         self._status = None
@@ -927,21 +931,42 @@ class RealtimeTrackerRuntime(OnlineTrackerRuntime):
 
         return status, time
 
+    def run(self, frames: Iterable[Frame], queries: RunQueries) -> RunResult:
+        """Runs the tracker on the given frames and queries.
+
+        :raises TrackerException: Before the first frame, if an object appears after it
+            and ``late_objects`` is not set."""
+        if not self._late_objects and any(query.offset > 0 for query in queries):
+            raise self._late_objects_refused()
+
+        return super().run(frames, queries)
+
+    def _late_objects_refused(self) -> TrackerException:
+        return TrackerException(
+            "Realtime runs do not take objects that appear after the first frame; "
+            "set late_objects in the realtime section of the experiment to allow them",
+            tracker=self.tracker,
+        )
 
     def update(self, frame: Frame, new: FrameObjects | None = None) -> tuple[FrameObjects, float]:
         """Updates the tracker runtime with specified frame and objects. Returns the
         updated objects and the time it took to update the tracker.
 
-        A frame that brings new objects is always given to the tracker, which has to
-        start tracking them on it, even when it would otherwise be skipped.
+        Note that adding new objects is not supported in realtime tracker runtime, as a frame may be skipped
+        if the tracker fails to update within the specified interval. With ``late_objects``
+        a frame that brings new objects is always given to the tracker instead.
 
         :param frame: The frame to update the tracker with.
         :param new: The objects that appear in this frame, if any.
 
-        :returns: tuple[FrameObjects, float] -- The updated objects and the time it took to update the tracker."""
+        :returns: tuple[FrameObjects, float] -- The updated objects and the time it took to update the tracker.
+        :raises TrackerException: If ``new`` holds objects and ``late_objects`` is not set."""
 
         # isinstance, not ``len``: a bare ``ObjectStatus`` is a namedtuple.
         adds_objects = new is not None and not (isinstance(new, list) and len(new) == 0)
+
+        if adds_objects and not self._late_objects:
+            raise self._late_objects_refused()
 
         if self._time > self._interval and not adds_objects:
             self._time = self._time - self._interval

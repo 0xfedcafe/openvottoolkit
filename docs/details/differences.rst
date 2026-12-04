@@ -41,9 +41,11 @@ stacks.
 **Realtime experiments run.** In 0.9.0 the realtime runtime is not an online runtime: the
 supervised experiment refuses it and the unsupervised and multistart experiments call a
 method it does not implement. This affects every experiment with a ``realtime`` section. How
-the grace period is counted is unchanged, see `Reported to the official toolkit`_. An object
-that appears after the first frame is given to the tracker on the frame it appears in, even
-when a slow tracker would skip that frame.
+the grace period is counted is unchanged, see `Reported to the official toolkit`_. A
+multi-object tracker is not given objects that appear after the first frame, as the
+official runtime states: such a run stops with an error before its first frame and stores
+no results. ``late_objects: true`` in the ``realtime`` section allows them, see
+`Additions`_.
 
 **The re-detection experiment runs.** In 0.9.0 the re-detection experiment of the
 long-term stacks stops with "Local cache is required for redetection transformer": the
@@ -554,6 +556,10 @@ These are off unless configured, see the :doc:`report tutorial <../tutorials/rep
 * a ``sequences`` list of names or patterns per experiment, and
   ``vot evaluate --sequences``;
 * an ``experiments`` filter for ``StackAnalysesTable``;
+* ``late_objects`` in the ``realtime`` section of an experiment: a multi-object tracker is
+  given an object that appears after the first frame, on the frame it appears in. A slow
+  tracker gets that frame even when it would skip it, and the delay it has built up by
+  then is forgotten, which is more lenient than real time;
 * ``vot sequences`` for preparing sequences, and ``vot --version``. The commands that
   replace an output folder (``baseline``, ``speedup``, ``size-slices``) only replace a
   sequence, and never the folder of their source.
