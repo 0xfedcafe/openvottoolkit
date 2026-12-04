@@ -3,6 +3,7 @@
 This module contains the implementation of multi-run experiments. Multi-run experiments
 are used to run a tracker multiple times on the same sequence.
 """
+import glob
 import logging
 from typing import Callable, Literal, overload
 
@@ -152,7 +153,8 @@ class MultiRunExperiment(Experiment):
         ``force`` to write them anew: it may stop early and leave later runs unwritten."""
         results = self.results(tracker, sequence)
 
-        for name in results.find(sequence.name + "_*"):
+        # The name is escaped: it may hold pattern characters such as ``[``.
+        for name in results.find(glob.escape(sequence.name) + "_*"):
             results.delete(name)
 
     def execute(

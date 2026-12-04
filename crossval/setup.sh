@@ -48,11 +48,15 @@ venv() {   # venv <name>: creates <root>/venvs/<name> unless it exists
   "$ROOT/venvs/$1/bin/pip" install -q --upgrade pip
 }
 
-fetch() {   # fetch <folder> <url> <commit>
-  if [ ! -d "$1" ]; then
-    git clone -q "$2" "$1"
-    git -C "$1" checkout -q "$3"
-  fi
+fetch() {   # fetch <folder> <url> <commit>: also checks out a clone that a stopped run left
+  [ -d "$1" ] || git clone -q "$2" "$1"
+  git -C "$1" checkout -q "$3"
+}
+
+download() {   # download <file> <url>: the file appears only when it is complete
+  [ -f "$1" ] && return 0
+  curl -sS -L --fail -o "$1.part" "$2"
+  mv "$1.part" "$1"
 }
 
 step "the toolkits"
@@ -89,8 +93,7 @@ if [ "$CPU_ONLY" = 0 ]; then
   # folder (determine_tracker in utils/utils.py).
   mkdir -p "$ROOT/trackers/DAM4SAM/checkpoints"
   for target in checkpoints/sam2.1_hiera_large.pt sam2.1_hiera_tiny.pt; do
-    [ -f "$ROOT/trackers/DAM4SAM/$target" ] || \
-      curl -sS -L --fail -o "$ROOT/trackers/DAM4SAM/$target" "$SAM2_WEIGHTS/$(basename "$target")"
+    download "$ROOT/trackers/DAM4SAM/$target" "$SAM2_WEIGHTS/$(basename "$target")"
   done
   if ! ls "$ROOT"/trackers/DAM4SAM/sam2/_C*.so > /dev/null 2>&1; then
     (cd "$ROOT/trackers/DAM4SAM" && TORCH_CUDA_ARCH_LIST="$CUDA_ARCH" SAM2_BUILD_ALLOW_ERRORS=0 \
@@ -101,7 +104,7 @@ if [ "$CPU_ONLY" = 0 ]; then
   fetch "$ROOT/trackers/RMem" https://github.com/Restricted-Memory/RMem.git "$RMEM_COMMIT"
   weights="$ROOT/trackers/RMem/aot_plus/pretrain_models/aotplus_R50_DeAOTL_Temp_pe_Slot_4_ema_20000.pth"
   # Google Drive answers a large file with a warning page unless the download is confirmed.
-  [ -f "$weights" ] || curl -sS -L --fail -o "$weights" "$RMEM_WEIGHTS"
+  download "$weights" "$RMEM_WEIGHTS"
   if [ "$(head -c 15 "$weights")" = "<!DOCTYPE html>" ]; then echo "RMem weights: got a web page"; exit 1; fi
   mkdir -p "$ROOT/trackers/rmem_out"
 fi

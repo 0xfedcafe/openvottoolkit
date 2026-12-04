@@ -114,7 +114,13 @@ class TargetState:
         return largest
 
     def binned(self, size_edges: list[float], motion_edges: list[float]) -> list[FrameState]:
-        """The state of every frame as bins; ``n`` edges cut ``n + 1`` bins."""
+        """The state of every frame as bins; ``n`` edges cut ``n + 1`` bins.
+
+        :raises ValueError: If the edges do not increase: the bins would be labelled wrongly."""
+        for edges in (size_edges, motion_edges):
+            if any(later <= earlier for earlier, later in zip(edges, edges[1:])):
+                raise ValueError("Bin edges must increase, got {}".format(edges))
+
         visible = ~np.isnan(self.diagonal)
         moving = visible & ~np.isnan(self.motion)
 

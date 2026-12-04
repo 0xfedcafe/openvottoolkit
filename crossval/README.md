@@ -89,7 +89,11 @@ already have (see `Setup` in `crossval.py`):
 ## Running
 
 A round of work is a list of tasks in `<root>/runs/<run>/jobs/tasks.tsv`. Workers take
-tasks from it until none are left. Write the list first:
+tasks from it until none are left. A task starts once the tasks it needs have succeeded; the
+tasks after one that failed are blocked, and a worker that has only blocked tasks left stops
+and names them. A task whose worker was killed counts as failed 15 minutes later. To run
+failed tasks again, delete their entries in `jobs/claims/` and `jobs/done/` and start a
+worker. Write the list first:
 
     P=<root>/venvs/fork/bin/python
     $P crossval/crossval.py --root <root> plan                        # everything, round "main"

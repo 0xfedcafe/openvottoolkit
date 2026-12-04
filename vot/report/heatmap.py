@@ -183,6 +183,13 @@ class FailureHeatmap(_TrackerHeatmap):
         if not self.numeric:
             return str(raw), str(raw)
 
+        if self.axis == "name":
+            # A number read from the name is exact: only equal values share a column.
+            exact = float(raw)
+            if exact.is_integer():
+                return int(exact), "%d" % exact
+            return exact, "%g" % exact
+
         # Rounded to the displayed precision: values that print the same share a column.
         value = round(float(raw), self.decimals)
         if self.decimals <= 0:

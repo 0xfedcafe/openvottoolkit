@@ -1011,6 +1011,78 @@ class Tests(unittest.TestCase):
         self.assertAlmostEqual(time_ms, 1000.0 * (6 * 0.5 + 2 * 0.25) / 8)
         self.assertAlmostEqual(fps, 1000.0 / time_ms)
 
+    def test_a_backward_multistart_run_skips_its_own_first_updates(self):
+        """The warm-up is the first updates the tracker processed, whichever way it ran."""
+        from unittest.mock import MagicMock
+
+        from vot.analysis.speed import SequenceSpeed
+        from vot.experiment.multistart import MultiStartExperiment
+        from vot.region import Rectangle, Special, SpecialCode
+        from vot.tracker.results import Trajectory
+
+        def run(order):
+            trajectory = Trajectory(30)
+            anchor, *updates = order
+            trajectory.set(anchor, Special(SpecialCode.INITIALIZATION), {"time": 1.0})
+            for step, frame in enumerate(updates):
+                trajectory.set(frame, Rectangle(0, 0, 10, 10), {"time": 0.2 if step < 5 else 0.02})
+            return trajectory
+
+        for order in (range(30), range(29, -1, -1)):
+            experiment = MagicMock(spec=MultiStartExperiment)
+            experiment.gather.return_value = [run(list(order))]
+            fps, time_ms, _, samples = SequenceSpeed(skip_initial=5).subcompute(experiment, MagicMock(), MagicMock(), [])
+            self.assertEqual(samples, 24)
+            self.assertAlmostEqual(fps, 50.0)
+
+    def test_a_multi_object_frame_counts_once(self):
+        """Every object's trajectory holds the time of the whole frame; a frame on which an
+        object is started is left out."""
+        from unittest.mock import MagicMock
+
+        from vot.analysis.speed import SequenceSpeed
+        from vot.experiment.multirun import MultiRunExperiment
+        from vot.region import Rectangle, Special, SpecialCode
+        from vot.tracker.results import Trajectory
+
+        times = [1.0, 0.1, 0.5, 0.1, 0.1, 0.1]
+
+        def track(start):
+            trajectory = Trajectory(len(times))
+            for frame, elapsed in enumerate(times):
+                region = Special(SpecialCode.INITIALIZATION) if frame == start else Rectangle(0, 0, 10, 10)
+                trajectory.set(frame, region if frame >= start else Special(SpecialCode.UNKNOWN), {"time": elapsed})
+            return trajectory
+
+        tracks = {"a": [track(0)], "b": [track(2)]}
+        sequence = MagicMock()
+        sequence.objects.return_value = ["a", "b"]
+        experiment = MagicMock(spec=MultiRunExperiment)
+        experiment.gather.side_effect = lambda tracker, sequence, objects=None, pad=False: \
+            tracks[objects[0]] if objects else tracks["a"] + tracks["b"]
+
+        fps, time_ms, _, samples = SequenceSpeed(skip_initial=0).subcompute(experiment, MagicMock(), sequence, [])
+
+        self.assertEqual(samples, 4)
+        self.assertAlmostEqual(time_ms, 100.0)
+
+    def test_a_tracker_without_timings_has_no_speed(self):
+        """Not zero, which would rank it fastest by frame time."""
+        from typing import cast
+        from unittest.mock import MagicMock
+
+        from vot.analysis.speed import AverageSpeed, SequenceSpeed
+        from vot.experiment.multirun import MultiRunExperiment
+        from vot.region import Rectangle
+        from vot.utilities.data import Grid
+
+        experiment = MagicMock(spec=MultiRunExperiment)
+        experiment.gather.return_value = [Tests._make_trajectory([Rectangle(0, 0, 10, 10)] * 4)]
+
+        result = SequenceSpeed(skip_initial=0).subcompute(experiment, MagicMock(), MagicMock(), [])
+        self.assertEqual(result, (None, None, [], 0))
+        self.assertEqual(AverageSpeed().aggregate([MagicMock()], cast(Grid, [result])), (None, None, None))
+
     def test_extend_crash_to_end_marks_every_frame_after_the_crash(self):
         from vot.region import Rectangle, Special, SpecialCode, is_special
         from vot.analysis.accuracy import _extend_crash_to_end
@@ -1266,6 +1338,63 @@ class TestFrameCounts(unittest.TestCase):
         self.assertEqual(counts, ([(0, 3, 0, 0, 0)],))
 
 
+    def test_a_crash_earns_no_credit_where_the_target_is_absent(self):
+        """The frames a crashed tracker never processed are not correct answers."""
+        from unittest.mock import MagicMock
+
+        from vot.analysis.longterm import CountFrames
+        from vot.experiment.multirun import UnsupervisedExperiment
+        from vot.region import Rectangle, Special, SpecialCode
+
+        box, absent = Rectangle(0, 0, 10, 10), Rectangle(0, 0, 0, 0)
+        groundtruth = [box, box, box, absent, absent, absent]
+        # As the one-pass experiment stores a crash: one marker, then nothing.
+        stored = [Special(SpecialCode.INITIALIZATION), box, Special(SpecialCode.CRASH)] + \
+            [Special(SpecialCode.UNKNOWN)] * 3
+
+        sequence = MagicMock()
+        sequence.size = (20, 20)
+        sequence.objects.return_value = ["object1"]
+        sequence.object.side_effect = lambda oid, index=None: groundtruth if oid == "object1" else None
+        sequence.tag_mask.return_value = None
+
+        experiment = MagicMock(spec=UnsupervisedExperiment)
+        experiment.gather.return_value = [Tests._make_trajectory(stored)]
+
+        # tracking, failure, miss, hallucination, notice
+        counts = CountFrames().subcompute(experiment, MagicMock(), sequence, [])
+        self.assertEqual(counts, ([(1, 0, 2, 3, 0)],))
+
+    def test_crash_frames_overlap_zero_in_precision_and_recall(self):
+        import math
+        from unittest.mock import MagicMock
+
+        from vot.analysis.longterm import PrecisionRecallCurves
+        from vot.experiment.multirun import UnsupervisedExperiment
+        from vot.region import Rectangle, Special, SpecialCode
+        from vot.tracker.results import Trajectory
+
+        box, absent = Rectangle(0, 0, 10, 10), Rectangle(0, 0, 0, 0)
+        groundtruth = [box, box, absent, absent]
+        stored = Trajectory(4)
+        stored.set(0, box, {"confidence": 1})
+        stored.set(1, box, {"confidence": 1})
+        stored.set(2, Special(SpecialCode.CRASH))
+
+        sequence = MagicMock()
+        sequence.size = (20, 20)
+        sequence.groundtruth.return_value = groundtruth
+        sequence.object.return_value = None
+
+        experiment = MagicMock(spec=UnsupervisedExperiment)
+        experiment.gather.return_value = [stored]
+
+        curves, _ = PrecisionRecallCurves().subcompute(experiment, MagicMock(), sequence,
+                                                        [{(0, 0): ([-math.inf],)}])
+        # Two correct frames and two lost ones, of four annotated.
+        self.assertEqual(curves, [(0.5, 0.5)])
+
+
 class TestFScoreCurve(unittest.TestCase):
     """:class:`vot.analysis.longterm.FScoreCurve` weighs recall by ``beta``."""
 
@@ -1417,6 +1546,11 @@ class TestFailureStates(unittest.TestCase):
         for frame, region in enumerate(regions):
             trajectory.set(frame, region)
         return trajectory, groundtruth
+
+    def test_edges_that_do_not_increase_are_refused(self):
+        trajectory, groundtruth = self._run()
+        with self.assertRaises(ValueError):
+            self._states([trajectory], groundtruth, size_bins=[20, 10], motion_bins=[0.5])
 
     def test_counts_are_attributed_to_the_state_of_the_frame(self):
         trajectory, groundtruth = self._run()

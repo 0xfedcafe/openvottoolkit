@@ -26,6 +26,7 @@ class RealtimeConfig(Attributee):
 
     grace = Integer(val_min=0, default=0)
     fps = Float(val_min=0, default=20)
+    late_objects = Boolean(default=False, description="Take objects that appear after the first frame")
 
 class NoiseConfig(Attributee):
     """Config proxy for noise modifiers in experiments."""
@@ -198,7 +199,7 @@ class Experiment(Attributee):
                     "Realtime experiments require an online tracker runtime",
                     tracker=tracker,
                 )
-            runtime = RealtimeTrackerRuntime(runtime, grace, interval)
+            runtime = RealtimeTrackerRuntime(runtime, grace, interval, self.realtime.late_objects)
 
         return runtime
 

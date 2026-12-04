@@ -32,7 +32,7 @@ def check_updates() -> tuple[bool, str | None]:
     import requests
     pattern = r"^__version__ = ['\"]([^'\"]*)['\"]"
 
-    version_url = "https://github.com/votchallenge/vot-toolkit-python/raw/master/vot/version.py"
+    version_url = "https://github.com/0xfedcafe/openvottoolkit/raw/master/vot/version.py"
 
     try:
         get_logger().debug("Checking for new version")

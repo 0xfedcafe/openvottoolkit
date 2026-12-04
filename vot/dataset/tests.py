@@ -331,13 +331,13 @@ class TestCommonReadWrite(_TempCase):
         written = (self.tmp / "dst" / "color" / frame_filename(1)).read_bytes()
         self.assertEqual(original, written, "file-backed JPEG frames must be copied byte-for-byte")
 
-    def test_write_sequence_reencodes_non_jpeg(self) -> None:
-        _make_sequence(self.tmp / "src", length=3, channels={"color": "color/%08d.png"})
-        sequence = load_sequence(str(self.tmp / "src"))
+    def test_write_sequence_copies_png_frames_as_png(self) -> None:
+        src = _make_sequence(self.tmp / "src", length=3, channels={"color": "color/%08d.png"})
+        sequence = load_sequence(str(src))
         common.write_sequence(self.tmp / "dst", sequence)
-        written = self.tmp / "dst" / "color" / frame_filename(1)
-        self.assertTrue(written.is_file())
-        self.assertIsNotNone(cv2.imread(str(written)))
+        written = self.tmp / "dst" / "color" / "00000001.png"
+        self.assertEqual(written.read_bytes(), (src / "color" / "00000001.png").read_bytes())
+        self.assertEqual(len(load_sequence(str(self.tmp / "dst"))), 3)
 
     def test_write_sequence_preserves_metadata(self) -> None:
         _make_sequence(self.tmp / "src", length=4, name="keepme")
@@ -666,6 +666,97 @@ class TestOutputReplacement(_TempCase):
         self.assertEqual(len(reversed_sequence), 4)
         first = Path(reversed_sequence.frame(0).filename())
         self.assertEqual(first.read_bytes(), before[-1])
+
+
+    def test_reverse_and_slice_refuse_the_source(self) -> None:
+        """Written over their own source, they would overwrite frames they still have to read."""
+        source = _make_sequence(self.tmp / "src", length=6)
+        before = sorted(path.read_bytes() for path in (source / "color").iterdir())
+
+        for transform in (lambda: prep.reverse_sequence(source, source),
+                          lambda: prep.take_slice(source, 3, 5, source),
+                          lambda: prep.subsample_sequence(source, 2, source),
+                          lambda: prep.take_slice(source, 3, 5, self.tmp)):
+            with self.assertRaises(ValueError):
+                transform()
+
+        self.assertEqual(sorted(path.read_bytes() for path in (source / "color").iterdir()), before)
+        self.assertEqual(len(load_sequence(str(source))), 6)
+
+    def test_the_source_is_recognised_under_another_spelling(self) -> None:
+        """On a file system that ignores case, ``SRC`` is the folder ``src``."""
+        source = _make_sequence(self.tmp / "src", length=6)
+        other_case = self.tmp / "SRC"
+        if not other_case.exists():
+            self.skipTest("the file system tells case apart")
+
+        with self.assertRaises(ValueError):
+            prep.create_baseline_slice(source, other_case)
+        with self.assertRaises(ValueError):
+            prep.reverse_sequence(source, other_case)
+        self.assertEqual(len(load_sequence(str(source))), 6)
+
+
+class TestDerivedFrames(_TempCase):
+    """Frames of a derived sequence are the frames of its source."""
+
+    def test_sixteen_bit_frames_keep_their_values(self) -> None:
+        depth = np.full((12, 16), 2234, dtype=np.uint16)
+        source = _make_sequence(self.tmp / "src", length=4,
+                                channels={"color": "color/%08d.jpg", "depth": "depth/%08d.png"})
+        for index in range(1, 5):
+            cv2.imwrite(str(source / "depth" / ("%08d.png" % index)), depth)
+
+        prep.take_slice(source, 2, 3, self.tmp / "sliced")
+        prep.reverse_sequence(source, self.tmp / "reversed")
+
+        for derived in (self.tmp / "sliced", self.tmp / "reversed"):
+            frame = load_sequence(str(derived)).channel("depth").filename(0)
+            self.assertTrue(frame.endswith(".png"))
+            read = cv2.imread(frame, cv2.IMREAD_UNCHANGED)
+            self.assertEqual(read.dtype, np.uint16)
+            self.assertTrue((read == 2234).all())
+
+    def test_reversing_turns_the_anchors_around(self) -> None:
+        source = _make_sequence(self.tmp / "src", length=6)
+        prep.write_anchor_file(source / "anchor.value", 6)
+
+        reversed_dir = prep.reverse_sequence(source, self.tmp / "reversed")
+
+        from vot.experiment.multistart import find_anchors
+        self.assertEqual(find_anchors(load_sequence(str(source))), ([0], [5]))
+        self.assertEqual(find_anchors(load_sequence(str(reversed_dir))), ([0], [5]))
+        self.assertEqual((reversed_dir / "anchor.value").read_text().split(),
+                         ["1.0", "0.0", "0.0", "0.0", "0.0", "-1.0"])
+
+
+class TestLegacyFrames(_TempCase):
+    """Sequences with only a groundtruth file and numbered images."""
+
+    def _legacy(self, names: list[str]) -> Path:
+        root = self.tmp / "legacy"
+        for index, name in enumerate(names):
+            _write_frame(root / name, 16, 12, seed=index)
+        (root / GROUNDTRUTH_FILE).write_text("".join("{},{},4,4\n".format(i, i) for i in range(5)))
+        return root
+
+    def test_frames_numbered_from_zero_are_refused(self) -> None:
+        """Read from 1 on, every frame would be paired with the annotation before it."""
+        from vot.dataset import DatasetException
+
+        root = self._legacy(["%05d.jpg" % index for index in range(5)])
+        with self.assertRaises(DatasetException):
+            len(load_sequence(str(root)))
+
+    def test_root_frames_are_the_colour_channel_beside_a_depth_folder(self) -> None:
+        root = self._legacy(["%08d.jpg" % index for index in range(1, 6)])
+        for index in range(1, 6):
+            _write_frame(root / "depth" / ("%08d.png" % index), 16, 12, seed=index)
+
+        sequence = load_sequence(str(root))
+
+        self.assertEqual(sorted(sequence.channels()), ["color", "depth"])
+        self.assertEqual(Path(sequence.frame(0).filename()), root / "00000001.jpg")
 
 
 class TestConcatenate(_TempCase):

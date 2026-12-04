@@ -37,6 +37,16 @@ one does today is described in `docs/details/limitations.rst`.
   whole-sequence form on `Sequence` and read a single frame through `Frame`, which already
   has the three methods. This breaks the interface of the official toolkit, so it goes
   into the "Python interface" list of `docs/details/differences.rst`.
+- **Real-time frame skipping.** `RealtimeTrackerRuntime.update` in
+  `vot/tracker/__init__.py` skips while the delay is above one interval and then forgets
+  the rest. Skip while `_time >= interval`; otherwise carry over
+  `late = _time + time - interval` (grace forgives it) as `_time = max(0, late)`. A
+  tracker at `f` FPS then gets `min(1, f / fps)` of the frames.
+- **Tracker arguments.** Give the `arg_*` entries to TraX trackers as the parameters of
+  `client.initialize` in `vot/tracker/trax.py`, and to folder trackers in their query
+  files.
+- **Non-finite rectangles in binary results.** Read them as unknown regions, as the text
+  format does, instead of giving them an arbitrary overlap.
 - **Whole-sequence lists of `FrameMapSequence`.** Its `groundtruth()` and `object(oid)`
   build the list frame by frame, so for an object the source does not have they return
   `[None, None, ...]` where the source returns `None`; two `type: ignore` comments hide
@@ -67,5 +77,7 @@ one does today is described in `docs/details/limitations.rst`.
 - Multistart expected average overlap: padded columns are divided by `j - 1`, the score
   leaves out column `high`, and `grace: 0` disables failure detection.
 - Multistart accuracy and failures count the anchor frame with overlap 0.
+- Real-time frame skipping never skips for a tracker that needs at most two intervals.
+- TraX and folder trackers do not receive the `arg_*` entries.
 
 Follow the official toolkit if it changes any of these.

@@ -20,6 +20,7 @@ tasks, workspaces and reports in <root>/runs/<run>.
 import argparse
 import filecmp
 import json
+import math
 import os
 import re
 import shutil
@@ -285,9 +286,8 @@ def plan(setup: Setup, arguments: argparse.Namespace) -> int:
         label = benchmark.label
         # A download waits on the network: cost 0, so it runs beside the tracking tasks. Both
         # go to the pool of the benchmark, so that a GPU worker alone can do a GPU benchmark.
-        task(f"download.{label}", benchmark.pool, 0, [], f"download {label}")
-        prepared = task(f"prepare.{label}", benchmark.pool, 1, [str(setup.data / label / "DOWNLOADED")],
-                        f"prepare {label}")
+        downloaded = task(f"download.{label}", benchmark.pool, 0, [], f"download {label}")
+        prepared = task(f"prepare.{label}", benchmark.pool, 1, [downloaded], f"prepare {label}")
         runs: list[str] = []
 
         def run(tracker: str, experiment: str, shard: str, toolkit: str) -> None:
@@ -347,7 +347,9 @@ def download(setup: Setup, arguments: argparse.Namespace) -> int:
     print(f"{benchmark.label}: exit {code}, {count} sequence folders")
     if code == 0 and count > 0:
         marker.touch()
-    return code
+        return 0
+    # The prepare task waits for this one: it must fail if there is nothing to prepare.
+    return code or 1
 
 
 def frames(directory: Path) -> int:
@@ -598,6 +600,21 @@ def value_names(names: list[str | None] | None, count: int) -> list[str]:
     return keys
 
 
+def spread_of(values: list[float]) -> float | None:
+    """How far apart the toolkits' values for one score are, or None if only one toolkit
+    computed it. NaN agrees with NaN only, and equal infinities agree."""
+    if len(values) < 2:
+        return None
+    missing = [math.isnan(value) for value in values]
+    if all(missing):
+        return 0.0
+    if any(missing):
+        return math.inf
+    if len(set(values)) == 1:
+        return 0.0
+    return max(values) - min(values)
+
+
 def read_scores(view: Path, names: dict[str, list[list[str | None]]]) -> dict[str, float]:
     """Every value in the JSON document of `vot analysis`, keyed by experiment, analysis,
     tracker and the name of the value."""
@@ -724,8 +741,7 @@ def finish(setup: Setup, arguments: argparse.Namespace) -> int:
     compared = agreed = 0
     for key in keys:
         values = [scores.get(toolkit, {}).get(key) for toolkit in TOOLKITS]
-        present = [value for value in values if value is not None]
-        spread = max(present) - min(present) if len(present) > 1 else None
+        spread = spread_of([value for value in values if value is not None])
         if spread is not None:
             compared += 1
             agreed += spread <= TOLERANCE
@@ -791,7 +807,8 @@ def status(setup: Setup, arguments: argparse.Namespace) -> int:
         print(f"{pool}: {len(finished)} of {len(mine)} done ({len(failed)} failed), {len(running)} running, "
               f"{len(mine) - len(finished) - len(running)} waiting")
         for name in failed:
-            print(f"    failed {name}: exit {done[name].get('exit')}, see logs/tasks/{name}.log")
+            lost = f", its worker ({done[name]['lost']}) stopped" if done[name].get("lost") else ""
+            print(f"    failed {name}: exit {done[name].get('exit')}{lost}, see logs/tasks/{name}.log")
 
     # 0.9.0 ends some experiments it cannot run with exit code 0, so an evaluation that
     # wrote no trajectory counts as failed as well.

@@ -41,7 +41,11 @@ stacks.
 **Realtime experiments run.** In 0.9.0 the realtime runtime is not an online runtime: the
 supervised experiment refuses it and the unsupervised and multistart experiments call a
 method it does not implement. This affects every experiment with a ``realtime`` section. How
-the grace period is counted is unchanged, see `Reported to the official toolkit`_.
+the grace period is counted is unchanged, see `Reported to the official toolkit`_. A
+multi-object tracker is not given objects that appear after the first frame, as the
+official runtime states: such a run stops with an error before its first frame and stores
+no results. ``late_objects: true`` in the ``realtime`` section allows them, see
+`Additions`_.
 
 **The re-detection experiment runs.** In 0.9.0 the re-detection experiment of the
 long-term stacks stops with "Local cache is required for redetection transformer": the
@@ -165,7 +169,10 @@ lookup.
 and folder runtimes and by the re-detection transformer:
 
 * A rectangle converted to a mask is placed at the rectangle. 0.9.0 added the offset
-  twice, so the mask landed at twice the coordinates.
+  twice, so the mask landed at twice the coordinates. A rectangle with fractional
+  coordinates is cut to whole pixels, while the overlap rounds them, so its mask can lie a
+  pixel from it: a 5 x 5 box at 10.6, 10.6 overlaps its mask 0.47. A rectangle that lies
+  wholly at negative coordinates cannot be converted, in either toolkit.
 * A mask converted to a rectangle is a rectangle that covers every pixel of the mask.
   0.9.0 returned a polygon one pixel narrower and one pixel shorter than the mask. A mask
   converted to a polygon is unchanged: its corners are on the first and last pixel of the
@@ -185,7 +192,10 @@ scored with the answer of the tracker and the ``burnin`` of the accuracy was cou
 frame 0. Here that frame is scored as the initialization frame of every other object is
 in both toolkits: it is left out with the ``burnin`` frames, and where ``burnin`` is 0, as
 in the VOTS stacks, it counts with an overlap of zero. The tracked objects of the VOTS2025
-validation sequences all start in frame 0.
+validation sequences all start in frame 0. The point accuracy leaves out the frame after
+the initialization of such a point, as both toolkits do for a single-object tracker and
+for a point queried in frame 0 (see :doc:`limitations`); 0.9.0 left out the frame of the
+query instead and scored the frame after it.
 
 
 Reading data and results
@@ -218,10 +228,20 @@ put ``None`` in the trajectory.
   regions.
 * Blank lines in ``list.txt`` are skipped. In 0.9.0 a blank line named the dataset folder
   itself and the dataset did not load.
+* A sequence with a ``sequence`` file is read as in 0.9.0: its ``channels.*`` entries say
+  where each channel is. ``vot initialize`` writes them for every dataset it downloads
+  through a ``description.json``; VOT-TIR2015, a plain archive, has no such file.
 * A sequence without a ``sequence`` file can have its frames in ``color/``, ``depth/`` or
   ``ir/``, or numbered images with any number of digits in the sequence folder. 0.9.0 only
   read ``%08d.jpg`` from the sequence folder. When both a ``color/`` folder and numbered
-  images in the sequence folder exist, this fork reads ``color/``.
+  images in the sequence folder exist, this fork reads ``color/``; numbered images in the
+  sequence folder are the colour channel also beside a ``depth/`` or ``ir/`` folder.
+* Frames numbered from 0 are an error. 0.9.0 read ``%08d.jpg`` from 1 on, so each image
+  was paired with the annotation of the frame before it, and with another number of digits
+  it found no frames.
+* A sequence whose name holds ``[``, ``*`` or ``?`` has the properties of its results read,
+  such as the confidence and the time of every frame. 0.9.0 took the name for a pattern
+  and found none of them.
 * A width, height, length or frame rate in the ``sequence`` file that is not an integer is
   an error. 0.9.0 read it as missing, so ``fps=29.97`` gave no frame rate.
 * Hidden ``*.tag``, ``*.label`` and ``*.value`` files are read like the others. A text file
@@ -304,13 +324,20 @@ tracker reporting an empty region would score one; ``ignore_invisible`` leaves t
 Frames with an unknown groundtruth and the ``burnin`` frames after the initialization are
 left out as for any tracker, and with a ``threshold`` the crash frames are dropped like
 any other frame with zero overlap. The point accuracy counts the frames lost to a crash,
-where the groundtruth is a point, as misses at every threshold. 0.9.0 has no result for
-such a sequence at all.
+where the groundtruth is a point, as misses at every threshold. The long-term measures
+never count a frame lost to a crash as correct: the precision and recall give it an
+overlap of zero, and the frame counts make it a miss where the target is present and a
+hallucination where it is absent, so the absence-detection quality gives no credit for
+frames the tracker never processed. 0.9.0 has no result for such a sequence at all.
 
 **Speed.** 0.9.0 has no speed analysis. The ``sequence_speed`` and ``average_speed``
 analyses of this fork give the number of timed frames divided by their total time, with
 every (re)initialization frame left out, pooled the same way over repetitions and
-sequences, so the frame rate is always ``1000 / frame time``.
+sequences, so the frame rate is always ``1000 / frame time``. The ``skip_initial`` updates
+are the first ones the tracker processed, also in a backward multistart run. In a
+multi-object run each frame counts once, with the time the tracker took for all objects,
+and a frame on which any object is initialized is left out. A tracker without stored frame
+times has no speed, shown as N/A, rather than a speed of zero.
 
 **Multistart bounds.** The multistart analyses limit the regions to the image when
 ``bounded`` is set. 0.9.0 did so when ``burnin`` was not zero. The stacks use the
@@ -529,6 +556,10 @@ These are off unless configured, see the :doc:`report tutorial <../tutorials/rep
 * a ``sequences`` list of names or patterns per experiment, and
   ``vot evaluate --sequences``;
 * an ``experiments`` filter for ``StackAnalysesTable``;
+* ``late_objects`` in the ``realtime`` section of an experiment: a multi-object tracker is
+  given an object that appears after the first frame, on the frame it appears in. A slow
+  tracker gets that frame even when it would skip it, and the delay it has built up by
+  then is forgotten, which is more lenient than real time;
 * ``vot sequences`` for preparing sequences, and ``vot --version``. The commands that
   replace an output folder (``baseline``, ``speedup``, ``size-slices``) only replace a
   sequence, and never the folder of their source.

@@ -18,6 +18,7 @@ from vot.experiment.multirun import UnsupervisedExperiment, MultiRunExperiment
 from vot.analysis import Counts, SequenceAggregator, Analysis, SeparableAnalysis, TrackerSeparableAnalysis, \
     MissingResultsException, Measure, Result, Sorting, Curve, Plot, \
     Point, is_special, filter_by_mask
+from vot.analysis.accuracy import scored_regions
 from vot.analysis.multirun import MultiRunAnalysis
 from vot.utilities.data import Grid
 
@@ -84,6 +85,11 @@ def compute_tpr_curves(trajectory: list[Region], confidence: list[float], sequen
         dtype=np.float64,
     )
     confidence_arr = np.array(confidence)
+
+    # A frame lost to a crash has no answer, which is never correct, even where the
+    # target is absent.
+    crashed = [is_special(region, SpecialCode.CRASH) for region in trajectory]
+    overlaps[crashed] = 0
 
     n_visible = len([region for region in groundtruth if not is_special(region)])
 
@@ -232,7 +238,8 @@ class PrecisionRecallCurves(SeparableAnalysis):
         precision = len(thresholds) * [0.0]
         recall = len(thresholds) * [0.0]
         for trajectory in trajectories:
-            pr, re = compute_tpr_curves(trajectory.regions(), trajectory.confidences(), sequence, thresholds, self.ignore_unknown, self.bounded, ignore_masks=ignore_masks)
+            regions, _ = scored_regions(experiment, trajectory.regions())
+            pr, re = compute_tpr_curves(regions, trajectory.confidences(), sequence, thresholds, self.ignore_unknown, self.bounded, ignore_masks=ignore_masks)
             for i in range(len(thresholds)):
                 precision[i] += pr[i]
                 recall[i] += re[i]
@@ -371,9 +378,9 @@ class FrameCounts(Counts):
 
     Each frame where the target is present is classified as ``tracking`` (overlap
     above threshold), ``failure`` (predicted but off-target) or ``miss`` (predicted
-    empty); each frame where the target is absent as ``notice`` (correctly empty) or
-    ``hallucination`` (predicted present). Fields are floats so averaged tallies are
-    representable."""
+    empty or lost to a crash); each frame where the target is absent as ``notice``
+    (correctly empty) or ``hallucination`` (predicted present or lost to a crash). Fields
+    are floats so averaged tallies are representable."""
 
     tracking: float = 0.0
     failure: float = 0.0
@@ -439,13 +446,15 @@ def count_frames(trajectory: list[Region], groundtruth: list[Region],
     for i, (region_tr, region_gt) in enumerate(zip(trajectory, groundtruth)):
         if (is_special(region_gt, SpecialCode.UNKNOWN)):
             continue
+        # A frame lost to a crash has no answer, which is never correct.
+        crashed = is_special(region_tr, SpecialCode.CRASH)
         if region_gt.is_empty():
-            if region_tr.is_empty():
+            if region_tr.is_empty() and not crashed:
                 notice += 1
             else:
                 hallucination += 1
         else:
-            if overlaps[i] > threshold:
+            if overlaps[i] > threshold and not crashed:
                 tracking += 1
             else:
                 if region_tr.is_empty():
@@ -513,7 +522,9 @@ class _FrameCountAnalysis(MultiRunAnalysis):
             object_groundtruth = sequence.object(obj)
             assert object_groundtruth is not None, f"Missing groundtruth for object {obj}"
 
-            yield mean_frame_counts(trajectories, object_groundtruth, bounds, ignore_masks, frame_mask, self.threshold)
+            # Every frame from a crash on is marked as lost to it.
+            runs = [scored_regions(experiment, trajectory)[0] for trajectory in trajectories]
+            yield mean_frame_counts(runs, object_groundtruth, bounds, ignore_masks, frame_mask, self.threshold)
 
 
 class CountFrames(_FrameCountAnalysis):

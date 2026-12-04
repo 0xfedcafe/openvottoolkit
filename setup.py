@@ -50,13 +50,11 @@ for r in ["analysis", "downloader", "experiment", "indexer", "loader", "report",
         except Exception:
             pass
 
-setup(name='vot-toolkit',
+setup(name='openvottoolkit',
     version=__version__,
     description='Perform visual object tracking experiments and analyze results',
     long_description=long_description,
     long_description_content_type='text/markdown',
-    author='Luka Cehovin Zajc',
-    author_email='luka.cehovin@gmail.com',
     url='https://github.com/' + REPOSITORY,
     packages=find_packages(),
     install_requires=install_requires,

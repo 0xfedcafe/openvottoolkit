@@ -9,7 +9,8 @@ from unittest import mock
 import numpy as np
 
 from vot.dataset.dummy import generate_dummy
-from vot.tracker import ObjectStatus, Tracker, TrackerRuntime, ObjectQuery, OnlineTrackerRuntime, Registry
+from vot.tracker import (ObjectStatus, Tracker, TrackerException, TrackerRuntime, ObjectQuery,
+                         OnlineTrackerRuntime, Registry)
 
 class TestStacks(unittest.TestCase):
     """Tests for the stacks module."""
@@ -207,6 +208,100 @@ class TestTraxLibraryPath(unittest.TestCase):
     def test_link_paths_follow_the_library_path_of_the_tracker(self) -> None:
         environment = self._environment(linkpaths=["/trackers/lib"], envvars={self.PATHVAR: "/own/lib"})
         self.assertEqual(environment[self.PATHVAR], os.pathsep.join(["/own/lib", "/trackers/lib"]))
+
+
+class TestRealtimeRuntime(unittest.TestCase):
+    """The realtime wrapper around an online runtime that tracks several objects."""
+
+    class _Slow(OnlineTrackerRuntime):
+        """Answers every object of every call and takes ``seconds`` for it."""
+
+        def __init__(self, seconds: float) -> None:
+            super().__init__(mock.MagicMock())
+            self.seconds = seconds
+            self.updates: list[Any] = []
+            self.objects = 0
+            self.initialized = False
+
+        @property
+        def multiobject(self) -> bool:
+            return True
+
+        def stop(self) -> None:
+            pass
+
+        def restart(self) -> None:
+            pass
+
+        def _answer(self) -> Any:
+            from vot.region import Rectangle
+            return [ObjectStatus(Rectangle(0, 0, 5, 5), {}) for _ in range(self.objects)], self.seconds
+
+        def initialize(self, frame, new=None):
+            self.initialized = True
+            self.objects = len(new)
+            return self._answer()
+
+        def update(self, frame, new=None):
+            self.updates.append(new)
+            self.objects += len(new or [])
+            return self._answer()
+
+    def _late_queries(self) -> list[ObjectQuery]:
+        """Two objects, the second of which appears on frame 2."""
+        from vot.region import Rectangle
+        return [ObjectQuery(Rectangle(0, 0, 5, 5), {}, 0), ObjectQuery(Rectangle(9, 9, 5, 5), {}, 2)]
+
+    def test_objects_that_appear_later_are_refused_before_the_run(self):
+        """As in the official toolkit; the tracker is not started for such a run."""
+        from vot.tracker import RealtimeTrackerRuntime
+
+        slow = self._Slow(seconds=0.35)
+        runtime = RealtimeTrackerRuntime(slow, grace=0, interval=0.1)
+
+        with self.assertRaisesRegex(TrackerException, "late_objects") as raised:
+            runtime.run([mock.MagicMock() for _ in range(5)], self._late_queries())
+
+        self.assertFalse(slow.initialized)
+        # Without frames answered before the error, an experiment cannot record a crash.
+        self.assertIsNone(raised.exception.partial)
+
+    def test_an_update_with_new_objects_is_refused(self):
+        from vot.region import Rectangle
+        from vot.tracker import RealtimeTrackerRuntime
+
+        slow = self._Slow(seconds=0.35)
+        runtime = RealtimeTrackerRuntime(slow, grace=0, interval=0.1)
+
+        with self.assertRaises(TrackerException):
+            runtime.update(mock.MagicMock(), [ObjectStatus(Rectangle(9, 9, 5, 5), {})])
+
+        self.assertEqual(slow.updates, [])
+
+    def test_objects_that_appear_later_are_given_to_the_tracker_on_request(self):
+        """A slow tracker skips frames, but not the one where an object appears."""
+        from vot.tracker import RealtimeTrackerRuntime
+
+        slow = self._Slow(seconds=0.35)
+        runtime = RealtimeTrackerRuntime(slow, grace=0, interval=0.1, late_objects=True)
+        queries = self._late_queries()
+
+        result = runtime.run([mock.MagicMock() for _ in range(5)], queries)
+
+        self.assertEqual([len(statuses) for statuses in result.objects], [5, 5])
+        # Frame 1 is skipped, frame 2 brings the second object, frames 3 and 4 are skipped.
+        self.assertEqual([len(new) for new in slow.updates], [1])
+
+    def test_an_update_without_new_objects_is_passed_on_as_such(self):
+        """A Python tracker answers ``None`` with one object and ``[]`` with all of them."""
+        from vot.tracker import RealtimeTrackerRuntime
+
+        fast = self._Slow(seconds=0.01)
+        runtime = RealtimeTrackerRuntime(fast, grace=0, interval=0.1)
+        runtime.update(mock.MagicMock(), [])
+        runtime.update(mock.MagicMock())
+
+        self.assertEqual(fast.updates, [[], None])
 
 
 class TestTrackerCheck(unittest.TestCase):

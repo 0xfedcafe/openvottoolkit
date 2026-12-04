@@ -98,6 +98,8 @@ Since the folder protocols does not support automatic region type reporting and 
 has to be specified in the tracker metadata (registry). You can specify automatic conversion with
 the ``convert`` field, can be one of the following: ``rectangle``, ``polygon``, ``mask`` or ``point``.
 This way, the tracker will get an appropriate region specification via automatic conversion.
+The ``arg_<name>`` entries that a Python tracker gets as constructor arguments are not
+passed to a folder or TraX tracker (see :doc:`limitations`).
 
 Tracker metadata example
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -115,10 +117,6 @@ Example ``trackers.ini`` entry for the folder protocol:
 
     ; optional environment variables
     env_PYTHONPATH = /path/to/project:${PYTHONPATH}
-
-    ; optional tracker arguments forwarded by the runtime
-    arg_model = /path/to/model.onnx
-    arg_device = cuda
 
 Python protocol
 ---------------
