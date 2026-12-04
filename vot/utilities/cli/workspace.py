@@ -30,7 +30,7 @@ logger = get_logger()
 
 CUSTOM_STACK = "custom"
 CUSTOM_STACK_FILE = "stack.yaml"
-CUSTOM_STACK_CONTENT = "# Custom stack file, edit before use!\ntitle: Custom Stack\nexperiments: []\n"
+CUSTOM_STACK_CONTENT = "# Custom stack file, edit before use!\ntitle: Custom Stack\nexperiments: {}\n"
 DEFAULT_REGISTRY = ["./trackers.ini"]
 MATLAB_CONFIGURATION = "configuration.m"
 
@@ -111,14 +111,15 @@ class ConfigureCommand(Command):
             from vot.utilities.migration import migrate_matlab_workspace
             migrate_matlab_workspace(workspace)
 
-        elif os.path.isfile(sequences_directory(workspace)):
+        elif os.path.isdir(sequences_directory(workspace)):
             self._from_dataset(workspace)
 
         else:
             self._list_stacks()
 
     def _from_dataset(self, workspace: str) -> None:
-        """Initializes the workspace around the dataset already in its sequences directory."""
+        """Initializes the workspace with a custom stack around the dataset already in its
+        sequences directory."""
         from vot.dataset import load_dataset
         from vot.workspace import Workspace
 
@@ -127,16 +128,17 @@ class ConfigureCommand(Command):
         dataset = None
         try:
             dataset = load_dataset(sequences_directory(workspace))
-            logger.info("Loaded dataset: %s", dataset)
-        except Exception:
-            pass
+        except Exception as error:
+            logger.debug("Unable to load dataset: %s", error)
 
-        if dataset is None:
+        if dataset is None or len(dataset) == 0:
             logger.error("Unable to load dataset from sequences directory")
+            self._list_stacks()
             return
 
-        Workspace.initialize(workspace, dict(dataset=dataset), download=False)
-        logger.info("Initialized workspace in '%s'", workspace)
+        configuration = self._stack_configuration(workspace, CUSTOM_STACK)
+        Workspace.initialize(workspace, configuration, download=False)
+        logger.info("Initialized workspace in '%s' with the %d sequences found in it", workspace, len(dataset))
 
     def _list_stacks(self) -> None:
         """Prints the stacks a workspace can be initialized with."""

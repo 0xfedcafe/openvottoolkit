@@ -32,7 +32,8 @@ Preparing a dataset
 -------------------
 
 To use a custom dataset, prepare a workspace directory that contains only the `sequences` subdirectory, in a format one of the integrated loaders recognizes. Then initialize the workspace with the `vot initialize` command with a desired stack of experiments.
-Since the sequences are present, the command will not attempt to download them. If you would prefer to specify your own experiment stack, see :doc:`stack`.
+Since the sequences are present, the command will not attempt to download them. Without a
+stack, `vot initialize` uses the sequences with a custom `stack.yaml` for you to fill in. If you would prefer to specify your own experiment stack, see :doc:`stack`.
 To turn your own videos into sequences, see `vot sequences` in :doc:`/cli`.
 
 

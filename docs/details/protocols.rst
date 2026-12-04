@@ -144,6 +144,7 @@ The instantiated tracker object should expose:
 Method names can be overridden in tracker metadata using ``initialize_method`` and ``update_method``.
 A tracker that follows several objects at once sets the attribute ``multiobject = True`` on
 the tracker object; it is then given and returns a list with an entry per object.
+``multiobject`` in the tracker metadata takes precedence over the attribute.
 Region conversion can be requested with ``convert`` (same options as folder protocol: ``rectangle``, ``polygon``, ``mask``, ``point``).
 
 Regions are passed in a plain form: ``(x, y, width, height)`` for a rectangle, ``(x, y)``

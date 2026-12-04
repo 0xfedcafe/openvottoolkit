@@ -14,7 +14,7 @@ import time
 from vot.dataset import Frame
 from vot.tracker import Tracker, OnlineTrackerRuntime, FrameObjects, ObjectStatus, TrackerException, FrameResult
 from vot.tracker.helpers import encode_region, decode_region, convert_region, normalize_paths
-from vot.utilities import to_number
+from vot.utilities import to_logical, to_number
 
 logger = logging.getLogger("vot")
 
@@ -58,7 +58,8 @@ def _call_tracker_method(method: Callable[..., Any], frame: Any, new: Any,
 
 def _worker_main(command: str, task_queue: Any, result_queue: Any,
                  arguments: dict[str, Any] | None, initialize_method: str, update_method: str,
-                 paths: list[str] | None = None, envvars: dict[str, str] | None = None) -> None:
+                 paths: list[str] | None = None, envvars: dict[str, str] | None = None,
+                 multiobject: bool | None = None) -> None:
     try:
         # Exit if the parent dies, instead of running on an orphaned pipe.
         from vot.utilities import arm_parent_watchdog
@@ -87,7 +88,8 @@ def _worker_main(command: str, task_queue: Any, result_queue: Any,
         init_fn = getattr(tracker, init_name)
         update_fn = getattr(tracker, update_method)
 
-        multiobject = bool(getattr(tracker, "multiobject", False))
+        if multiobject is None:
+            multiobject = bool(getattr(tracker, "multiobject", False))
 
         result_queue.put({
             "ok": True,
@@ -154,8 +156,8 @@ class PythonRuntime(OnlineTrackerRuntime):
                  linkpaths: list[str] | str | None = None, envvars: dict[str, str] | None = None,
                  arguments: dict[str, Any] | None = None, **kwargs: Any) -> None:
         """The registry options of the protocol come as keyword arguments:
-        ``initialize_method``, ``update_method``, ``convert`` and ``paths`` (see
-        ``docs/details/protocols.rst``)."""
+        ``initialize_method``, ``update_method``, ``convert``, ``paths`` and ``multiobject``
+        (see ``docs/details/protocols.rst``)."""
         super().__init__(tracker)
 
         self._command = command
@@ -183,7 +185,9 @@ class PythonRuntime(OnlineTrackerRuntime):
         self._task_queue: Any | None = None
         self._result_queue: Any | None = None
         self._process: Any | None = None
-        self._multiobject = kwargs.get("multiobject", True)
+        # Set in the registry, ``multiobject`` takes precedence over the tracker's attribute.
+        self._configured_multiobject = to_logical(kwargs["multiobject"]) if "multiobject" in kwargs else None
+        self._multiobject = True if self._configured_multiobject is None else self._configured_multiobject
 
     def _timeout_value(self) -> float | None:
         return None if self._timeout is None or self._timeout <= 0 else self._timeout
@@ -233,6 +237,7 @@ class PythonRuntime(OnlineTrackerRuntime):
                 self._update_method,
                 self._resolved_paths(),
                 self._envvars,
+                self._configured_multiobject,
             )
         )
         self._process.start()

@@ -130,6 +130,25 @@ class TestPythonRuntimePaths(unittest.TestCase):
         self.assertEqual(runtime._resolved_paths(),
                          [os.path.join(os.sep, "trackers", "src"), os.path.join(os.sep, "lib")])
 
+    def test_multiobject_in_the_registry_overrides_the_tracker(self) -> None:
+        import os
+        import tempfile
+
+        from vot.tracker.python import PythonRuntime
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        with open(os.path.join(folder.name, "multitracker.py"), "w") as module:
+            module.write("class Tracker:\n    multiobject = True\n"
+                         "    def init(self, *args): pass\n    def update(self, *args): pass\n")
+
+        tracker = Tracker("python_tracker", os.path.join(folder.name, "trackers.ini"), "multitracker", "python")
+
+        for options, expected in (({}, True), ({"multiobject": "false"}, False)):
+            runtime = PythonRuntime(tracker, "multitracker", paths=folder.name, **options)
+            self.addCleanup(runtime.stop)
+            self.assertEqual(runtime.multiobject, expected)
+
 
 class TestTrajectoryFiles(unittest.TestCase):
     """What a trajectory reads back from a results folder that earlier runs wrote to."""

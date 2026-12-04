@@ -121,12 +121,12 @@ leave out different frames.
 Unknown groundtruth in the long-term precision and recall
 ---------------------------------------------------------
 
-The ``ignore_unknown`` option of the long-term precision and recall (``pr_curves``) is
-accepted but has no effect, as in the official toolkit; the F-score is computed from the
-same curves. A frame whose groundtruth is unknown is always left out of the frames in
-which the target is visible, the denominator of the recall. It always counts in the
-precision when the confidence of the tracker reaches the threshold, with an overlap of
-zero for any reported region and one if the tracker reports no region.
+A frame whose groundtruth is unknown, such as a frame where the target is annotated as
+absent with ``nan``, is always left out of the frames in which the target is visible, the
+denominator of the recall. It counts in the precision when the confidence of the tracker
+reaches the threshold, with an overlap of zero for any reported region and one for an
+empty one, as in the official toolkit. The ``ignore_unknown`` option is about the answers
+of the tracker, not the groundtruth, see :doc:`differences`.
 
 Real-time experiments and slow trackers
 ---------------------------------------

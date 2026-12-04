@@ -46,7 +46,7 @@ Initialize a workspace and configure stack/dataset.
 
 Arguments and options:
 
-* `<stack>` - stack identifier, or `custom` to start from an empty `stack.yaml` that you edit. Without a stack, a Matlab workspace in the directory is migrated; otherwise the available stacks are listed,
+* `<stack>` - stack identifier, or `custom` to start from an empty `stack.yaml` that you edit. Without a stack, a Matlab workspace in the directory is migrated, a `sequences` folder already in it is used with a custom stack, and otherwise the available stacks are listed,
 * `--workspace <path>` - workspace directory (default: current directory),
 * `--nodownload` - skip dataset download from stack metadata.
 
