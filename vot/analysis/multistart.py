@@ -310,7 +310,7 @@ class EAOScore(EAOScoreBase):
     """This analysis computes the expected average overlap score for the multistart
     experiment.
 
-    It does this by computing the EAO curve and then integrating it.
+    It does this by computing the EAO curve and averaging it over the score interval.
     """
 
     eaocurve = Include(EAOCurve)

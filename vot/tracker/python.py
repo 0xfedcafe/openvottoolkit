@@ -153,6 +153,9 @@ class PythonRuntime(OnlineTrackerRuntime):
     def __init__(self, tracker: Tracker, command: str, log: bool = False, timeout: int = 30,
                  linkpaths: list[str] | str | None = None, envvars: dict[str, str] | None = None,
                  arguments: dict[str, Any] | None = None, **kwargs: Any) -> None:
+        """The registry options of the protocol come as keyword arguments:
+        ``initialize_method``, ``update_method``, ``convert`` and ``paths`` (see
+        ``docs/details/protocols.rst``)."""
         super().__init__(tracker)
 
         self._command = command

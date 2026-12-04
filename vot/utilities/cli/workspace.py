@@ -77,7 +77,7 @@ class ConfigureCommand(Command):
 
     name = "configure"
     aliases = ("initialize",)
-    help = "Setup a new workspace and download data"
+    help = "Set up a new workspace and download data"
 
     def configure(self, parser: argparse.ArgumentParser) -> None:
         add_workspace_option(parser)
@@ -193,8 +193,8 @@ class EvaluateCommand(Command):
 
         trackers = resolve_trackers(workspace, self._references(workspace, args.trackers))
         if len(trackers) == 0:
-            logger.error("Unable to continue without at least on tracker")
-            logger.error("List of available found trackers: ")
+            logger.error("Unable to continue without at least one tracker")
+            logger.error("List of available trackers: ")
             for identifier in workspace.registry.identifiers():
                 logger.error(" * %s", identifier)
             return
@@ -212,7 +212,7 @@ class EvaluateCommand(Command):
                 for experiment in experiments:
                     run_experiment(experiment, tracker, experiment.select(sequences), args.force, args.persist)
 
-            logger.info("Evaluation concluded successfuly")
+            logger.info("Evaluation concluded successfully")
 
         except KeyboardInterrupt:
             logger.info("Evaluation interrupted by the user")
@@ -332,7 +332,7 @@ class ReportCommand(Command):
         parser.add_argument("trackers", nargs="*", help="Tracker identifiers")
         add_workspace_option(parser)
         parser.add_argument("-c", "--configuration", default=None, help="Custom report configuration file")
-        parser.add_argument("--format", choices=REPORT_FORMATS, default="html", help="Analysis output format")
+        parser.add_argument("--format", choices=REPORT_FORMATS, default="html", help="Report output format")
         parser.add_argument("--name", help="Document output name")
         add_sequences_filter(parser)
         add_experiments_filter(parser)
@@ -345,7 +345,7 @@ class ReportCommand(Command):
 
         trackers = trackers_or_stored(workspace, args.trackers)
         if not trackers:
-            logger.warning("No trackers resolved found.")
+            logger.warning("No trackers found.")
             trackers = []
 
         configuration = self._configuration(args.configuration)

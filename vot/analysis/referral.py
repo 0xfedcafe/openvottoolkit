@@ -1,7 +1,8 @@
 """Referral tracking accuracy analysis.
 
 The accuracy of a sequence is the mean overlap (IoU) over all prompts and all annotated
-frames; the accuracy of a tracker is the mean over its sequences.
+frames; the accuracy of a tracker is the mean over its sequences, weighted by their
+length by default.
 
 How a frame counts:
   - unknown groundtruth (the frame is not annotated): left out;

@@ -7,6 +7,9 @@ Report module
 .. automodule:: vot.report.common
    :members:
 
+.. automodule:: vot.report.speedplot
+   :members:
+
 Preview videos
 --------------
 

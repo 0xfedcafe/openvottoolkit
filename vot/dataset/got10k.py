@@ -22,7 +22,7 @@ logger = get_logger()
 def load_channel(source: str) -> PatternFileListChannel:
     """Load channel from the given source.
 
-    :param source: Path to the source. If the source is a directory, it is assumed to be a pattern file list. If the source is a file, it is assumed to be a video file.
+    :param source: Path to the source: a directory of numbered JPEG frames, or a filename pattern.
 
     :returns: Channel object."""
     extension = os.path.splitext(source)[1]

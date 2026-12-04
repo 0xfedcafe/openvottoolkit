@@ -63,7 +63,7 @@ def compute_tpr_curves(trajectory: list[Region], confidence: list[float], sequen
     :type sequence: Sequence
     :param thresholds: Thresholds to compute the TPR curves for.
     :type thresholds: list[float]
-    :param ignore_unknown: Ignore unknown regions. Defaults to True.
+    :param ignore_unknown: Not used. Defaults to True.
     :type ignore_unknown: bool, optional
     :param bounded: Bounded evaluation. Defaults to True.
     :type bounded: bool, optional
@@ -336,7 +336,7 @@ def _f_score(pr_: float, re_: float, beta2: float) -> float:
 
 
 class PrecisionRecall(TrackerSeparableAnalysis):
-    """Computes the average precision/recall for a tracker."""
+    """Precision and recall of a tracker at the threshold with its best F-score."""
 
     experiment_type = UnsupervisedExperiment
 

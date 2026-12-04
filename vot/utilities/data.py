@@ -81,7 +81,7 @@ class Grid(object):
         :type i: int
 
         :returns: The size of the grid or the size of the given dimension.
-        :rtype: int"""
+        :rtype: int | tuple[int, ...]"""
         if i is None:
             return tuple(self._size)
         assert i >= 0 and i < len(self._size)
@@ -122,7 +122,7 @@ class Grid(object):
         :type i: int
 
         :returns: The element at the given index packed in a scalar grid.
-        :rtype: object"""
+        :rtype: Grid"""
         return Grid.scalar(self[i])
 
     def column(self, i: int) -> "Grid":

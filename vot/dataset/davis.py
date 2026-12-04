@@ -12,7 +12,7 @@ Ground truth is stored as single-channel indexed PNG images where each non-zero 
 value identifies one annotated object. DAVIS 2017 sequences may contain several objects
 per frame this way, DAVIS 2016 sequences only ever contain a single object (value 255).
 
-TODO: at the moment only the validation split is supported, the training split is not used. 
+The validation split is used, the training split only if there is no validation split.
 """
 
 import os
@@ -81,7 +81,8 @@ def _read_data(metadata: "SequenceMetadata") -> "SequenceData":
         for oid in oids:
             if oid == 0:
                 continue
-            if oid == 255 and len(oids) > 2: # In case of DAVIS 2016, there is only one object and it is labeled with 255. In case of DAVIS 2017, there may be several objects and the void pixels are labeled with 255.
+            # DAVIS 2016 labels its only object 255; DAVIS 2017 uses 255 for void pixels.
+            if oid == 255 and len(oids) > 2:
                 # Void pixels
                 print("Void pixels in sequence {} frame {}".format(metadata["name"], index))
                 objects["_ignore"][index] = Mask((label == 255).astype(np.uint8),

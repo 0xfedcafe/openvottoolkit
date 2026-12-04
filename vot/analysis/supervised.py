@@ -1,4 +1,4 @@
-"""This module constans common analysis routines for supervised experiment, e.g.
+"""This module contains common analysis routines for supervised experiments, e.g.
 Accuracy-Robustness and EAO as defined in VOT papers."""
 
 import math
@@ -22,9 +22,9 @@ from vot.utilities.data import Grid
 def compute_accuracy(trajectory: list[Region], sequence: Sequence, burnin: int = 10,
     ignore_unknown: bool = True, bounded: bool = True) -> tuple[float, int]:
     """Computes accuracy of a tracker on a given sequence. Accuracy is defined as mean
-    overlap of the tracker region with the groundtruth region. The overlap is computed
-    only for frames where the tracker is not in initialization or failure state. The
-    overlap is computed only for frames after the burnin period.
+    overlap of the tracker region with the groundtruth region. Initialization, failure
+    and crash frames are left out, and so are the burnin frames after each
+    initialization.
 
     :param trajectory: Tracker trajectory.
     :type trajectory: list[Region]
@@ -235,10 +235,8 @@ class AverageAccuracyRobustness(SequenceAggregator):
 class EAOCurve(TrackerSeparableAnalysis):
     """Expected Average Overlap curve analysis.
 
-    Computes expected average overlap of a tracker on a given sequence. The overlap is
-    computed only for frames where the tracker is not in initialization or failure
-    state. The overlap is computed only for frames after the burnin period. The analysis
-    is computed as an average of accuracy and robustness over all sequences.
+    Computes the expected average overlap curve of a tracker from its runs on all
+    sequences.
     """
 
     experiment_type = SupervisedExperiment

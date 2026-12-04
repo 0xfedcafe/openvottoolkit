@@ -240,7 +240,6 @@ class MatplotlibDrawHandle(DrawHandle):
             return self
         xlim = self._axis.get_xlim()
         ylim = self._axis.get_ylim()
-        # TODO: segmentation should also have option of non-filled
         mask[mask != 0] = 1
         if self._fill:
             mask = 2 * mask - cv2.erode(mask, kernel=np.ones((3, 3), np.uint8), iterations=self._width, borderValue=0)

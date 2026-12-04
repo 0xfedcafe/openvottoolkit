@@ -1,5 +1,5 @@
 #!/bin/bash
-# A worker as a Slurm job (README.md, "Running on a Slurm cluster"):
+# A worker as a Slurm job (README.md, "Running"):
 #   sbatch [options] crossval/slurm/worker.sh <root> <run> <pool> <slots>
 #
 # A GPU worker first checks that the card works with the SAM 2 extension of DAM4SAM and

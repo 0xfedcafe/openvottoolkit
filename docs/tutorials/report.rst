@@ -97,11 +97,16 @@ Workspace report behavior is controlled by the `report` section in `config.yaml`
 
 The available configuration blocks are:
 
+* `report.title` - title of the document (default: `VOT Report`),
 * `report.style` - plot/axes/figure callables,
 * `report.sort` - tracker ordering before report generation,
 * `report.index` - list of report generators to include.
 
-Minimal custom index (equivalent to default overview):
+The same configuration can also be kept in a file of its own and passed with
+`vot report --configuration <file>` (see :doc:`/cli`).
+
+A custom index with the table and the plots only (the default overview also has the
+speed plots):
 
 .. code-block:: yaml
 
@@ -199,14 +204,22 @@ Available report elements
 --------------------------
 
 All report elements are specified under ``report.index`` in ``config.yaml`` using the
-``type`` key. Some elements have a short alias (``table``, ``plots``, ``preview_videos``,
-``failure_heatmap``, ``failure_rate_heatmap``); all others must use the full Python class path.
+``type`` key. Some elements have a short alias (``table``, ``plots``, ``speed_plots``,
+``failure_plots``, ``preview_videos``, ``failure_heatmap``, ``failure_rate_heatmap``); all
+others must use the full Python class path.
 
 **table** (``vot.report.common.StackAnalysesTable``)
   Produces an overview table of all per-tracker scalar measures computed by the
   analyses defined in the stack. Each row is a tracker; each column group corresponds
   to one experiment/analysis combination. Columns are ranked so that the best result
-  in each column is highlighted. This element has no parameters.
+  in each column is highlighted.
+
+  Parameters:
+
+  * ``sequences`` *(list of names)* — only these sequences are included.
+  * ``experiments`` *(regex)* — only matching experiments are included, and each gets a
+    table in its own section instead of the merged overview.
+  * ``sort`` — orders the rows, with the same keys as ``report.sort``.
 
   .. code-block:: yaml
 
@@ -216,7 +229,10 @@ All report elements are specified under ``report.index`` in ``config.yaml`` usin
   Produces one plot per analysis output (scatter plots for 2-D point results, line
   plots for curve/plot results) for every experiment in the stack. All trackers are
   drawn in reverse score order so that the best-performing tracker is rendered on top.
-  This element has no parameters.
+
+  Parameters:
+
+  * ``sequences`` *(list of names)* — only these sequences are included.
 
   .. code-block:: yaml
 
@@ -238,6 +254,55 @@ All report elements are specified under ``report.index`` in ``config.yaml`` usin
 
   	- type: vot.report.common.SequenceOverlapPlots
   	  ignore_masks: _ignore
+
+**speed_plots** (``vot.report.common.SequenceSpeedPlots``)
+  Plots the frame rate of every tracker over the frames of each sequence, for multi-run
+  and multistart experiments. The line is a rolling median, the raw frame rates are
+  drawn faintly behind it, and dots mark the frames where a tracker was started again.
+  It is part of the default overview, and it computes the speed itself, so the stack
+  does not have to declare a speed analysis.
+
+  Parameters:
+
+  * ``skip_initial`` *(integer, default ``5``)* — leading frames left out of the curve.
+  * ``smooth`` *(integer, default ``25``)* — frames of the rolling median; ``1`` draws the
+    raw frame rates.
+
+**failure_plots** (``vot.report.common.SequenceFailureCurvePlots``)
+  For supervised experiments, three plots per sequence with a line per tracker: the
+  running count of failures, of crashes, and of both together. This element has no
+  parameters.
+
+**failure_heatmap** (``vot.report.heatmap.FailureHeatmap``)
+  For supervised experiments on sequences that each sweep one variable, such as the
+  size of the target or the speed-up of the video: the mean number of failures per
+  value, with a row per tracker. Sequences with the same value share a column. When a
+  tracker crashed, a crashes heatmap and a robustness heatmap (failures and crashes
+  together) are added.
+
+  Parameters:
+
+  * ``axis`` *(``size`` or ``name``, default ``size``)* — the value of a sequence is the
+    diagonal of its groundtruth box, or a number read from its name.
+  * ``diagonal`` *(``mean``, ``init``, ``min`` or ``max``, default ``mean``)* — which
+    diagonal is used with ``axis: size``.
+  * ``pattern`` *(regex)* — with ``axis: name``, a pattern with one group that captures
+    the value, for example ``_speedup_(\d+)x_``.
+  * ``numeric`` *(boolean, default ``true``)* — sort the values as numbers.
+  * ``decimals`` *(integer, default ``0``)* — decimals shown in the cells.
+  * ``axis_title`` *(string)* — title of the horizontal axis.
+  * ``sequences``, ``experiments`` *(regex)* — only matching sequences and experiments
+    are included.
+  * ``category`` *(default ``category``)*, ``category_order`` — the registry key that
+    groups the rows into bands, and the order of the bands.
+  * ``scheme`` *(default ``viridis``)* — colour scheme of the cells.
+
+  .. code-block:: yaml
+
+  	- type: failure_heatmap
+  	  axis: name
+  	  pattern: _speedup_(\d+)x_
+  	  axis_title: Speed-up
 
 **preview_videos** (``vot.report.video.PreviewVideos``)
 	Shows what the trackers reported on every sequence, as videos. This element is only
@@ -481,7 +546,7 @@ Notes on report content
 -----------------------
 
 By default, report content is based on report configuration in the workspace.
-If no custom report configuration is present, the toolkit generates a default overview (analysis table and analysis plots).
+If no custom report configuration is present, the toolkit generates a default overview: the analysis table, the analysis plots and the speed plots.
 
 Troubleshooting
 ---------------

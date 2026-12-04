@@ -243,7 +243,7 @@ class Video(Element):
         self.draw(frame, key, data)
 
     def draw(self, frame: int, key: typing.Any, data: typing.Any) -> None:
-        """Draws the data on the plot."""
+        """Draws the data on the frame."""
         raise NotImplementedError
 
     def render(self, frame: int) -> npt.NDArray[np.uint8]:
@@ -260,6 +260,7 @@ class Video(Element):
         return image
 
     def save(self, output: VideoOutput, fmt: str) -> None:
+        """Saves the video as mp4, avi or gif, with the first writer backend that works."""
         fmt = fmt.lower()
         import tempfile
         import shutil
@@ -268,11 +269,9 @@ class Video(Element):
         from .videowriter import VideoWriterFFmpeg, VideoWriterGif, VideoWriterScikitH264, VideoWriterOpenCV
         from . import videowriter as _video
 
-        # Ordered preference: try the higher-quality H.264 backends first (ffmpeg program,
-        # then scikit-video), fall back to OpenCV (mp4v) when they are missing **or**
-        # raise at runtime (e.g. unmaintained scikit-video 1.1.x breaks against
-        # numpy >= 2.0 where ``ndarray.tostring`` was removed). A backend without a
-        # module is an external program.
+        # Backends in order of preference: H.264 (ffmpeg, then scikit-video), then OpenCV
+        # (mp4v). One that is missing or fails is skipped. A backend without a module is an
+        # external program.
         supported_mappings: dict[str, list[tuple[type, str | None]]] = {
             "mp4": [
                 (VideoWriterFFmpeg, None),
@@ -443,6 +442,7 @@ class LinePlot(Plot):
         self._axes.plot(x, y, gid=gid, **style.line_style())
 
 class ObjectVideo(Video):
+    """A video that draws the region of every key (tracker or groundtruth) on its frames."""
 
     def __init__(self, identifier: str, frames: FrameList, fps: int = 10, traits: Traits = None) -> None:
         super().__init__(identifier, frames, fps=fps, traits=traits)
@@ -844,6 +844,7 @@ class Report(Attributee):
         return hashlib.sha256(data.encode("utf-8")).hexdigest()[:8]
 
     async def generate(self, experiments: list["Experiment"], trackers: list["Tracker"], sequences: list["Sequence"]) -> ReportSections:
+        """Generates the report items of all experiments, grouped into sections."""
         raise NotImplementedError()
 
     async def process(self, analyses: list["Analysis"], experiment: "Experiment", trackers: list["Tracker"], sequences: list["Sequence"]) -> typing.Iterable[typing.Any]:
@@ -891,9 +892,12 @@ class SeparableReport(Report):
     """
 
     async def perexperiment(self, experiment: "Experiment", trackers: list["Tracker"], sequences: list["Sequence"]) -> ReportSection:
+        """Generates the report items of one experiment, given its selected and transformed
+        sequences."""
         raise NotImplementedError()
 
     def compatible(self, experiment: "Experiment") -> bool:
+        """Whether the report can be generated for the experiment."""
         raise NotImplementedError()
 
     async def generate(self, experiments: list["Experiment"], trackers: list["Tracker"], sequences: list["Sequence"]) -> ReportSections:
@@ -1007,8 +1011,8 @@ def generate_document(workspace: "Workspace", trackers: list[Tracker], format: s
         # runs a thread that would keep the process alive after an error.
         executor = create_executor(config.debug_mode)
 
-        # ``asyncio.get_event_loop()`` no longer creates a loop (Python 3.12+): make one
-        # for the report and close it in the ``finally`` block.
+        # ``asyncio.get_event_loop()`` is deprecated without a running loop: make one for
+        # the report and close it in the ``finally`` block.
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
 
@@ -1065,7 +1069,7 @@ def generate_document(workspace: "Workspace", trackers: list[Tracker], format: s
         report_storage = workspace.storage.substorage("reports").substorage(name)
 
         def only_plots(reports: ReportSections, storage: "Storage") -> None:
-            """Filter out all non-plot items from the report and save them to storage.
+            """Saves the plots of the report, and its videos for formats other than HTML.
 
             :param reports: The reports to filter.
             """

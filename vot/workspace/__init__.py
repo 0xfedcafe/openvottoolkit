@@ -97,7 +97,7 @@ class StackLoader(Loader):
 class RegistryLoader(Loader):
     """Special attribute that converts a list of strings input to a Registry object.
 
-    The paths are appended to the global registry search paths.
+    The paths are searched before the global registry search paths.
     """
     
     def coerce(self, value: typing.Any, context: CoerceContext | None = None) -> "Registry":
@@ -192,7 +192,7 @@ class Workspace(Attributee):
         touch(os.path.join(directory, "trackers.ini"), content="", overwrite=False)
 
         if download and config is not None:
-            # Try do retrieve dataset from stack and download it
+            # Try to retrieve dataset from stack and download it
             stack_file = resolve_stack(config["stack"], directory)
             dataset_directory = normalize_path(config.get("sequences", "sequences"), directory)
             if stack_file is None:

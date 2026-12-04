@@ -138,8 +138,10 @@ Check that files exist:
 	│       └── color/
 	│           ├── 00000001.jpg
 	│           └── ...
-	├── results/
-	├── analysis/
-	└── cache/
+	├── trackers.ini
+	└── results/
 
-See `dataset specification <../dataset.md#default-dataset-format>`_ for more details on the expected format.
+The ``analysis``, ``cache`` and ``reports`` folders appear once you analyse the results
+or generate a report.
+
+See :doc:`/details/dataset` for more details on the expected format.

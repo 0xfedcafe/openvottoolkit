@@ -318,7 +318,6 @@ class Polygon(Shape):
 
         :returns: Resized polygon.
         :rtype: Polygon"""
-        # Same as in draw, tolist returns list[tuple[float, float]]
         return Polygon((self._points * factor).tolist())
 
     def move(self, dx: float = 0.0, dy: float = 0.0) -> "Polygon":
@@ -526,7 +525,7 @@ class Mask(Shape):
 
 def region_extent(region: Region | None) -> tuple[float, float, float] | None:
     """Centre and diagonal ``(x, y, diagonal)`` of the bounding box of a region,
-    or ``None`` if the region has no shape."""
+    or ``None`` if the region has no shape or its bounding box is empty."""
     if not isinstance(region, Shape):
         return None
 

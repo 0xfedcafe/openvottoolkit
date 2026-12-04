@@ -166,7 +166,7 @@ class NullStorage(Storage):
         return []
 
     def folders(self) -> list[str]:
-        """Lists folders in the storage. Reuturns an empty list.
+        """Lists folders in the storage. Returns an empty list.
 
         :returns: Empty list
         :rtype: list"""
@@ -370,13 +370,12 @@ class LocalStorage(FilesystemStorage):
         shutil.copyfile(localfile, full)
 
     def directory(self, *args: typing.Any) -> str:
-        """Returns a path to a directory in the storage.
+        """Returns a path to a directory in the storage, creating it if needed.
 
         :param *args: Path segments.
 
         :returns: Path to the directory.
-        :rtype: str
-        :raises ValueError: If the path is not a directory."""
+        :rtype: str"""
         segments = [_storage_path_segment(arg) for arg in args]
         segments = [segment for segment in segments if segment is not None]
 
@@ -388,7 +387,7 @@ class LocalStorage(FilesystemStorage):
 
 class Cache(cachetools.Cache[typing.Any, typing.Any]):
     """Persistent cache, extends the cache from cachetools package by storing cached
-    objects (using picke serialization) to the underlying storage."""
+    objects (using pickle serialization) to the underlying storage."""
 
     def __init__(self, storage: Storage) -> None:
         """Creates a new cache backed by the given storage.
@@ -419,13 +418,12 @@ class Cache(cachetools.Cache[typing.Any, typing.Any]):
         return os.path.join(*segments)
 
     def __getitem__(self, key: CacheKey) -> typing.Any:
-        """Retrieves an image from cache. If it does not exist, a KeyError is raised.
+        """Retrieves an item from cache. If it does not exist, a KeyError is raised.
 
         :param key: Key of the item
         :type key: str
 
         :raises KeyError: Entry does not exist or cannot be retrieved
-        :raises PickleError: Unable to
         :returns: item value
         :rtype: typing.Any"""
         try:

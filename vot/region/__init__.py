@@ -105,8 +105,7 @@ class Special(Region):
 
     @staticmethod
     def convert(region: Region) -> "Special":
-        """Convert region to special region. Note that some conversions degrade
-        information.
+        """Convert region to special region. Only a special region can be converted.
 
         :param region: Region to convert
         :type region: Region
@@ -170,8 +169,7 @@ class Point(Region):
 
     @staticmethod
     def convert(region: Region) -> "Point":
-        """Convert region to point region. Note that some conversions degrade
-        information.
+        """Convert region to point region. Only a point region can be converted.
 
         :param region: Region to convert
 

@@ -85,7 +85,7 @@ def gather_overlaps(trajectory: list[Region], groundtruth: list[Region], burnin:
     :type trajectory: list[Region]
     :param groundtruth: List of groundtruth regions.
     :type groundtruth: list[Region]
-    :param burnin: Number of frames to skip at the beginning of the sequence. Defaults to 10.
+    :param burnin: Number of frames to skip after each initialization. Defaults to 10.
     :type burnin: int, optional
     :param ignore_unknown: Ignore unknown regions in the groundtruth. Defaults to True.
     :type ignore_unknown: bool, optional

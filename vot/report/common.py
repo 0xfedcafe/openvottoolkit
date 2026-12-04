@@ -41,9 +41,9 @@ def _iter_measures(descriptions: Iterable[Result | None]) -> Iterator[tuple[int,
             yield i, description
 
 def extract_measures_table(trackers: list[Tracker], results: Mapping[Experiment, Mapping[Analysis, Grid | None]]) -> Table:
-    """Extracts a table of measures from the results. The table is a list of lists,
-    where each list is a column. The first column is the tracker name, the second column
-    is the measure name, and the rest of the columns are the values for each tracker.
+    """Extracts a table of measures from the results: three header rows (experiment,
+    analysis and measure), the values of every tracker, and the order of the trackers
+    in every column.
 
     :param trackers: List of trackers.
     :type trackers: list
@@ -213,7 +213,7 @@ def merge_repeats(objects: list[_Item]) -> list[tuple[_Item, int]]:
     return repeats
 
 class StackAnalysesPlots(SeparableReport):
-    """A document that produces plots for all analyses configures in stack
+    """A document that produces plots for all analyses configured in stack
     experiments."""
 
     sequences = List(String(), default=None)
@@ -239,8 +239,8 @@ class StackAnalysesPlots(SeparableReport):
         return True
 
 class StackAnalysesTable(Report):
-    """A document that produces plots for all analyses configures in stack
-    experiments."""
+    """A document that produces a table of the measures of all analyses configured in
+    stack experiments."""
 
     sequences = List(String(), default=None)
     sort = Nested(TrackerSorter)
@@ -277,7 +277,8 @@ class StackAnalysesTable(Report):
         return {"Overview": [table]}
 
 class SequenceSpeedPlots(SeparableReport):
-    """Produces a per-sequence per-frame FPS plot for every MultiRun experiment.
+    """Produces a per-sequence per-frame FPS plot for every MultiRun and MultiStart
+    experiment.
 
     The time of a single frame is noisy, so the line is a rolling median over ``smooth``
     frames and the raw frame rates are drawn faintly behind it. Frames at which a tracker
@@ -395,8 +396,8 @@ class SequenceFailureCurvePlots(SeparableReport):
 
 
 class SequenceOverlapPlots(SeparableReport):
-    """A document that produces plots for all analyses configures in stack
-    experiments."""
+    """A document that plots the overlap of every tracker over the frames of each
+    sequence."""
 
     ignore_masks = String(default="_ignore", description="Object ID used to get ignore masks.")
 

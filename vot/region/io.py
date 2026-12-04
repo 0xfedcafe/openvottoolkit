@@ -102,7 +102,7 @@ def rle_to_mask(rle: npt.NDArray[np.int32] | list[int], width: int, height: int)
 
 def create_mask_from_string(mask_encoding: Iterable[str | int]) -> tuple[MaskArray, tuple[int, int]]:
     """
-    mask_encoding: a string in the following format: x0, y0, w, h, RLE
+    mask_encoding: the values x0, y0, w, h, followed by the RLE
     output: mask, offset
     mask: 2-D binary mask, size defined in the mask encoding
     offset: (x, y) offset of the mask in the image coordinates
@@ -120,7 +120,7 @@ from vot.region import Region
 from vot.region.raster import MaskArray, mask_bounds
 
 def encode_mask(mask: MaskArray) -> tuple[tuple[int, int, int, int], list[int]]:
-    """ Encode a binary mask to a string in the following format: x0, y0, w, h, RLE.
+    """ Encode a binary mask as the bounding box of its foreground and its RLE.
 
     :param mask: 2-D binary mask
 
@@ -335,8 +335,8 @@ def write_trajectory(fp: str | IO[Any], data: list["Region"]) -> None:
     :param fp: File handle or file name
     :param data: Trajectory, a list of region objects
 
-    :raises IOError: If the file format is not supported, or the trajectory
-        contains an element that is not a region"""
+    :raises IOError: If the trajectory contains an element that is not a region, or a
+        region the binary format cannot store"""
 
     for region in data:
         if not isinstance(region, Region):

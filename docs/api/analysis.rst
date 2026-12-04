@@ -50,7 +50,26 @@ Supervision analysis
 .. automodule:: vot.analysis.supervised
    :members:
 
+Speed analysis
+--------------
+
+.. automodule:: vot.analysis.speed
+   :members:
+
 Point tracking measures
 -----------------------
+
 .. automodule:: vot.analysis.point
+   :members:
+
+Video object segmentation measures
+----------------------------------
+
+.. automodule:: vot.analysis.vos
+   :members:
+
+Referral measures
+-----------------
+
+.. automodule:: vot.analysis.referral
    :members:

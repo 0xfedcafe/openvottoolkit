@@ -8,8 +8,7 @@ from vot.region import RegionException, is_special
 def _objectstart(sequence: Sequence, id: str) -> int:
     """Returns the first frame where the object appears in the sequence.
 
-    Raises :class:`RegionException` if the object is unknown or never visible
-    (rather than silently returning ``-1`` via ``list.index`` ValueError)."""
+    Raises :class:`RegionException` if the object is unknown or never visible."""
     trajectory = sequence.object(id)
     if trajectory is None:
         raise RegionException(f"Unknown object id {id!r} in sequence {sequence.name}")

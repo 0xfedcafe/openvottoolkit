@@ -215,8 +215,8 @@ def _empty_mask(region: Region) -> bool:
 class AnnotatedPreview:
     """Builds preview videos with the regions drawn into the frames.
 
-    A video shared by several trackers names each of them; a video of one tracker shows
-    running tallies of its failures instead."""
+    A video shared by several trackers names each of them. With ``separate`` every
+    tracker has a video of its own, which shows running tallies of its failures."""
 
     def __init__(self, experiment: Experiment, options: PreviewOptions, frame_cache: ImageCache) -> None:
         self._options = options
@@ -347,6 +347,7 @@ class OverlayPreview:
         self._multistart = isinstance(experiment, MultiStartExperiment)
 
     def build(self, trackers: list[Tracker], sequence: Sequence) -> OverlayVideo:
+        """Builds the interactive preview of a sequence for a set of trackers."""
         objects = list(sequence.objects())
         gathered = [self._trajectories.of(tracker, sequence, obj) for tracker in trackers for obj in objects]
 
