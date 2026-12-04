@@ -42,7 +42,7 @@ OVERLAY_STYLE = "overlay.css"
 OVERLAY_SCRIPT = "overlay.js"
 
 #: Vega-Lite is loaded from a CDN (needs network when the report is viewed); the
-#: matplotlib twin of a spec is the offline fallback.
+#: matplotlib twin of a spec can be switched on in the page instead.
 VEGA_SCRIPTS = (
     "https://cdn.jsdelivr.net/npm/vega@5",
     "https://cdn.jsdelivr.net/npm/vega-lite@5",
@@ -485,7 +485,7 @@ def generate_html_document(trackers: list[Tracker], sequences: list[Sequence], r
 
     :param trackers: List of trackers.
     :param sequences: List of sequences.
-    :param reports: Mapping from section name to a list of report items (Table / Plot / Video).
+    :param reports: Mapping from section name to a list of report items (Table / Plot / Video / VegaSpec).
     :param storage: Storage the document and its files are written to.
     :param metadata: Entries listed at the top of the page.
     """

@@ -8,7 +8,7 @@ from vot.dataset import Channel, FrameImage, Sequence, Frame
 
 
 class ProxySequence(Sequence):
-    """A proxy sequence base that forwards requests to undelying source sequence.
+    """A proxy sequence base that forwards requests to underlying source sequence.
 
     Meant as a base class.
     """
@@ -105,7 +105,7 @@ class FrameMapChannel(Channel):
         """Creates a frame mapping proxy channel.
 
         :param source: Source channel object
-        :param frame_map: A list of frame indices in the source channel that will form the proxy. The list is filtered so that all indices that are out of bounds are removed.
+        :param frame_map: A list of frame indices in the source channel that will form the proxy.
         """
         super().__init__()
         self._source = source
@@ -116,7 +116,7 @@ class FrameMapChannel(Channel):
         return len(self._map)
 
     def frame(self, index: int) -> FrameImage | None:
-        """Returns a frame object for the given index."""
+        """Returns the image of the source frame mapped to the given index."""
         return self._source.frame(self._map[index])
 
     def filename(self, index: int) -> str:
@@ -247,7 +247,7 @@ class ObjectFilterSequence(ProxySequence):
 
         :param source: Source sequence object
         :param id: ID of the object that will be visible in the proxy sequence.
-        :param trim: If true, the sequence will be trimmed to the first and last frame where the object is visible.
+        :param trim: Not implemented yet. Would trim the sequence to the frames where the object is visible.
         """
         super().__init__(source, "%s_%s" % (source.name, id))
         self._id = id

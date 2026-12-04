@@ -217,7 +217,7 @@ class OverlayVideo(Video):
         :param group: Tracker identifier or ``groundtruth``; toggled together in the page.
         :param label: Name shown in the legend.
         :param color: Colour of the regions, as ``#rrggbb``.
-        :param runs: Regions per frame, once per run; a single list is used for every run.
+        :param runs: Regions per frame for each run, or None for a run without a trajectory.
         :param visible: Whether the track is shown initially.
         :param groundtruth: Marks the groundtruth, which is drawn dashed.
         :param reference: Groundtruth regions of the object; the per-frame overlap with

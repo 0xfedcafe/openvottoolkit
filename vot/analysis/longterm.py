@@ -63,7 +63,8 @@ def compute_tpr_curves(trajectory: list[Region], confidence: list[float], sequen
     :type sequence: Sequence
     :param thresholds: Thresholds to compute the TPR curves for.
     :type thresholds: list[float]
-    :param ignore_unknown: Ignore unknown regions. Defaults to True.
+    :param ignore_unknown: Leave out the frames in which the tracker gave no answer
+        (an unknown region). Defaults to True.
     :type ignore_unknown: bool, optional
     :param bounded: Bounded evaluation. Defaults to True.
     :type bounded: bool, optional
@@ -91,6 +92,9 @@ def compute_tpr_curves(trajectory: list[Region], confidence: list[float], sequen
     crashed = [is_special(region, SpecialCode.CRASH) for region in trajectory]
     overlaps[crashed] = 0
 
+    unknown = np.array([is_special(region, SpecialCode.UNKNOWN) for region in trajectory], dtype=bool)
+    counted = ~unknown if ignore_unknown else np.ones(len(trajectory), dtype=bool)
+
     n_visible = len([region for region in groundtruth if not is_special(region)])
 
     precision = len(thresholds) * [0.0]
@@ -98,7 +102,7 @@ def compute_tpr_curves(trajectory: list[Region], confidence: list[float], sequen
 
     for i, threshold in enumerate(thresholds):
 
-        subset = confidence_arr >= threshold
+        subset = (confidence_arr >= threshold) & counted
 
         if np.sum(subset) == 0:
             precision[i] = 1
@@ -192,7 +196,7 @@ class PrecisionRecallCurves(SeparableAnalysis):
     experiment_type = UnsupervisedExperiment
 
     thresholds = Include(_ConfidenceThresholds)
-    ignore_unknown = Boolean(default=True, description="Ignore unknown regions")
+    ignore_unknown = Boolean(default=True, description="Leave out the frames in which the tracker gave no answer")
     bounded = Boolean(default=True, description="Bounded evaluation")
     ignore_masks = String(default="_ignore", description="Object ID used to get ignore masks.")
 
@@ -336,7 +340,7 @@ def _f_score(pr_: float, re_: float, beta2: float) -> float:
 
 
 class PrecisionRecall(TrackerSeparableAnalysis):
-    """Computes the average precision/recall for a tracker."""
+    """Precision and recall of a tracker at the threshold with its best F-score."""
 
     experiment_type = UnsupervisedExperiment
 

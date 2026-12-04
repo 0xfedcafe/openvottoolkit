@@ -157,7 +157,7 @@ class Result(ABC):
 
     @property
     def abbreviation(self) -> str:
-        """Abbreviation, if empty, then name is used.
+        """Abbreviation; the name is used if none is given.
 
         Can be used to define a shorter text representation.
         """
@@ -444,7 +444,7 @@ class Analysis(Attributee):
         """Computes the analysis for the given experiment, trackers and sequences. The
         dependencies are the results of the dependent analyses. The result is a grid
         with the results of the analysis. The grid is indexed by trackers and sequences.
-        The axes are described by the axes() method.
+        The axes are described by the axes property.
 
         :param experiment: Experiment to compute the analysis for.
         :type experiment: Experiment

@@ -23,6 +23,7 @@ from vot.utilities.net import download_json, download_uncompress, get_base_url, 
 
 
 def complete(directory: Path, sequence: dict[str, Any]) -> bool:
+    """Whether a sequence is fully downloaded: its metadata carries the uid of the dataset."""
     metadata = directory / METADATA_FILE
     return metadata.is_file() and read_properties(str(metadata)).get("uid") == sequence["annotations"]["uid"]
 

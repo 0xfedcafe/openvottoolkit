@@ -241,7 +241,7 @@ def _region_bounds(a: RegionData, t: int, o: tuple[int, int] | None = None) -> t
     """Calculate the bounds of a region. This is a Numba implementation of the function
     that is compiled to machine code for faster execution.
 
-    :param a: 2-D array with the mask
+    :param a: region data: rectangle, polygon points or mask, depending on ``t``
     :param t: type of the region
     :param o: 2-tuple with the offset of the mask (only required when ``t == _TYPE_MASK``)
 
@@ -260,7 +260,7 @@ def _region_raster(a: RegionData, bounds: tuple[int, int, int, int], t: int, o: 
     """Rasterize a region. This is a Numba implementation of the function that is
     compiled to machine code for faster execution.
 
-    :param a: 2-D array with the mask
+    :param a: region data: rectangle, polygon points or mask, depending on ``t``
     :param bounds: 4-tuple with the bounds of the image (left, top, right, bottom)
     :param t: type of the region
     :param o: 2-tuple with the offset of the mask (only required when ``t == _TYPE_MASK``)
@@ -301,7 +301,7 @@ def _calculate_overlap(a: RegionData, b: RegionData, at: int, bt: int, ao: tuple
     union = (min(bounds1[0], bounds2[0]), min(bounds1[1], bounds2[1]), max(bounds1[2], bounds2[2]), max(bounds1[3], bounds2[3]))
 
     if union[0] >= union[2] or union[1] >= union[3]:
-        # Two empty regons are considered to be identical
+        # Two empty regions are considered to be identical
         return float(1)
 
     if not bounds is None:
@@ -326,7 +326,7 @@ def _calculate_overlap(a: RegionData, b: RegionData, at: int, bt: int, ao: tuple
         m3 = _region_raster(ignore, raster_bounds, it, io)
         a3 = m3.ravel()
         for i in range(a1.size):
-            if a3[i] == 0: # Non-negative value means that we ignore the pixel
+            if a3[i] == 0: # Only pixels outside the ignore region count
                 if a1[i] != 0 or a2[i] != 0:
                     union_ += 1
                     if a1[i] != 0 and a2[i] != 0:

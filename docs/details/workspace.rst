@@ -8,10 +8,13 @@ Structure
 
 The workspace is a directory with the following structure:
 
- * sequences/ - a directory containing all the sequences in the workspace
- * results/ - a directory containing all the results in the workspace
- * cache/ - a directory containing all the cache in the workspace
- * analysis/ - a directory containing all the analysis in the workspace
+* ``config.yaml`` - the configuration of the workspace, see below,
+* ``trackers.ini`` - the tracker registry of the workspace (created empty),
+* ``sequences/`` - the sequences of the dataset,
+* ``results/`` - the results of the trackers, one folder per tracker,
+* ``cache/`` - cached analyses and transformed sequences,
+* ``analysis/`` - the output of ``vot analysis``,
+* ``reports/`` - the output of ``vot report``, one folder per report.
 
 Configuration
 -------------
@@ -23,7 +26,7 @@ Configuration reference (`config.yaml`)
 
 The toolkit reads the following top-level keys from `config.yaml`:
 
-* `stack` (required): stack identifier (integrated stack name) or inline stack definition (see `stack description <stack.rst>`_).
+* `stack` (required): stack identifier (integrated stack name) or inline stack definition (see :doc:`stack`).
 * `registry` (required): list of tracker registry locations. Paths can point to directories or directly to `trackers.ini` / `trackers.yaml` files.
 * `sequences` (optional): path to dataset directory, relative to workspace root by default. Default is `sequences`.
 * `report` (optional): report configuration (style, tracker sort order, and report index entries).
@@ -33,20 +36,20 @@ Minimal example
 
 .. code-block:: yaml
 
-	 stack: tests/basic
-	 registry:
-		 - ./trackers.ini
+    stack: tests/basic
+    registry:
+      - ./trackers.ini
 
 Typical custom-dataset example
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: yaml
 
-	 stack: tests/basic
-	 registry:
-		 - ./trackers.ini
-		 - ../shared/trackers
-	 sequences: ./sequences
+    stack: tests/basic
+    registry:
+      - ./trackers.ini
+      - ../shared/trackers
+    sequences: ./sequences
 
 Notes
 ~~~~~

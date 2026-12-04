@@ -22,7 +22,7 @@ TRANSIENT_STATUSES = frozenset({429, 500, 502, 503, 504})
 DEFAULT_CHUNK_SIZE = 1024 * 32
 DEFAULT_RETRIES = 10
 
-#: Told the position reached and the total size, both in bytes.
+#: Called with the position reached and the total size, both in bytes.
 ProgressCallback = typing.Callable[[int, int], None]
 
 GOOGLE_DRIVE_HOST = "https://docs.google.com"
@@ -179,7 +179,7 @@ class _DownloadSink:
         self._handle.seek(0)
 
     def commit(self) -> None:
-        """Finalize a successful download, moving the temp file onto the destination path."""
+        """Finalize a successful download, copying the temp file onto the destination path."""
         if self._destination is not None and self._tempfile is not None:
             self._handle.close()
             shutil.copy(self._tempfile, self._destination)
@@ -339,8 +339,8 @@ class _Transfer:
 
 def download(url: str, output: str | typing.IO[bytes], callback: ProgressCallback | None = None,
              chunk_size: int = DEFAULT_CHUNK_SIZE, retry: int = DEFAULT_RETRIES) -> str | typing.IO[bytes]:
-    """Downloads a file from the given url. Supports google drive urls. callback for
-    progress report, automatically resumes download if connection is closed.
+    """Downloads a file from the given url, including Google Drive urls. Reports the
+    progress to the callback and resumes the download if the connection is closed.
 
     :param url: The url to parse.
     :type url: str

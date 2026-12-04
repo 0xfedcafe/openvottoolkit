@@ -260,7 +260,7 @@ def download_dataset_meta(url: str, path: str) -> None:
             data = {'name': sequence["name"], 'fps': sequence["fps"], 'format': 'default'}
 
             if "metadata" in sequence and isinstance(sequence["metadata"], dict):
-                # Only update metadata fields that are not already included in the metadata dictionary
+                # Copy the other metadata fields, except channels and the fields already set
                 for key, value in sequence["metadata"].items():
                     if not key.startswith("channels.") and not key in data:
                         data[key] = value

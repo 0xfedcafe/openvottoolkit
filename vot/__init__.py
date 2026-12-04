@@ -24,8 +24,8 @@ def check_updates() -> tuple[bool, str | None]:
     """Checks for toolkit updates on Github, requires internet access, fails silently on
     errors.
 
-    :returns: True if an update is available, False otherwise.
-    :rtype: bool"""
+    :returns: Whether a newer version is available, and the newest version if it is known.
+    :rtype: tuple[bool, str | None]"""
 
     import re
     import packaging.version as packaging
@@ -67,6 +67,7 @@ class GlobalConfiguration(Attributee):
     - ``VOT_MASK_OPTIMIZE_READ``: Enables mask optimization when reading masks.
     - ``VOT_WORKER_POOL_SIZE``: Number of workers to use for parallel processing.
     - ``VOT_PERSISTENT_CACHE``: Enables persistent cache for analysis results in workspace.
+    - ``VOT_REGISTRY``: Directories to search for tracker metadata, separated by the system path separator.
     """
 
     debug_mode = Boolean(default=False, description="Enables debug mode for the toolkit.")

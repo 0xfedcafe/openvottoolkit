@@ -177,7 +177,7 @@ def convert_traxstatus(status: TraxObjects) -> list[ObjectStatus]:
 
 
 def convert_traxobjects(region: TraxRegion) -> Region:
-    """Same as :func:`convert_traxregion` — kept for historical naming."""
+    """Alias of :func:`convert_traxregion`."""
     return convert_traxregion(region)
 
 class TestRasterMethods(unittest.TestCase):
@@ -454,10 +454,7 @@ class TrackerProcess(object):
             self._process = None
 
     def __del__(self) -> None:
-        """Destructor.
-
-        This method is used to terminate the tracker process if it is still alive.
-        """
+        """Destructor. Removes the temporary working directory of the process."""
         if hasattr(self, "_workdir"):
             shutil.rmtree(self._workdir, ignore_errors=True)
 
@@ -523,12 +520,12 @@ class TraxTrackerRuntime(OnlineTrackerRuntime):
         :param command: The command to run the tracker.
         :param log: Whether to log the output of the tracker.
         :param timeout: The timeout in seconds for the tracker to respond.
-        :param linkpaths: The paths to be added to the PATH environment variable.
+        :param linkpaths: Library paths, added to LD_LIBRARY_PATH (PATH on Windows).
         :param paths: Registry-key alias of ``linkpaths``; merged into it.
         :param envvars: The environment variables to be set for the tracker.
         :param arguments: The arguments to be passed to the tracker.
         :param socket: Whether to use a socket to communicate with the tracker.
-        :param restart: Whether to restart the tracker if it crashes.
+        :param restart: Whether to start a new tracker process for every initialization.
         :param onerror: The error handler to be called if the tracker crashes.
         """
         super().__init__(tracker)
@@ -591,11 +588,7 @@ class TraxTrackerRuntime(OnlineTrackerRuntime):
                 self._restart = True
 
     def _error(self, exception: Exception) -> NoReturn:
-        """Handles an error and re-raises it as a ``TrackerException``.
-
-        This method always raises — annotated ``NoReturn`` so callers don't need
-        to handle a fall-through ``None`` return.
-        """
+        """Handles an error and re-raises it as a ``TrackerException``."""
         timeout = False
         if not self._output is None:
             if not self._process is None:

@@ -129,6 +129,9 @@ and the next run stopped the evaluation with "Tracker is already running".
   ``{"mask": rows, "offset": [x, y]}``.
 * A frame with several channels (RGB-D, RGB-T) is given to the tracker as one file path
   per channel, as a frame with one channel already was. 0.9.0 sent decoded images.
+* ``multiobject`` in the tracker definition decides whether the tracker is given all
+  objects at once, before the ``multiobject`` attribute of the tracker object. 0.9.0
+  accepted the option and ignored it.
 * The ``env_*`` variables and the ``paths`` of the tracker definition are applied to the
   tracker process. 0.9.0 accepted and ignored them. Relative paths are taken from the
   folder of the registry file that defines the tracker, as for the other protocols.
@@ -330,6 +333,17 @@ overlap of zero, and the frame counts make it a miss where the target is present
 hallucination where it is absent, so the absence-detection quality gives no credit for
 frames the tracker never processed. 0.9.0 has no result for such a sequence at all.
 
+**Long-term precision and recall leave out frames without an answer.** With
+``ignore_unknown``, the default, the frames in which the tracker gave no answer are left
+out of the precision and the recall: a Python tracker that returned ``None`` or a folder
+tracker that wrote ``0``, both stored as unknown regions. In 0.9.0 the option had no
+effect. Such a frame counted in the precision at every threshold up to its confidence,
+which is 0 unless the tracker reported one, with an overlap of one where the target is
+absent and zero where it is present; where the target is absent it also added one to the
+recall. TraX trackers cannot give such an answer and are not affected. Set
+``ignore_unknown: false`` on ``pr_curve``, ``f_curve`` or ``average_tpr`` to get the
+behaviour of 0.9.0.
+
 **Speed.** 0.9.0 has no speed analysis. The ``sequence_speed`` and ``average_speed``
 analyses of this fork give the number of timed frames divided by their total time, with
 every (re)initialization frame left out, pooled the same way over repetitions and
@@ -486,6 +500,12 @@ Command line and installation
 
 * Python 3.10 or later is required (0.9.0: 3.7). The requirements are ``numpy>=1.21``,
   ``matplotlib>=3.6``, ``attributee>=0.1.8,!=0.1.10`` and ``typing_extensions>=4.4``.
+* ``vot initialize`` without a stack, in a folder that already has a ``sequences``
+  folder, initializes the workspace with those sequences and a custom ``stack.yaml`` to
+  edit, as ``vot initialize custom`` does. In 0.9.0 it never found the folder and listed
+  the stacks. The ``stack.yaml`` written for a custom stack has an empty set of
+  experiments; in 0.9.0 it had an empty list, and the workspace could not be loaded until
+  the file was edited.
 * ``vot evaluate all`` evaluates every tracker in the registry. In 0.9.0 ``all`` was taken
   as a tracker name.
 * ``--debug`` turns on the debug mode: errors are printed with their traceback, and reports
@@ -522,6 +542,8 @@ Code written against the 0.9.0 modules needs these changes:
   was in the test module ``vot.tracker.tests``.
 * ``Registry.items()`` gives every key with its own class. In 0.9.0 the keys and the
   classes were paired in two different orders.
+* The TrackingNet indexer is registered as ``trackingnet``; 0.9.0 spelt it
+  ``tackingnet``.
 * Two trackers are equal when their references are equal. In 0.9.0 the comparison mixed a
   reference with an identifier and was not symmetric.
 

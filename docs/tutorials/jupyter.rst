@@ -6,7 +6,7 @@ They provide interactive widgets, progress feedback, and convenience wrappers
 around the toolkit's core workspace, experiment, and analysis APIs — all designed
 to work directly inside a Jupyter notebook kernel.
 
-A self-contained demo notebook is available in the docs folder:
+A self-contained demo notebook is available in the ``data`` folder of the repository:
 
 .. code-block:: text
 

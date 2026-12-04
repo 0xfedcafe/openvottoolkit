@@ -1,6 +1,6 @@
 """Dataset adapter for the TrackingNet dataset.
 
-Note that the dataset is organized a different way than the VOT datasets, annotated
+Note that the dataset is organized in a different way than the VOT datasets, annotated
 frames are stored in a separate directory. The dataset also contains train and test
 splits. The loader assumes that only one of the splits is used at a time and that the
 path is given to this part of the dataset.
@@ -26,7 +26,7 @@ logger = get_logger()
 def load_channel(source: str) -> "PatternFileListChannel":
     """Load channel from the given source.
 
-    :param source: Path to the source. If the source is a directory, it is assumed to be a pattern file list. If the source is a file, it is assumed to be a video file.
+    :param source: Path to the source: a directory of numbered JPEG frames, or a filename pattern.
 
     :returns: Channel object."""
     from vot.dataset import PatternFileListChannel

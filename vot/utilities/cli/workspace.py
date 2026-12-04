@@ -30,7 +30,7 @@ logger = get_logger()
 
 CUSTOM_STACK = "custom"
 CUSTOM_STACK_FILE = "stack.yaml"
-CUSTOM_STACK_CONTENT = "# Custom stack file, edit before use!\ntitle: Custom Stack\nexperiments: []\n"
+CUSTOM_STACK_CONTENT = "# Custom stack file, edit before use!\ntitle: Custom Stack\nexperiments: {}\n"
 DEFAULT_REGISTRY = ["./trackers.ini"]
 MATLAB_CONFIGURATION = "configuration.m"
 
@@ -77,7 +77,7 @@ class ConfigureCommand(Command):
 
     name = "configure"
     aliases = ("initialize",)
-    help = "Setup a new workspace and download data"
+    help = "Set up a new workspace and download data"
 
     def configure(self, parser: argparse.ArgumentParser) -> None:
         add_workspace_option(parser)
@@ -111,14 +111,15 @@ class ConfigureCommand(Command):
             from vot.utilities.migration import migrate_matlab_workspace
             migrate_matlab_workspace(workspace)
 
-        elif os.path.isfile(sequences_directory(workspace)):
+        elif os.path.isdir(sequences_directory(workspace)):
             self._from_dataset(workspace)
 
         else:
             self._list_stacks()
 
     def _from_dataset(self, workspace: str) -> None:
-        """Initializes the workspace around the dataset already in its sequences directory."""
+        """Initializes the workspace with a custom stack around the dataset already in its
+        sequences directory."""
         from vot.dataset import load_dataset
         from vot.workspace import Workspace
 
@@ -127,16 +128,17 @@ class ConfigureCommand(Command):
         dataset = None
         try:
             dataset = load_dataset(sequences_directory(workspace))
-            logger.info("Loaded dataset: %s", dataset)
-        except Exception:
-            pass
+        except Exception as error:
+            logger.debug("Unable to load dataset: %s", error)
 
-        if dataset is None:
+        if dataset is None or len(dataset) == 0:
             logger.error("Unable to load dataset from sequences directory")
+            self._list_stacks()
             return
 
-        Workspace.initialize(workspace, dict(dataset=dataset), download=False)
-        logger.info("Initialized workspace in '%s'", workspace)
+        configuration = self._stack_configuration(workspace, CUSTOM_STACK)
+        Workspace.initialize(workspace, configuration, download=False)
+        logger.info("Initialized workspace in '%s' with the %d sequences found in it", workspace, len(dataset))
 
     def _list_stacks(self) -> None:
         """Prints the stacks a workspace can be initialized with."""
@@ -193,8 +195,8 @@ class EvaluateCommand(Command):
 
         trackers = resolve_trackers(workspace, self._references(workspace, args.trackers))
         if len(trackers) == 0:
-            logger.error("Unable to continue without at least on tracker")
-            logger.error("List of available found trackers: ")
+            logger.error("Unable to continue without at least one tracker")
+            logger.error("List of available trackers: ")
             for identifier in workspace.registry.identifiers():
                 logger.error(" * %s", identifier)
             return
@@ -212,7 +214,7 @@ class EvaluateCommand(Command):
                 for experiment in experiments:
                     run_experiment(experiment, tracker, experiment.select(sequences), args.force, args.persist)
 
-            logger.info("Evaluation concluded successfuly")
+            logger.info("Evaluation concluded successfully")
 
         except KeyboardInterrupt:
             logger.info("Evaluation interrupted by the user")
@@ -332,7 +334,7 @@ class ReportCommand(Command):
         parser.add_argument("trackers", nargs="*", help="Tracker identifiers")
         add_workspace_option(parser)
         parser.add_argument("-c", "--configuration", default=None, help="Custom report configuration file")
-        parser.add_argument("--format", choices=REPORT_FORMATS, default="html", help="Analysis output format")
+        parser.add_argument("--format", choices=REPORT_FORMATS, default="html", help="Report output format")
         parser.add_argument("--name", help="Document output name")
         add_sequences_filter(parser)
         add_experiments_filter(parser)
@@ -345,7 +347,7 @@ class ReportCommand(Command):
 
         trackers = trackers_or_stored(workspace, args.trackers)
         if not trackers:
-            logger.warning("No trackers resolved found.")
+            logger.warning("No trackers found.")
             trackers = []
 
         configuration = self._configuration(args.configuration)

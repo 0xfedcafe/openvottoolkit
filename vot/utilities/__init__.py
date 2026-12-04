@@ -87,8 +87,8 @@ def flatten(nested_list: typing.Iterable[typing.Iterable[_Item]]) -> list[_Item]
 
 
 class Progress(object):
-    """Wrapper around tqdm progress bar, enables silecing the progress output and some
-    more costumizations."""
+    """Wrapper around tqdm progress bar, enables silencing the progress output and some
+    more customizations."""
 
     def __init__(self, description: str ="Processing", total: int = 100) -> None:
         """Creates a new progress bar.
@@ -142,7 +142,7 @@ class Progress(object):
             if self._percent(prev) != self._percent(self._value):
                 print("%d %%" % self._percent(self._value))
         else:
-            self._bar.update(value - self._bar.n)  # will also set self.n = b * bsize
+            self._bar.update(value - self._bar.n)
         
     def relative(self, n: int) -> None:
         """Increments the progress by the given value.
@@ -157,7 +157,7 @@ class Progress(object):
             if self._percent(prev) != self._percent(self._value):
                 print("%d %%" % self._percent(self._value))
         else:
-            self._bar.update(n)  # will also set self.n = b * bsize 
+            self._bar.update(n)
 
     def total(self, t: int) -> None:
         """Sets the total number of steps.
@@ -201,8 +201,6 @@ def extract_files(archive: str, destination: str, callback: typing.Callable[[int
         total=len(zip_file.namelist())
         for file in zip_file.namelist():
 
-            # Extract each file to another directory
-            # If you want to extract to current working directory, don't specify path
             zip_file.extract(member=file, path=destination)
             if callback:
                 callback(1, total)
@@ -216,7 +214,7 @@ def read_properties(filename: str, delimiter: str = '=') -> dict[str, str]:
     :param delimiter: Key-value delimiter. Defaults to '='.
     :type delimiter: str, optional
 
-    :returns: Resuting properties as a dictionary
+    :returns: Resulting properties as a dictionary
     :rtype: [dict[str, str]]"""
     if not os.path.exists(filename):
         return {}
@@ -238,7 +236,7 @@ def write_properties(filename: str, dictionary: Mapping[str, Any], delimiter: st
     :type filename: str
     :param dictionary: a dictionary containing the key/value pairs.
     :type dictionary: Mapping[str, str]
-    :param delimiter: _description_. Defaults to '='.
+    :param delimiter: Key-value delimiter. Defaults to '='.
     :type delimiter: str, optional
     """
 
@@ -275,7 +273,7 @@ def arg_hash(*args: typing.Any, **kwargs: typing.Any) -> str:
     """Computes hash based on input positional and keyword arguments.
 
     The algorithm tries to convert all arguments to string, then enclose them with delimiters. The
-    positonal arguments are listed as is, keyword arguments are sorted and encoded with their keys as
+    positional arguments are listed as is, keyword arguments are sorted and encoded with their keys as
     well as values.
 
     :returns: SHA1 hash as hexadecimal string
@@ -349,7 +347,7 @@ def localize_path(path: str) -> str:
         return path.replace("\\", "/")
 
 def to_string(n: Any) -> str:
-    """Converts object to string, returs empty string if object is None (so a bit
+    """Converts object to string, returns empty string if object is None (so a bit
     different behaviour than the original string conversion).
 
     :param n: Object of any kind
@@ -575,11 +573,7 @@ class Timer(object):
             print('Elapsed: %.4fs' % elapsed)
 
 class Registry(ClassRegistry[typing.Any]):
-    """A class registry for storing classes with a fallback to entry point registry.
-
-    Keys are annotated as ``Any``: ``class_registry`` types them as ``Hashable`` up to
-    5.x and as ``str`` from 6.0, and the overrides have to type-check against both.
-    """
+    """A class registry for storing classes with a fallback to entry point registry."""
 
     def __init__(self, group: str, attr_name: str | None = None) -> None:
         """Initializes the registry.

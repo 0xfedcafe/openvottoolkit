@@ -160,7 +160,7 @@ class MultiStartExperiment(Experiment):
         :param sequence: The sequence to be executed.
         :param force: Force re-execution of the experiment. Defaults to False.
         :type force: bool, optional
-        :param callback: A callback function that is called after each frame. Defaults to None.
+        :param callback: A callback function that is called with the progress after each anchor. Defaults to None.
         :type callback: Callable, optional
 
         :raises RuntimeError: If the sequence does not contain any anchors."""

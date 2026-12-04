@@ -26,7 +26,8 @@ class Chunk(Container):
         return self.dumps_content()
 
 def strip_comments(src: str, wrapper: bool = True) -> str:
-    """Strips comments from a LaTeX source file."""
+    """Strips comments from a LaTeX source file, and the ``\\makeat`` lines unless
+    ``wrapper`` is set."""
     return "\n".join([line for line in src.split("\n") if not line.startswith("%") and (wrapper or not line.startswith(r"\makeat"))])
 
 def insert_figure(figure: Plot) -> NoEscape:

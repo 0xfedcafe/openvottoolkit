@@ -111,6 +111,7 @@
         return run.marks;
     }
 
+    // The number of frames in a sorted list that are at or before frame.
     function before(frames, frame) {
         var n = 0;
         while (n < frames.length && frames[n] <= frame) { n++; }

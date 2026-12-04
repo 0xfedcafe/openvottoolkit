@@ -14,6 +14,7 @@ The API reference section contains the generated documentation of individual str
    stack
    tracker
    utilities
+   workspace
 
 Configuration
 -------------

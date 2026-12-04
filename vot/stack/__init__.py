@@ -92,8 +92,8 @@ class Stack(Attributee, Serializable):
 
 
 def resolve_stack(name: str, *directories: str) -> str | None:
-    """Searches for stack file in the given directories and returns its absolute path.
-    If given an absolute path as input it simply returns it.
+    """Searches for a stack file in the given directories, then among the integrated
+    stacks, and returns its path. An absolute path is returned if the file exists.
 
     :param name: Name of the stack or absolute path to the stack file
     :type name: str

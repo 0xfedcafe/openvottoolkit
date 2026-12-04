@@ -22,7 +22,7 @@ source_suffix = ['.rst', '.md']
 master_doc = 'index'
 
 # General information about the project.
-project = u'VOT Toolkit'
+project = u'OpenVOT'
 copyright = u'2026, Luka Cehovin Zajc'
 author = u'Luka Cehovin Zajc'
 
@@ -65,7 +65,7 @@ exclude_patterns = ['_build', 'Thumbs.db', '.DS_Store']
 # The reST default role (used for this markup: `text`) to use for all
 # documents.
 #
-# default_role = None
+default_role = 'literal'
 
 # If true, '()' will be appended to :func: etc. cross-reference text.
 #
@@ -129,7 +129,7 @@ man_pages = [
 #  dir menu entry, description, category)
 texinfo_documents = [
     (master_doc, 'VOT Toolkit', u'VOT Toolkit Documentation',
-     author, 'VOT Toolkit', 'The official VOT Challenge evaluation toolkit',
+     author, 'VOT Toolkit', 'A fork of the VOT Challenge evaluation toolkit',
      'Miscellaneous'),
 ]
 

@@ -84,7 +84,7 @@ def _generate(base: str, length: int, size: tuple[int, int], objects: int) -> No
     write_properties(os.path.join(base, "sequence"), metadata)
 
 def generate_dummy(length: int = 100, size: tuple[int, int] = (640, 480), objects: int = 1) -> Sequence:
-        """Create a new dummy sequence.
+        """Returns a dummy sequence, generated in the temporary directory if it is not there yet.
 
         :param length: The length of the sequence. Defaults to 100.
         :type length: int, optional

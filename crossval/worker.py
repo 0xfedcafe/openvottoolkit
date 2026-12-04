@@ -129,6 +129,7 @@ class Round:
 
 
 def ready(needs: list[str], exits: dict[str, int]) -> bool:
+    """Whether every need is met: a path that exists, or a task that exited with 0."""
     return all(Path(need).exists() if need.startswith("/") else exits.get(need) == 0 for need in needs)
 
 

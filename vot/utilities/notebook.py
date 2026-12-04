@@ -429,7 +429,7 @@ def run_analysis(
 ) -> typing.Any:
     """Run stack analyses from a notebook and optionally serialize outputs."""
     if not is_notebook():
-        raise ImportError("The Jupyter notebook environment is required for visualization.")
+        raise ImportError("The Jupyter notebook environment is required.")
 
     if "format" in kwargs and output_format is None:
         output_format = kwargs.pop("format")

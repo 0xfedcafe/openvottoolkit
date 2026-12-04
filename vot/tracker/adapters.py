@@ -45,8 +45,8 @@ def split_paths(paths: str | list[str]) -> list[str]:
 def find_executable_root(root_env_var: str, executable_name: str, error_msg: str) -> str:
     """Locate an installation root for ``executable_name``.
 
-    Uses ``$root_env_var`` if set, otherwise scans ``$PATH`` for the executable and
-    takes its parent directory.
+    Uses ``$root_env_var`` if set, otherwise finds the directory on ``$PATH`` that holds
+    the executable (usually ``bin``) and takes its parent.
 
     :raises RuntimeError: with ``error_msg`` if the root cannot be determined."""
     root: str | None = os.getenv(root_env_var, None)
@@ -60,7 +60,7 @@ def find_executable_root(root_env_var: str, executable_name: str, error_msg: str
     return root
 
 class PythonAdapter():
-    """Builds the command line for a tracker integrated through the Python TraX wrapper."""
+    """Builds the command line that runs a Python tracker script with the interpreter."""
 
     def __init__(self, constructor: Callable[..., "TrackerRuntime"]) -> None:
         """Stores the runtime constructor invoked once the command line is built.

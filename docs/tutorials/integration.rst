@@ -122,6 +122,7 @@ If registry loading and wrapper execution are correct, the toolkit runs an integ
 Useful checks:
 
 * `vot test -g mytracker` to visualize test output,
+* `vot test -s /path/to/sequence mytracker` to test on one of your sequences instead of the synthetic one,
 * `vot --registry /path/to/another/registry test mytracker` to use a custom registry location,
 * `vot --debug test mytracker` for detailed logs.
 

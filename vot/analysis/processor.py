@@ -89,9 +89,8 @@ def shared_scope(analysis: SeparableAnalysis[Any, Any], trackers: list[Tracker],
 
 
 class _CachedFuture(Future[Grid]):
-    """``Future`` variant with a ``cached`` attribute consulted by the result
-    storage hook on completion. Carrying this through a typed attribute avoids
-    sprinkling ``setattr`` over plain ``Future`` instances."""
+    """Type of the futures that carry a ``cached`` flag, set by
+    :meth:`AnalysisProcessor._adopt_cached` and read when the result is stored."""
 
     def __init__(self, cached: bool = False) -> None:
         super().__init__()
@@ -140,7 +139,7 @@ class AnalysisError(ToolkitException):
         return cause
 
 class DebugExecutor(Executor):
-    """A synchronous executor used for debugging.
+    """A single-thread executor used for debugging.
 
     Do not use it in practice.
     """
@@ -238,10 +237,10 @@ class DebugExecutor(Executor):
                     break
 
     def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
-        """Shuts down the executor. If wait is True, the method blocks until all tasks
-        are completed.
+        """Shuts down the executor. Queued tasks are cancelled; if wait is True, the
+        method blocks until the running task is completed.
 
-        :param wait: Wait for all tasks to complete. Defaults to True.
+        :param wait: Wait for the running task to complete. Defaults to True.
         :param cancel_futures: Ignored — the queue is always cleared on shutdown.
         """
 
@@ -627,7 +626,7 @@ class AnalysisProcessor(object):
         trackers: TrackersArg,
         sequences: SequencesArg,
     ) -> AnalysisFuture:
-        """Commits an analysis for computation. If the analysis is already being
+        """Commits an analysis for computation. If a cached analysis is already being
         computed, the existing future is returned.
 
         :param analysis: The analysis to commit.
@@ -945,9 +944,8 @@ class AnalysisProcessor(object):
         trackers: TrackersArg,
         sequences: SequencesArg,
     ) -> Grid:
-        """Runs an analysis on a set of trackers and sequences. This method is thread-
-        safe. If the analysis is already being computed, this method returns
-        immediately.
+        """Runs an analysis on a set of trackers and sequences and waits for its result.
+        No other analysis may be pending.
 
         :param analysis: The analysis to run.
         :param experiment: The experiment to run the analysis on.
@@ -1085,7 +1083,7 @@ def process_stack_analyses(
             return None
 
     if len(errors) > 0:
-        logger.info("Errors occured during analysis, incomplete.")
+        logger.info("Errors occurred during analysis, the results are incomplete.")
         for e in errors:
             task = getattr(e, "task", None)
             root_cause = getattr(e, "root_cause", e)

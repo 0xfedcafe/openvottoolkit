@@ -71,13 +71,13 @@ class Channel(ABC):
 
     @abstractmethod
     def frame(self, index: int) -> FrameImage | None:
-        """Returns frame object for the given index.
+        """Returns the image of the frame at the given index.
 
         :param index: Index of the frame
         :type index: int
 
-        :returns: Frame object
-        :rtype: Frame"""
+        :returns: Frame image, or None if the index is out of range
+        :rtype: FrameImage | None"""
         pass
 
     @abstractmethod
@@ -300,13 +300,13 @@ class InMemoryChannel(Channel):
         return len(self._images)
 
     def frame(self, index: int) -> FrameImage | None:
-        """Returns the frame object for the given index in the sequence channel.
+        """Returns the image of the frame at the given index.
 
         :param index: Index of the frame
         :type index: int
 
-        :returns: Frame object
-        :rtype: Frame"""
+        :returns: Frame image, or None if the index is out of range
+        :rtype: FrameImage | None"""
         if index < 0 or index >= len(self):
             return None
 
@@ -321,7 +321,7 @@ class InMemoryChannel(Channel):
         return self._width, self._height
 
     def filename(self, index: int) -> str:
-        """Thwows an exception as the sequence is available in memory and not in
+        """Throws an exception as the sequence is available in memory and not in
         files."""
         raise DatasetException("Sequence is available in memory, image files not available")
 
@@ -377,10 +377,9 @@ class PatternFileListChannel(Channel):
         """Scans the sequence directory for files matching the pattern and stores the
         file names in the internal list. The pattern must contain a single %d
         placeholder for the frame index. The placeholder must be at the end of the
-        pattern. The pattern may contain a file extension. If the pattern contains no
-        file extension, .jpg is assumed. If end frame is specified, the scanning stops
-        when the end frame is reached. If check_files is True, and end frame is set then
-        files are checked to exist.
+        pattern. The pattern must end with a .jpg or .png extension. If end frame is
+        specified, the scanning stops when the end frame is reached. If check_files is
+        True, the scanning stops at the first missing file.
 
         :param pattern: Pattern
         :type pattern: str
@@ -462,8 +461,7 @@ class PatternFileListChannel(Channel):
         if bgr is None:
             raise DatasetException("Failed to read image file {}".format(self.filename(index)))
 
-        # cv2 reads 8-bit images; its stub only says MatLike.
-        # Check if the image is grayscale
+        # Grayscale images have no channel axis
         if len(bgr.shape) == 2:
             return np.asarray(bgr, dtype=np.uint8)
 
@@ -593,7 +591,7 @@ class Sequence(FrameList):
         """Returns the names of all channels in the sequence.
 
         :returns: Names of all channels
-        :rtype: set"""
+        :rtype: list[str]"""
         raise NotImplementedError()
 
     @abstractmethod
@@ -601,7 +599,7 @@ class Sequence(FrameList):
         """Returns the names of all objects in the sequence.
 
         :returns: Names of all objects
-        :rtype: set"""
+        :rtype: list[str]"""
         raise NotImplementedError()
 
     @overload
@@ -614,8 +612,8 @@ class Sequence(FrameList):
         specified, the object is returned only if it is visible in the frame at the
         specified index.
 
-        :param id: Name or identifier of the object
-        :type id: str
+        :param oid: Name or identifier of the object
+        :type oid: str
         :param index: Frame index
         :type index: int, optional
 
@@ -722,7 +720,7 @@ class Sequence(FrameList):
 
 class Dataset(object):
     """Base abstract class for a tracking dataset, a list of image sequences addressable
-    by their names and interatable."""
+    by their names and iterable."""
 
     def __init__(self, sequences: Mapping[str, Sequence]) -> None:
         """Creates a new dataset with the specified sequences.
@@ -763,7 +761,7 @@ class Dataset(object):
         """Returns an iterator over the sequences in the dataset.
 
         :returns: Iterator
-        :rtype: DatasetIterator"""
+        :rtype: Iterator[Sequence]"""
         return iter(self._sequences.values())
 
     def list(self) -> list[str]:
@@ -816,9 +814,7 @@ class BasedSequence(Sequence):
         :param loader: Loader function that takes the metadata as an argument and returns a SequenceData object
         :type loader: callable
         :param metadata: Sequence metadata. Defaults to None.
-        :type metadata: dict, optional
-
-        :raises ValueError: If the loader is not callable"""
+        :type metadata: dict, optional"""
         super().__init__(name)
         self._loader = loader
         self._metadata: SequenceMetadata = metadata if metadata is not None else {}
@@ -826,7 +822,7 @@ class BasedSequence(Sequence):
     def __preload(self) -> SequenceData:
         """Loads the sequence data if needed.
 
-        This is an internal function that should not be called directly. It calles a
+        This is an internal function that should not be called directly. It calls a
         cached loader function that is implemented as a LRU cache with a configurable
         maximum size.
         """
@@ -1011,7 +1007,7 @@ class BasedSequence(Sequence):
 
 class InMemorySequence(Sequence):
     """An in-memory sequence that can be used to construct a sequence programmatically
-    and store it do disk. Used mainly for testing and debugging.
+    and store it to disk. Used mainly for testing and debugging.
 
     Only single object sequences are supported at the moment.
     """
@@ -1022,9 +1018,7 @@ class InMemorySequence(Sequence):
         :param name: Sequence name
         :type name: str
         :param channels: List of channel names
-        :type channels: list
-
-        :raises DatasetException: If images are not provided for all channels"""
+        :type channels: list"""
         super().__init__(name)
         self._channels: dict[str, InMemoryChannel] = {c: InMemoryChannel() for c in channels}
         self._tags: dict[str, list[bool]] = {}
@@ -1118,11 +1112,8 @@ class InMemorySequence(Sequence):
     @overload
     def groundtruth(self, index: int) -> Region | None: ...
     def groundtruth(self, index: int | None = None) -> Region | list[Region] | None:
-        """Returns the groundtruth object. If the index is specified, the object is
-        returned as a Region object. If the sequence contains more than one object, an
-        exception is raised. If the index is not specified, the groundtruth object is
-        returned as a Region object. If the sequence contains more than one object, an
-        exception is raised.
+        """Returns the groundtruth region in the frame at the given index, or all
+        groundtruth regions if no index is given.
 
         :param index: Frame index. Defaults to None.
         :type index: int, optional
@@ -1138,11 +1129,8 @@ class InMemorySequence(Sequence):
     @overload
     def object(self, oid: str, index: int) -> Region | None: ...
     def object(self, oid: str, index: int | None = None) -> Region | list["Region"] | None:
-        """Returns the specified object. If the index is specified, the object is
-        returned as a Region object. If the sequence contains more than one object, an
-        exception is raised. If the index is not specified, the groundtruth object is
-        returned as a Region object. If the sequence contains more than one object, an
-        exception is raised.
+        """Returns the region of the object in the frame at the given index, or all its
+        regions if no index is given. The only object is called ``object``.
 
         :param oid: Object id
         :type oid: str
@@ -1260,7 +1248,7 @@ def download_bundle(url: str, path: str = ".") -> None:
     try:
         download_uncompress(url, path)
     except NetworkException as e:
-        raise DatasetException("Unable do download dataset bundle, Please try to download the bundle manually from {} and uncompress it to {}'".format(url, path)) from e
+        raise DatasetException("Unable to download dataset bundle, please try to download the bundle manually from {} and uncompress it to {}".format(url, path)) from e
     except IOError as e:
         raise DatasetException("Unable to extract dataset bundle, is the target directory writable and do you have enough space?") from e
 
@@ -1283,7 +1271,7 @@ def download_dataset(url: str, path: str) -> None:
     :param path: Destination directory
     :type path: str
 
-    :raises DatasetException: If the dataset is not found or a network error occured"""
+    :raises DatasetException: If the dataset is not found or a network error occurred"""
     from urllib.parse import urlsplit
 
     res = urlsplit(url)

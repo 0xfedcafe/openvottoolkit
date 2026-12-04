@@ -448,6 +448,8 @@ def vot(setup: Setup, toolkit: str, view: Path, *arguments: str) -> int:
 
 
 def run(setup: Setup, arguments: argparse.Namespace) -> int:
+    """Evaluates one tracker on one experiment and shard with one toolkit, in a workspace
+    of its own under the comparison folder."""
     benchmark = BY_LABEL[arguments.label]
     view = setup.compare(benchmark.label) / arguments.toolkit / f"{arguments.tracker}.{arguments.experiment}.{arguments.shard}"
     reason = make_view(setup, view, arguments.toolkit, benchmark.stack, [arguments.experiment],
@@ -541,6 +543,8 @@ def machine(setup: Setup, identifier: str) -> str | None:
 
 
 def machines(setup: Setup, label: str, view: str, toolkit: str) -> str:
+    """Whether this toolkit and another ran a task on the same machine: ``same``, both
+    machines, or ``unknown``."""
     mine = machine(setup, f"run.{label}.{view}.fork")
     theirs = machine(setup, f"run.{label}.{view}.{toolkit}")
     if mine is None or theirs is None:
@@ -642,6 +646,8 @@ def read_scores(view: Path, names: dict[str, list[list[str | None]]]) -> dict[st
 
 
 def finish(setup: Setup, arguments: argparse.Namespace) -> int:
+    """Compares the trajectories of the toolkits on one benchmark, scores the results of
+    this toolkit with each toolkit, and writes ``finish.txt`` and ``finish.json``."""
     benchmark = BY_LABEL[arguments.label]
     label = benchmark.label
     experiments, trackers = arguments.experiments.split(","), arguments.trackers.split(",")

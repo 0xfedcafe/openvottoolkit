@@ -75,10 +75,10 @@ class SingleObject(Transformer):
         return [ObjectFilterSequence(sequence, id, bool(self.trim)) for id in sequence.objects()]
         
 class Redetection(Transformer):
-    """Transformer that test redetection of the object in the sequence. The object is
+    """Transformer that tests redetection of the object in the sequence. The object is
     shown in several frames and then moved to a different location.
 
-    This tranformer can only be used with single-object sequences.
+    This transformer can only be used with single-object sequences.
     """
 
     length = Integer(default=100, val_min=1)

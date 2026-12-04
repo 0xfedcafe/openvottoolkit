@@ -129,8 +129,8 @@ class Experiment(Attributee):
 
     @property
     def storage(self) -> "Storage":
-        """Storage to use for storing results. Can be None if the experiment is not
-        supposed to store results.
+        """Storage to use for storing results. Experiments that are not supposed to store
+        results get a :class:`vot.workspace.storage.NullStorage`.
 
         :returns: Storage to use for storing results
         :rtype: Storage"""
@@ -177,15 +177,15 @@ class Experiment(Attributee):
         return ObjectStatus(region, {})
 
     def _get_runtime(self, tracker: "Tracker", sequence: "Sequence", multiobject: bool = False) -> "TrackerRuntime":
-        """Get runtime for a given tracker and sequence. Can convert single-object
-        runtimes to multi-object runtimes.
+        """Get runtime for a given tracker and sequence, wrapped in a realtime runtime if
+        the experiment is a realtime one.
 
         :param tracker: Tracker to get runtime for
         :param sequence: Sequence to get runtime for
-        :param multiobject: Whether the runtime should be multi-object or not
+        :param multiobject: Not used.
 
         :returns: Runtime for the given tracker and sequence
-        :raises TrackerException: If the tracker does not support multi-object experiments"""
+        :raises TrackerException: If the experiment is realtime and the runtime is not an online one"""
         from vot.tracker import OnlineTrackerRuntime, RealtimeTrackerRuntime
 
         runtime: "TrackerRuntime" = tracker.runtime()
@@ -346,7 +346,7 @@ def run_experiment(
     :param sequences: List of sequences; only those the experiment selects (see
         :meth:`Experiment.select`) are run.
     :param force: Ignore the cached results, rerun all the experiments. Defaults to False.
-    :param persist: Continue running even if exceptions were raised. Defaults to False.
+    :param persist: Continue with the next sequence when the tracker fails. Defaults to False.
 
     :raises TrackerException: If the experiment is interrupted"""
 
@@ -420,7 +420,7 @@ def run_experiment(
                        _CACHE_ADVICE)
 
     if unreadable:
-        logger.warning("The results of tracker %s cannot be read on %d sequences of experiment %s, as after an "
+        logger.warning("The results of tracker %s cannot be read on %d sequences of experiment %s, probably after an "
                        "interrupted run: %s. vot evaluate --force --sequences %s runs these sequences again. %s",
                        tracker.identifier, len(unreadable), experiment.identifier, ", ".join(unreadable),
                        ",".join(unreadable), _CACHE_ADVICE)

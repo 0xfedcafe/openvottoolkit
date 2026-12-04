@@ -37,12 +37,12 @@ Every benchmark is one dataset, the experiments of its stack, and one or more tr
 
 | datasets | experiments | trackers |
 |---|---|---|
-| VOT2013 to VOT2016, VOT2017, VOT2018, VOT2019 short-term | supervised (reset), real-time, unsupervised | ASMS, NCC |
+| VOT2013 to VOT2016, VOT2017, VOT2018, VOT2019 short-term | supervised (reset), real-time, unsupervised | ASMS, NCC (VOT2018: ASMS only) |
 | VOT2021, VOT2022 (boxes) short-term | multistart (anchors), real-time, unsupervised | ASMS, NCC |
-| VOT-TIR2015, VOT-TIR2016, VOT-RGBTIR2019, VOT-RGBTIR2020 | supervised or multistart | NCC on the colour and the thermal channel, ASMS |
-| VOT-LT2018, VOT-LT2019, VOT-LT2022 | long-term, re-detection | NCC, ASMS |
-| VOT-RGBD2019, VOT-RGBD2022, VOT-D2022 | unsupervised, multistart | NCC on the colour and the depth channel |
-| VOT2020, VOT2022 short-term (masks) | multistart, real-time | DAM4SAM (GPU) |
+| VOT-TIR2015, VOT-TIR2016, VOT-RGBTIR2019, VOT-RGBTIR2020 | supervised or multistart | NCC on the colour and the thermal channel, ASMS (VOT-TIR2016: NCC on the thermal channel only) |
+| VOT-LT2018, VOT-LT2019, VOT-LT2022 | long-term, re-detection | NCC, ASMS (VOT-LT2019 and VOT-LT2022: NCC only) |
+| VOT-RGBD2019, VOT-RGBD2022, VOT-D2022 | unsupervised, multistart | NCC on the colour and the depth channel (VOT-D2022: depth only) |
+| VOT2020, VOT2022 short-term (masks) | multistart, real-time (VOT2022 only) | DAM4SAM (GPU) |
 | VOTS2025 validation | unsupervised, several targets | DAM4SAM, DAM4SAM-T, RMem (GPU) |
 | DAVIS 2017 validation | unsupervised | DAM4SAM (GPU) |
 
@@ -53,9 +53,10 @@ Every benchmark is one dataset, the experiments of its stack, and one or more tr
   C++. It talks to the toolkit through the TraX protocol directly. `build.sh` fetches
   and builds it.
 * **DAM4SAM and RMem** ([DAM4SAM](https://github.com/jovanavidenovic/DAM4SAM),
-  [RMem](https://github.com/Restricted-Memory/RMem)) need a GPU. They run the whole
-  dataset with this toolkit only. The other toolkits run a check shard of the shortest
-  sequences and score all of this toolkit's results. `trackers/vot_dam4sam.py` and
+  [RMem](https://github.com/Restricted-Memory/RMem)) need a GPU. On VOT2020, VOT2022
+  and VOTS2025 they run the whole dataset with this toolkit only. The other toolkits run
+  a check shard of the shortest sequences and score all of this toolkit's results. DAVIS
+  2017 is run whole by every toolkit. `trackers/vot_dam4sam.py` and
   `trackers/vots_dam4sam.py` run the published tracker unchanged; their docstrings say
   what they add around it. Two variants check the wrappers on the check shard:
   `dam4sam_official` runs the published wrapper, and `dam4sam_keepall` keeps every frame

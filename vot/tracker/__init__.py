@@ -109,7 +109,7 @@ def register_runtime_protocol(protocol: str, constructor: Callable[..., "Tracker
 class Registry(object):
     """Repository of known trackers.
 
-    Trackers are loaded from a manifest files in one or more directories.
+    Trackers are loaded from manifest files in one or more directories.
     """
 
     def __init__(self, directories: Iterable[str], root: str | None = None) -> None:
@@ -212,7 +212,7 @@ class Registry(object):
         :param skip_unknown: Skip unknown trackers.
         :param resolve_plural: Resolve plural references.
 
-        :raises ToolkitException: When a reference cannot be resolved.
+        :raises ToolkitException: When a reference cannot be resolved and ``skip_unknown`` is not set.
         :returns: Resolved trackers."""
 
         trackers: list["Tracker"] = []
@@ -369,7 +369,7 @@ class Tracker(object):
         :type storage: str, optional
         :param **kwargs: Additional keyword arguments.
 
-        :raises ValueError: When the identifier is not valid."""
+        :raises TrackerException: When the version is not a valid identifier."""
         from vot.workspace import LocalStorage
         self._identifier = _identifier
         self._source = _source
@@ -704,7 +704,7 @@ class TrackerRuntime(ABC):
     def run(self, frames: Iterable[Frame], queries: RunQueries) -> RunResult:
         """
         Runs the tracker on the specified frames and queries.
-        Returns a dictionary containing the objects for each query.
+        Returns the objects for each query and the time of every frame.
 
         Args:
             frames: The frames to run the tracker on.
@@ -781,7 +781,7 @@ class OnlineTrackerRuntime(TrackerRuntime):
 
     @abstractmethod
     def restart(self) -> None:
-        """Restarts the tracker runtime, usually stars a new process."""
+        """Restarts the tracker runtime, usually starts a new process."""
         raise NotImplementedError
 
     @abstractmethod
@@ -817,8 +817,6 @@ class OnlineTrackerRuntime(TrackerRuntime):
             :class:`vot.dataset.Sequence`).
         :param queries: The queries to run the tracker on.
         """
-
-        # Order the queries by offset and id
 
         statuses: list[list[ObjectStatus]] = []
         # Initialize statuses with empty lists for each query
@@ -901,7 +899,7 @@ class RealtimeTrackerRuntime(OnlineTrackerRuntime):
         self._status = None
 
     def restart(self) -> None:
-        """Restarts the tracker runtime, usually stars a new process."""
+        """Restarts the tracker runtime, usually starts a new process."""
         self._runtime.restart()
         self._time = 0
         self._status = None

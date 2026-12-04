@@ -10,6 +10,15 @@ CLI
 .. automodule:: vot.utilities.cli
    :members:
 
+.. automodule:: vot.utilities.cli.base
+   :members:
+
+.. automodule:: vot.utilities.cli.workspace
+   :members:
+
+.. automodule:: vot.utilities.cli.sequences
+   :members:
+
 Data
 ----
 
@@ -28,14 +37,14 @@ Input/Output
 .. automodule:: vot.utilities.io
    :members:
 
-
 Migration
+---------
 
 .. automodule:: vot.utilities.migration
    :members:
 
 Network
---------
+-------
 
 .. automodule:: vot.utilities.net
    :members:

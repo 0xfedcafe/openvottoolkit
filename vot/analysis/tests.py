@@ -1394,6 +1394,38 @@ class TestFrameCounts(unittest.TestCase):
         # Two correct frames and two lost ones, of four annotated.
         self.assertEqual(curves, [(0.5, 0.5)])
 
+    def test_unknown_answers_are_left_out_with_ignore_unknown(self):
+        import math
+        from unittest.mock import MagicMock
+
+        from vot.analysis.longterm import PrecisionRecallCurves
+        from vot.experiment.multirun import UnsupervisedExperiment
+        from vot.region import Rectangle, Special, SpecialCode
+        from vot.tracker.results import Trajectory
+
+        box = Rectangle(0, 0, 10, 10)
+        groundtruth = [box, box, Special(SpecialCode.UNKNOWN), box]
+        # No answer in the last two frames: the target is absent, then lost.
+        stored = Trajectory(4)
+        stored.set(0, box, {"confidence": 1})
+        stored.set(1, box, {"confidence": 1})
+
+        sequence = MagicMock()
+        sequence.size = (20, 20)
+        sequence.groundtruth.return_value = groundtruth
+        sequence.object.return_value = None
+
+        experiment = MagicMock(spec=UnsupervisedExperiment)
+        experiment.gather.return_value = [stored]
+        thresholds = [{(0, 0): ([-math.inf],)}]
+
+        ignored, _ = PrecisionRecallCurves().subcompute(experiment, MagicMock(), sequence, thresholds)
+        self.assertEqual(ignored, [(1.0, 2 / 3)])
+
+        # Counted, the absent frame adds a full overlap to the recall.
+        counted, _ = PrecisionRecallCurves(ignore_unknown=False).subcompute(experiment, MagicMock(), sequence, thresholds)
+        self.assertEqual(counted, [(0.75, 1.0)])
+
 
 class TestFScoreCurve(unittest.TestCase):
     """:class:`vot.analysis.longterm.FScoreCurve` weighs recall by ``beta``."""

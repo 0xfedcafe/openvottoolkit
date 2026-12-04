@@ -1,5 +1,5 @@
-Trackers Protocols
-==================
+Tracker Protocols
+=================
 
 This section describes the protocols that trackers must follow to be compatible with the toolkit.
 
@@ -7,8 +7,8 @@ TraX protocol
 -------------
 
 In the toolkit, TraX is the primary online protocol for tracker integration.
-It is standardized communication protocol for visual object tracking, more information
-is available at `TraX Reference Implementation <https://trax.readthedocs.com>`_.
+It is a standardized communication protocol for visual object tracking, more information
+is available at `TraX Reference Implementation <https://trax.readthedocs.io>`_.
 
 TraX is the preferred protocol for online trackers because it provides a
 well-defined communication contract and robust runtime separation.
@@ -52,6 +52,9 @@ for trackers that do not require real-time performance. A tracker is essentially
 a batch program over a directory of structured data.
 The tracker then outputs the required output in the specified files.
 
+Like TraX, the folder protocol has variants that build the command line of a script:
+``folderpython``, ``foldermatlab`` and ``folderoctave``.
+
 Sequence specification
 ~~~~~~~~~~~~~~~~~~~~~~
 
@@ -76,6 +79,7 @@ All files follow the naming pattern ``query_<ID>.txt``, where ``<ID>`` denotes t
 * Additional lines contain optional arguments in the form of ``key=value``
 
 An example query file for a rectangle object starting at frame 10 with a description property:
+
 .. code-block:: text
 
     10
@@ -94,7 +98,7 @@ Additionally, the tracker may return optional values for the object in the form 
 Tracker metadata specifics
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Since the folder protocols does not support automatic region type reporting and conversion as in TraX, this 
+Since the folder protocol does not support automatic region type reporting and conversion as in TraX, this 
 has to be specified in the tracker metadata (registry). You can specify automatic conversion with
 the ``convert`` field, can be one of the following: ``rectangle``, ``polygon``, ``mask`` or ``point``.
 This way, the tracker will get an appropriate region specification via automatic conversion.
@@ -138,6 +142,9 @@ The instantiated tracker object should expose:
 * update method: ``update(...)``.
 
 Method names can be overridden in tracker metadata using ``initialize_method`` and ``update_method``.
+A tracker that follows several objects at once sets the attribute ``multiobject = True`` on
+the tracker object; it is then given and returns a list with an entry per object.
+``multiobject`` in the tracker metadata takes precedence over the attribute.
 Region conversion can be requested with ``convert`` (same options as folder protocol: ``rectangle``, ``polygon``, ``mask``, ``point``).
 
 Regions are passed in a plain form: ``(x, y, width, height)`` for a rectangle, ``(x, y)``
