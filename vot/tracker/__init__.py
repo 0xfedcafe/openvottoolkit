@@ -871,7 +871,8 @@ class RealtimeTrackerRuntime(OnlineTrackerRuntime):
         :param grace: How many calls after each initialization, the initialization
             included, may take longer than ``interval`` without frames being skipped. It
             is a count, not a time. After a later slow call the following frames repeat
-            its result while the remaining delay is longer than ``interval``.
+            its result while the delay is at least ``interval``, and a shorter delay is
+            carried into the next call.
         :param interval: The time between two frames in seconds.
         :param late_objects: Whether objects may appear after the first frame. They are
             refused by default, as in the official toolkit."""
@@ -913,21 +914,24 @@ class RealtimeTrackerRuntime(OnlineTrackerRuntime):
 
         :returns: tuple[FrameObjects, float] -- The initial objects and the time it took to initialize the tracker."""
         self._countdown = self._grace
+        self._time = 0
         self._status = None
 
         status, time = self._runtime.initialize(frame, new)
-
-        if time > self._interval:
-            if self._countdown > 0:
-                self._countdown = self._countdown - 1
-                self._time = 0
-            else:
-                self._time = time - self._interval
-                self._status = status
-        else:
-            self._time = 0
+        self._record_timing(status, time)
 
         return status, time
+
+    def _record_timing(self, status: FrameObjects, time: float) -> None:
+        """Account for elapsed processing time and retain any frame delay."""
+        late = self._time + time - self._interval
+
+        if late > 0 and self._countdown > 0:
+            self._countdown -= 1
+            late = 0
+
+        self._time = max(0, late)
+        self._status = status if self._time > 0 else None
 
     def run(self, frames: Iterable[Frame], queries: RunQueries) -> RunResult:
         """Runs the tracker on the given frames and queries.
@@ -952,7 +956,8 @@ class RealtimeTrackerRuntime(OnlineTrackerRuntime):
 
         Note that adding new objects is not supported in realtime tracker runtime, as a frame may be skipped
         if the tracker fails to update within the specified interval. With ``late_objects``
-        a frame that brings new objects is always given to the tracker instead.
+        a frame that brings new objects is always given to the tracker instead, and the
+        delay built up before it is kept.
 
         :param frame: The frame to update the tracker with.
         :param new: The objects that appear in this frame, if any.
@@ -966,23 +971,14 @@ class RealtimeTrackerRuntime(OnlineTrackerRuntime):
         if adds_objects and not self._late_objects:
             raise self._late_objects_refused()
 
-        if self._time > self._interval and not adds_objects:
+        if self._time >= self._interval and not adds_objects:
             self._time = self._time - self._interval
             # Replaying the last status; narrow for the type checker.
             assert self._status is not None, "Realtime cached status was not set yet"
             return self._status, 0
-        self._status = None
-        self._time = 0
 
         status, time = self._runtime.update(frame, new)
-
-        if time > self._interval:
-            if self._countdown > 0:
-                self._countdown = self._countdown - 1
-                self._time = 0
-            else:
-                self._time = time - self._interval
-                self._status = status
+        self._record_timing(status, time)
 
         return status, time
 

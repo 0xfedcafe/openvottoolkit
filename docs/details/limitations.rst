@@ -132,12 +132,13 @@ Real-time experiments and slow trackers
 ---------------------------------------
 
 The realtime runtime makes a tracker that is slower than the frame rate of the sequence
-skip frames, as in the official toolkit. It skips a frame only while the delay left over
-is longer than one frame interval, and forgets the rest of the delay when it gives the
-tracker a frame. A tracker that needs at most two frame intervals per frame is therefore
-never made to skip one: on a 30 FPS sequence a tracker running at 15.5, 20 or 29 FPS gets
-every frame, where real time would allow it about 52, 67 and 97 % of them. Slower trackers
-skip fewer frames than real time would make them skip.
+skip frames. It keeps the delay a call leaves over and adds it to the next call, as the
+official development branch does since commit ``af26758`` (7 December 2026): on a 30 FPS
+sequence a tracker running at 15, 20 or 29 FPS gets 50, 67 and 97 % of the frames. The
+official toolkit 0.9.0 does not. It skips a frame only while the delay left over is longer
+than one frame interval and forgets the rest, so a tracker that needs at most two frame
+intervals per frame gets every frame there, and slower trackers skip fewer frames than
+real time would make them skip.
 
 Tracker arguments of TraX and folder trackers
 ---------------------------------------------
