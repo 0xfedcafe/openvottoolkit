@@ -7,7 +7,7 @@ The on-disk layout primitives live in :mod:`vot.dataset.layout`; this module bui
 import os
 import shutil
 import logging
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import Path
 
 import cv2
@@ -218,18 +218,27 @@ def list_sequences(path: str | Path) -> list[str] | None:
     return None
 
 
-def download_dataset_meta(url: str, path: str) -> None:
+def download_dataset_meta(url: str, path: str, names: Collection[str] | None = None) -> None:
     """Downloads the metadata of a dataset from a given URL and stores it in the given
     path.
 
     :param url: The URL to download the metadata from.
     :param path: The path to store the metadata in.
+    :param names: Only these sequences are downloaded, all of them by default.
+
+    :raises DatasetException: If the dataset has no sequence with one of the names.
     """
     from vot.utilities.net import download_uncompress, download_json, get_base_url, join_url, NetworkException
     from vot.utilities import format_size
 
     base_path = Path(path)
     meta = download_json(url)
+
+    if names is not None:
+        unknown = set(names) - {sequence["name"] for sequence in meta["sequences"]}
+        if unknown:
+            raise DatasetException("The dataset has no sequence named {}".format(", ".join(sorted(unknown))))
+        meta["sequences"] = [sequence for sequence in meta["sequences"] if sequence["name"] in names]
 
     total_size = 0
     for sequence in meta["sequences"]:

@@ -7,6 +7,7 @@ import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import cv2
@@ -1158,6 +1159,49 @@ class TestOtb(_TempCase):
 
         self.assertIn("copy the folder Jogging of OTB into", str(context.exception))
         self.assertFalse((self.tmp / LIST_FILE).exists())
+
+
+class TestDownloadSelection(unittest.TestCase):
+    """The sequences named after the ``#`` of a description file, without a network."""
+
+    URL = "https://example.org/data/description.json"
+
+    def _download(self, fragment: str) -> tuple[list[str], list[str]]:
+        """Returns the downloaded archives and the sequences in the written list."""
+        from unittest.mock import patch
+
+        from vot.dataset import download_dataset
+
+        def entry(name: str) -> dict[str, Any]:
+            return {"name": name, "fps": 30,
+                    "annotations": {"url": name + ".zip", "uid": name, "uncompressed": 1},
+                    "channels": {"color": {"url": name + "_color.zip", "uncompressed": 1}}}
+
+        meta = {"name": "Test", "sequences": [entry(name) for name in ("a", "b", "c")]}
+
+        with tempfile.TemporaryDirectory() as directory, \
+                patch("vot.utilities.net.download_json", return_value=meta) as description, \
+                patch("vot.utilities.net.download_uncompress") as archive:
+            download_dataset(self.URL + fragment, directory)
+            names = (Path(directory) / LIST_FILE).read_text().split()
+
+        description.assert_called_once_with(self.URL)
+        return [call.args[0].rsplit("/", 1)[1] for call in archive.call_args_list], names
+
+    def test_only_the_named_sequences_are_downloaded(self) -> None:
+        archives, names = self._download("#a,c")
+
+        self.assertEqual(archives, ["a.zip", "a_color.zip", "c.zip", "c_color.zip"])
+        self.assertEqual(names, ["a", "c"])
+
+    def test_every_sequence_is_downloaded_without_names(self) -> None:
+        self.assertEqual(self._download("")[1], ["a", "b", "c"])
+
+    def test_an_unknown_name_is_an_error(self) -> None:
+        from vot.dataset import DatasetException
+
+        with self.assertRaisesRegex(DatasetException, "no sequence named x"):
+            self._download("#a,x")
 
 
 if __name__ == "__main__":

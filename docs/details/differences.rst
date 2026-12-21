@@ -273,6 +273,10 @@ put ``None`` in the trajectory.
 * A channel archive that is not found next to ``description.json`` is looked for once more,
   with the description file treated as a folder. This is where the archives of VOT2019
   RGB-TIR are, see `#138 <https://github.com/votchallenge/toolkit/issues/138>`__.
+* The ``tests/basic`` stack downloads two short sequences of VOT2014, ``sunshade`` and
+  ``surfing``, instead of a bundle of three.
+* The address of a ``description.json`` can be followed by ``#`` and the names of the
+  sequences to download, separated by commas.
 * The ``otb50`` and ``otb100`` stacks get their sequences. In 0.9.0 no downloader is
   registered for them, so ``vot initialize otb50`` stops with "Illegal dataset
   identifier". This fork downloads the sequences whose folder is missing, writes
