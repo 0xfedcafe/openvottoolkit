@@ -27,7 +27,7 @@ source venv/bin/activate
 pip install git+https://github.com/0xfedcafe/openvottoolkit
 ```
 
-Create a workspace with a small test dataset (three sequences, 16 MB):
+Create a workspace with a small test dataset (two sequences, 10 MB):
 
 ```bash
 vot initialize tests/basic --workspace workspace
@@ -75,7 +75,7 @@ vot evaluate mytracker
 vot report --name first mytracker
 ```
 
-Open `reports/first/report.html` in a browser. To run a real benchmark, initialize a workspace with another stack, such as `vot2022/shortterm`; `vot initialize` in an empty folder lists them all.
+Open `reports/first/report.html` in a browser. To run a real benchmark, initialize a workspace with another stack; `vot initialize` in an empty folder lists them all.
 
 Documentation
 -------------

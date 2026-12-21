@@ -1266,7 +1266,8 @@ sequence_reader = Proxy(lambda : Registry("loader"))
 def download_dataset(url: str, path: str) -> None:
     """Downloads a dataset from a given url or an alias.
 
-    :param url: URL to the data bundle or metadata description file
+    :param url: URL to the data bundle or metadata description file. A description file can be
+        followed by ``#`` and the names of the sequences to download, separated by commas.
     :type url: str
     :param path: Destination directory
     :type path: str
@@ -1279,7 +1280,8 @@ def download_dataset(url: str, path: str) -> None:
     if res.scheme in ["http", "https"]:
         if res.path.endswith(".json"):
             from .common import download_dataset_meta
-            download_dataset_meta(url, path)
+            names = res.fragment.split(",") if res.fragment else None
+            download_dataset_meta(res._replace(fragment="").geturl(), path, names)
             return
         else:
             download_bundle(url, path)

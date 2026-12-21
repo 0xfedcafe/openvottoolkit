@@ -11,9 +11,11 @@ Stack file structure
 * ``title`` (string, optional) - human-readable stack title, default ``"Stack"``. Used to
   identify the stack and as the default title of reports.
 * ``dataset`` (string, optional) - dataset locator, usually the URL of a dataset
-  description or archive. If it is set, the toolkit downloads the sequences from it when
-  a new workspace is created. If you create a workspace with the sequences already in
-  place, the field is not needed.
+  description or archive. ``#`` and names separated by commas after the URL of a
+  description select sequences, for example ``description.json#sunshade,surfing``. If the
+  field is set, the toolkit downloads the sequences from it when a new workspace is
+  created. If you create a workspace with the sequences already in place, the field is not
+  needed.
 * ``url`` (string, optional) - reference URL of the challenge or stack page. Only
   informative.
 * ``deprecated`` (boolean, optional) - marks an outdated stack. Only informative.
