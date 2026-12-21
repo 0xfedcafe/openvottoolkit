@@ -147,6 +147,33 @@ the tracker object; it is then given and returns a list with an entry per object
 ``multiobject`` in the tracker metadata takes precedence over the attribute.
 Region conversion can be requested with ``convert`` (same options as folder protocol: ``rectangle``, ``polygon``, ``mask``, ``point``).
 
+The methods are called with these arguments, and may leave out the later ones:
+
+* ``frame`` - the path of the image file. A sequence with several channels gives a
+  dictionary with the path of each channel instead,
+* ``target`` - on initialization, the object to track as a ``(region, properties)`` pair,
+  where ``properties`` is a dictionary. A multi-object tracker gets a list of such pairs. On
+  an update it is a list of the objects that are new in this frame, usually empty,
+* ``properties`` - a dictionary, empty unless the caller sets it.
+
+Both methods return the region of the object in the frame, or a ``(region, properties)``
+pair. A multi-object tracker returns a list with an entry per object. ``None`` as the region
+means that the tracker has no answer for the frame.
+
+.. code-block:: python
+
+    import cv2
+
+    class Tracker:
+        def initialize(self, frame, target):
+            self.region, properties = target
+            return self.region
+
+        def update(self, frame):
+            image = cv2.imread(frame)
+            # Find the object in the image and set self.region here.
+            return self.region
+
 Regions are passed in a plain form: ``(x, y, width, height)`` for a rectangle, ``(x, y)``
 for a point, a list of ``(x, y)`` pairs for a polygon and ``{"mask": rows, "offset": [x, y]}``
 for a mask. A query without a region, such as the text prompt of the referral experiment,
@@ -161,6 +188,10 @@ For the Python protocol, the ``command`` field is interpreted as an import path 
 * ``mypackage.mytracker.Tracker``
 * ``mypackage.mytracker`` (module fallback to ``create_tracker`` or ``Tracker``)
 
+The module has to be importable. If it is not installed, list its folder in ``paths``;
+relative paths are taken from the folder of the tracker registry, so ``paths = .`` finds a
+module next to ``trackers.ini``.
+
 If constructor arguments are needed, specify them as tracker metadata ``arg_<name> = <value>``. They are forwarded as keyword arguments when constructing the tracker object.
 
 Example registry entry
@@ -172,6 +203,7 @@ Example registry entry
     label = My Python Tracker
     protocol = python
     command = mypackage.mytracker:Tracker
+    paths = .
     timeout = 60
     initialize_method = init
     update_method = update
