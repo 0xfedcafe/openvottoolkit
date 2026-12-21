@@ -127,6 +127,6 @@ Report bugs and request features on the [issue tracker of this fork](https://git
 License
 -------
 
-Copyright (C) 2026 Luka Čehovin Zajc and the [VOT Challenge innitiative](http://votchallenge.net/).
+Copyright (C) 2026 Luka Čehovin Zajc and the [VOT Challenge initiative](http://votchallenge.net/).
 
 Distributed under the GNU General Public License, version 3 or (at your option) any later version, WITHOUT ANY WARRANTY. See [LICENSE](LICENSE).
