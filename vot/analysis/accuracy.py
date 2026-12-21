@@ -87,7 +87,8 @@ def gather_overlaps(trajectory: list[Region], groundtruth: list[Region], burnin:
     :type groundtruth: list[Region]
     :param burnin: Number of frames to skip after each initialization. Defaults to 10.
     :type burnin: int, optional
-    :param ignore_unknown: Ignore unknown regions in the groundtruth. Defaults to True.
+    :param ignore_unknown: Leave out the frames in which the tracker gave no answer.
+        Frames with an unknown groundtruth are always left out. Defaults to True.
     :type ignore_unknown: bool, optional
     :param ignore_invisible: Ignore invisible regions in the groundtruth. Defaults to False.
     :type ignore_invisible: bool, optional
@@ -145,7 +146,7 @@ class _OverlapAnalysis(MultiRunAnalysis):
     one sequence. Declares their shared options and computes the overlaps of every run."""
 
     burnin = Integer(default=10, val_min=0, description="Number of frames to skip after the initialization.")
-    ignore_unknown = Boolean(default=True, description="Ignore unknown regions in the groundtruth.")
+    ignore_unknown = Boolean(default=True, description="Leave out the frames in which the tracker gave no answer.")
     ignore_invisible = Boolean(default=False, description="Ignore invisible regions in the groundtruth.")
     bounded = Boolean(default=True, description="Consider only the bounded region of the sequence.")
     threshold = Float(default=None, val_min=0, val_max=1, description="Minimum overlap to consider.")

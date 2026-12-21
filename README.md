@@ -78,6 +78,23 @@ Developers
 
 This fork is developed and maintained independently in [its own repository](https://github.com/0xfedcafe/openvottoolkit) and is not affiliated with the VOT initiative.
 
+Citation
+--------
+
+If you use this fork in your research, please cite the following paper:
+
+```bibtex
+@misc{siryk2026performanceevaluationobjecttracking,
+      title={Towards Performance Evaluation of Object Tracking for Rapid Drone Motion in LWIR},
+      author={Artem Siryk and Roman Pflugfelder and Andraz Frelih and Daniel Cremers and Florian Holzapfel},
+      year={2026},
+      eprint={2612.27072},
+      archivePrefix={arXiv},
+      primaryClass={cs.CV},
+      url={https://arxiv.org/abs/2612.27072},
+}
+```
+
 License
 -------
 

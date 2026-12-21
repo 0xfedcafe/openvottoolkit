@@ -1,5 +1,5 @@
 Region module
-============
+=============
 
 .. automodule:: vot.region
    :members:

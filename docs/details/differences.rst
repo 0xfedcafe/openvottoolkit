@@ -40,8 +40,10 @@ stacks.
 
 **Realtime experiments run.** In 0.9.0 the realtime runtime is not an online runtime: the
 supervised experiment refuses it and the unsupervised and multistart experiments call a
-method it does not implement. This affects every experiment with a ``realtime`` section. How
-the grace period is counted is unchanged, see `Reported to the official toolkit`_. A
+method it does not implement. This affects every experiment with a ``realtime`` section. A
+slow tracker keeps the delay a call leaves over, as in the official development branch;
+the runtime of 0.9.0 forgets a delay shorter than one frame interval. How the grace period
+is counted is unchanged. See `Reported to the official toolkit`_ for both. A
 multi-object tracker is not given objects that appear after the first frame, as the
 official runtime states: such a run stops with an error before its first frame and stores
 no results. ``late_objects: true`` in the ``realtime`` section allows them, see
@@ -557,10 +559,15 @@ Reported to the official toolkit
   as failures per frame: the computation is the same in both toolkits, a length-weighted
   mean of failure counts, and is documented as such here.
 * `#153 <https://github.com/votchallenge/toolkit/issues/153>`__, the grace period of the
-  realtime runtime is documented in seconds but counts late updates: the behaviour is
-  unchanged, the documentation now says what it counts. ``grace`` is the number of calls
-  after each initialization, the initialization included, that may take longer than the
-  frame interval without frames being skipped; the default is 0.
+  realtime runtime is documented in seconds but counts late updates, and a delay shorter
+  than one frame interval is forgotten, so a tracker that needs at most two frame
+  intervals per frame, such as one at 15 FPS on a 30 FPS sequence, gets every frame. Both
+  are fixed in the official development branch (``d0b875c`` and ``af26758``, 1 and 7
+  December 2026) and here, but not in 0.9.0. The delay a call leaves over is carried into
+  the next call, so a tracker at ``f`` FPS gets ``min(1, f / fps)`` of the frames.
+  ``grace`` is the number of calls after each initialization, the initialization
+  included, that may take longer than the frame interval without frames being skipped;
+  the default is 0.
 * `#138 <https://github.com/votchallenge/toolkit/issues/138>`__, VOT2019 RGB-TIR sequences
   cannot be downloaded: handled by the second lookup described under `Reading data and
   results`_.
@@ -580,8 +587,8 @@ These are off unless configured, see the :doc:`report tutorial <../tutorials/rep
 * an ``experiments`` filter for ``StackAnalysesTable``;
 * ``late_objects`` in the ``realtime`` section of an experiment: a multi-object tracker is
   given an object that appears after the first frame, on the frame it appears in. A slow
-  tracker gets that frame even when it would skip it, and the delay it has built up by
-  then is forgotten, which is more lenient than real time;
+  tracker gets that frame even when it would skip it, which is more lenient than real
+  time, and the delay it has built up by then is added to the time of that frame;
 * ``vot sequences`` for preparing sequences, and ``vot --version``. The commands that
   replace an output folder (``baseline``, ``speedup``, ``size-slices``) only replace a
   sequence, and never the folder of their source.

@@ -3,6 +3,7 @@
 import os
 import sys
 import unittest
+from fractions import Fraction
 from typing import Any
 from unittest import mock
 
@@ -10,7 +11,7 @@ import numpy as np
 
 from vot.dataset.dummy import generate_dummy
 from vot.tracker import (ObjectStatus, Tracker, TrackerException, TrackerRuntime, ObjectQuery,
-                         OnlineTrackerRuntime, Registry)
+                         OnlineTrackerRuntime, RealtimeTrackerRuntime, Registry)
 
 class TestStacks(unittest.TestCase):
     """Tests for the stacks module."""
@@ -321,6 +322,104 @@ class TestRealtimeRuntime(unittest.TestCase):
         runtime.update(mock.MagicMock())
 
         self.assertEqual(fast.updates, [[], None])
+
+
+class TimedOnlineRuntime(OnlineTrackerRuntime):
+    """Small online runtime that returns its input frame after a fixed delay."""
+
+    def __init__(self, update_time: float, initialize_time: float = 0) -> None:
+        super().__init__(mock.MagicMock())
+        self.update_time = update_time
+        self.initialize_time = initialize_time
+        self.calls: list[Any] = []
+
+    def stop(self) -> None:
+        pass
+
+    def restart(self) -> None:
+        pass
+
+    def initialize(self, frame, new=None):
+        self.calls.append(frame)
+        return frame, self.initialize_time
+
+    def update(self, frame, new=None):
+        self.calls.append(frame)
+        return frame, self.update_time
+
+
+class TestRealtimeTrackerRuntime(unittest.TestCase):
+    """Tests for real-time frame scheduling and overrun grace."""
+
+    def test_carries_fractional_overruns_between_updates(self):
+        cases = [
+            (0.5, list(range(12))),
+            (1.5, [0, 1, 2, 4, 5, 7, 8, 10, 11]),
+            (1.99, [0, 1, 2, 4, 6, 8, 10]),
+            (2.0, [0, 1, 3, 5, 7, 9, 11]),
+            (3.0, [0, 1, 4, 7, 10]),
+        ]
+
+        for update_time, expected_frames in cases:
+            with self.subTest(update_time=update_time):
+                runtime = TimedOnlineRuntime(update_time)
+                realtime = RealtimeTrackerRuntime(runtime, grace=0, interval=1.0)
+                realtime.initialize(0)
+
+                for frame in range(1, 12):
+                    realtime.update(frame)
+
+                self.assertEqual(runtime.calls, expected_frames)
+
+    def test_initialization_overrun_consumes_grace(self):
+        runtime = TimedOnlineRuntime(update_time=2.0, initialize_time=2.0)
+        realtime = RealtimeTrackerRuntime(runtime, grace=1, interval=1.0)
+
+        realtime.initialize(0)
+        status, _ = realtime.update(1)
+        skipped_status, skipped_time = realtime.update(2)
+
+        self.assertEqual(runtime.calls, [0, 1])
+        self.assertEqual(status, 1)
+        self.assertEqual(skipped_status, 1)
+        self.assertEqual(skipped_time, 0)
+
+    def test_a_slower_tracker_gets_its_share_of_the_frames(self):
+        """A tracker at ``fps`` on a 30 FPS sequence gets min(1, fps / 30) of the frames.
+        In 0.9.0 the four slower ones get every frame."""
+        sequence_fps = 30
+        frames = 10 * sequence_fps
+        # Exact fractions, so that no frame turns on a rounding error.
+        interval = Fraction(1, sequence_fps)
+
+        for fps in (15, 16, 20, 29, 30, 60):
+            with self.subTest(fps=fps):
+                call_time = Fraction(1, fps)
+                runtime = TimedOnlineRuntime(call_time, initialize_time=call_time)
+                realtime = RealtimeTrackerRuntime(runtime, grace=0, interval=interval)
+                realtime.initialize(0)
+
+                for frame in range(1, frames):
+                    realtime.update(frame)
+
+                share = min(1, Fraction(fps, sequence_fps))
+                self.assertEqual(len(runtime.calls), share * frames)
+
+    def test_a_frame_with_new_objects_keeps_the_delay_built_up_before_it(self):
+        """With ``late_objects`` that frame is not skipped, but the tracker is still late."""
+        from vot.region import Rectangle
+
+        runtime = TimedOnlineRuntime(update_time=3.0)
+        realtime = RealtimeTrackerRuntime(runtime, grace=0, interval=1.0, late_objects=True)
+        realtime.initialize(0)
+        realtime.update(1)
+        realtime.update(2, [ObjectStatus(Rectangle(9, 9, 5, 5), {})])
+
+        for frame in range(3, 8):
+            realtime.update(frame)
+
+        # Frame 2 starts two intervals late and takes three, so frames 3 to 6 are skipped.
+        self.assertEqual(runtime.calls, [0, 1, 2, 7])
 
 
 class TestTrackerCheck(unittest.TestCase):
